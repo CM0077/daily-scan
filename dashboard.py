@@ -101,6 +101,45 @@ def intraday_entry_hit_rate(reports, buys, now):
             "sessions": session_count, "rate": rate(hits, measured), "latest": latest}
 
 
+def delivery_entry_hit_rate(buys, outcomes, asof):
+    """Use complete 20-session windows for the rate; show early hits separately."""
+    def key(row):
+        return (str(row.get("session") or row.get("time_ist", "")[:10]),
+                str(row.get("symbol") or row.get("sym", "")).strip().upper())
+
+    records = {key(row) for row in buys if row.get("side") == "BUY" and key(row)[0] <= asof}
+    metrics = {key(row): row.get("price_hit") for row in outcomes if isinstance(row, dict)}
+    batches = {}
+    pending = early_hits = unmeasured = 0
+    for item in records:
+        trace = metrics.get(item) or {}
+        if trace.get("threshold_pct") != 5 or trace.get("horizon") != 20:
+            pending += 1
+            continue
+        status, end = trace.get("status"), trace.get("maturity_session")
+        if not end or end > asof:
+            pending += 1
+            early_hits += status == "hit"
+        elif status in ("hit", "miss"):
+            group = batches.setdefault(end, [0, 0])
+            group[0] += status == "hit"
+            group[1] += 1
+        else:
+            unmeasured += 1
+    latest = None
+    hits = measured = 0
+    for day, (daily_hits, daily_measured) in sorted(batches.items()):
+        before = 100 * hits / measured if measured else None
+        hits += daily_hits
+        measured += daily_measured
+        after = 100 * hits / measured
+        latest = {"session": day, "hits": daily_hits, "measured": daily_measured,
+                  "change_pp": round(after - before, 6) if before is not None else None}
+    return {"threshold_pct": 5, "horizon": 20, "hits": hits, "measured": measured,
+            "pending": pending, "early_hits": early_hits, "unmeasured": unmeasured,
+            "rate": 100 * hits / measured if measured else None, "latest": latest}
+
+
 def delivery_snapshot(reports):
     latest = read_json(ROOT / "delivery_snapshot.json", {})
     rows = signal_rows(ROOT / "delivery_signal_history.csv")
@@ -110,9 +149,11 @@ def delivery_snapshot(reports):
     events = read_json(ROOT / "delivery_events.json", [])
     if not events:
         events = read_json(ROOT / "delivery_events.json", {}).get("events", []) or latest.get("events", [])
-    return {"snapshot": latest, "rows": [r for r in rows if session and (r.get("session") or r["time_ist"][:10]) == session],
+    outcomes = read_json(ROOT / "delivery_outcomes.json", [])
+    hits = delivery_entry_hit_rate(rows, outcomes, datetime.now(IST).date().isoformat())
+    return {"snapshot": latest, "entry_hit_rate": hits, "rows": [r for r in rows if session and (r.get("session") or r["time_ist"][:10]) == session],
             "history": rows[:1000], "history_total": len(rows), "events": events[-500:],
-            "outcomes": read_json(ROOT / "delivery_outcomes.json", []),
+            "outcomes": outcomes,
             "system": read_json(ROOT / "delivery_status.json", {}),
             "report_files": pdfs, "performance": read_json(ROOT / "delivery_performance.json", {})
             or read_json(reports / "delivery_performance.json", {}),

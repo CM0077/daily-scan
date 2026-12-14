@@ -21,6 +21,7 @@ from screener_status import read_json, write_json
 READY_AFTER = time(15, 50)  # Yahoo session bar is still separately validated.
 MARKET_CLOSE = time(15, 30)
 HORIZON = 20
+PRICE_HIT_PCT = 5
 NEWS_LIMIT = 5
 NIFTY100_URL = "https://archives.nseindia.com/content/indices/ind_nifty100list.csv"
 MIN_TURNOVER = 10.0  # crore INR of mean daily close × volume, preceding 20 sessions
@@ -429,6 +430,47 @@ def forward(row: dict, data: pd.DataFrame | None, cutoff: date, holidays: set[st
     }
 
 
+def delivery_price_hit(row, data, cutoff, holidays, previous=None):
+    """Measure the daily high independently of the simulated stop/target trade."""
+    start = date.fromisoformat(row.get("session") or row["time_ist"][:10])
+    expected = trading_days(start + timedelta(days=1), cutoff, holidays)[:HORIZON]
+    dates = [day.isoformat() for day in expected]
+    maturity = dates[-1] if len(dates) == HORIZON else None
+    previous = previous or {}
+    if previous.get("threshold_pct") != PRICE_HIT_PCT or previous.get("horizon") != HORIZON:
+        previous = {}
+    if maturity and previous.get("status") == "miss" and previous.get("maturity_session") == maturity:
+        return previous
+    hit = previous.get("hit_session")
+    if hit not in dates:
+        hit = None
+    if not hit and expected:
+        frame = validate(data, cutoff)
+        entry = float(row["entry"])
+        entry_paise = round(entry * 100)
+        last = entry
+        observed = 0
+        if entry_paise > 0:
+            for day in expected:
+                stamp = pd.Timestamp(day, tz=scr.IST)
+                if stamp not in frame.index:
+                    break
+                bar = frame.loc[stamp]
+                # Do not call a potential split or other discontinuity a price hit.
+                if abs(float(bar["open"]) / last - 1) >= 0.35:
+                    break
+                last = float(bar["close"])
+                observed += 1
+                if round(float(bar["high"]) * 100) * 100 > entry_paise * (100 + PRICE_HIT_PCT):
+                    hit = day.isoformat()
+                    break
+        status = "hit" if hit else "miss" if observed == HORIZON else "unmeasured" if maturity else "pending"
+    else:
+        status = "hit" if hit else "pending"
+    return {"threshold_pct": PRICE_HIT_PCT, "horizon": HORIZON, "status": status,
+            "hit_session": hit, "maturity_session": maturity}
+
+
 def compute_outcomes(history: list[dict], old: list[dict], data: dict, day: date, holidays: set[str]) -> list[dict]:
     prior = {(row["sym"], row["session"]): row for row in old}
     rows = []
@@ -436,7 +478,7 @@ def compute_outcomes(history: list[dict], old: list[dict], data: dict, day: date
         sym, date_text = h["symbol"], h.get("session") or h["time_ist"][:10]
         prev = prior.get((sym, date_text))
         if prev and prev.get("status") in ("resolved", "neither"):
-            rows.append(prev)
+            result = dict(prev)
         else:
             result = forward(h, data.get(sym), day, holidays)
             if (prev and prev.get("last_session") and result["status"] == "missing" and
@@ -444,7 +486,8 @@ def compute_outcomes(history: list[dict], old: list[dict], data: dict, day: date
                 # Retain the last documented price and milestones despite a fresh feed gap.
                 result.update({k: prev.get(k) for k in ("last_session", "last_price", "change_pct",
                                                        "sessions_elapsed", "target1_date", "target2_date", "stop_date")})
-            rows.append(result)
+        result["price_hit"] = delivery_price_hit(h, data.get(sym), day, holidays, (prev or {}).get("price_hit"))
+        rows.append(result)
     return rows
 
 
@@ -668,7 +711,10 @@ def main():
                        key=lambda s: (-coverage[s], s))[:a.max_symbols]
     history = [] if a.date else read_history(hist_path)
     old_outcomes = [] if a.date else read_json(outcome_path, [])
-    closed = {(r["sym"], r["session"]) for r in old_outcomes if r["status"] in ("resolved", "neither")}
+    closed = {(r["sym"], r["session"]) for r in old_outcomes
+              if r["status"] in ("resolved", "neither")
+              and r.get("price_hit", {}).get("threshold_pct") == PRICE_HIT_PCT
+              and r["price_hit"].get("status") in ("hit", "miss")}
     tracking = {r["symbol"] for r in history if (r["symbol"], r.get("session") or r["time_ist"][:10]) not in closed}
     targets = set(shortlist) | tracking
     if not scan_enabled:
