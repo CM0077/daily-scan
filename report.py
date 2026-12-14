@@ -28,7 +28,7 @@ GREEN, RED, GREY = "#1a7f37", "#c62828", "#777777"
 
 
 def fetch_5m(symbols: list[str], day) -> dict[str, pd.DataFrame]:
-    """Download 5-minute candles; for today's report, retry briefly until the 15:10 candle has been published."""
+    """Download 5-minute candles; for today's report, retry briefly until the 15:25-15:30 closing candle is available."""
     today = pd.Timestamp.now(tz=scr.IST).date()
     data: dict[str, pd.DataFrame] = {}
     for attempt in range(1, 5):
@@ -79,7 +79,7 @@ def build_rows(buys: pd.DataFrame, data: dict, day) -> list[dict]:
             "t1": float(r["target1"]), "t2": float(r["target2"]),
             "p12": point(NOON), "p315": point(CLOSE_CHECK), "p330": point(FINAL_CHECK),
             "result": scr.signal_outcome(df, day, hhmm, float(r["stop"]), float(r["target1"]),
-                                         float(r["target2"]), CLOSE_CHECK),
+                                         float(r["target2"]), FINAL_CHECK),
         })
     return rows
 
