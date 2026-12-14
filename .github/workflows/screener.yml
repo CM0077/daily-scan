@@ -15,7 +15,32 @@ permissions:
   contents: write
 
 jobs:
+  calendar:
+    runs-on: ubuntu-latest
+    outputs:
+      trading_day: ${{ steps.calendar.outputs.trading_day }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: professional-upgrade
+      - id: calendar
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          day = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+          holidays = json.load(open("exchange_holidays.json"))
+          trading = day.weekday() < 5 and day.isoformat() not in holidays
+          print(day, "scheduled trading day" if trading else "scheduled market off")
+          if day.year != 2026:
+              print("WARNING: holiday calendar not verified for this year")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("trading_day=" + str(trading).lower() + "\n")
+          PY
   screener:
+    needs: calendar
+    if: needs.calendar.outputs.trading_day == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 358
     env:
@@ -71,8 +96,8 @@ jobs:
             market_snapshot.json
           if-no-files-found: warn
   closing:
-    needs: screener
-    if: always()
+    needs: [calendar, screener]
+    if: always() && needs.calendar.outputs.trading_day == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
