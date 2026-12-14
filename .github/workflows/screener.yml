@@ -3,8 +3,20 @@ name: NSE intraday screener
 on:
   schedule:
     - cron: "45 3 * * 1-5" # 09:15 IST; GitHub runs cron only on the default branch
+  push:
+    branches: [professional-upgrade]
+    paths:
+      - delivery_screener.py
+      - config/nifty100_members.csv
   workflow_dispatch:
     inputs:
+      delivery_only:
+        description: "Run Delivery only after the latest completed NSE session"
+        type: boolean
+        default: false
+      delivery_replay_date:
+        description: "Optional Delivery point-in-time research date (YYYY-MM-DD; never publishes to the live site)"
+        type: string
       replay_date:
         description: "Optional separate historical replay date in IST (YYYY-MM-DD)"
         type: string
@@ -24,6 +36,7 @@ permissions:
 
 jobs:
   calendar:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -37,7 +50,7 @@ jobs:
 
   screener:
     needs: calendar
-    if: needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == ''
+    if: needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == '' && inputs.delivery_replay_date == '' && inputs.delivery_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 345
     permissions:
@@ -106,9 +119,9 @@ jobs:
 
   closing:
     needs: [calendar, screener]
-    if: always() && !cancelled() && needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == ''
+    if: always() && !cancelled() && needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == '' && inputs.delivery_replay_date == '' && inputs.delivery_only != true
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     permissions:
       contents: write
     env:
@@ -192,6 +205,27 @@ jobs:
       - name: Publish daily report promptly
         if: always() && !cancelled()
         run: bash publish_dashboard.sh report
+      - name: Scan Delivery setups after the completed daily session
+        if: always() && !cancelled()
+        timeout-minutes: 30
+        run: |
+          python -c "import time; from datetime import datetime; from zoneinfo import ZoneInfo; n=datetime.now(ZoneInfo('Asia/Kolkata')); time.sleep(max(0,(n.replace(hour=15,minute=58,second=0,microsecond=0)-n).total_seconds()))"
+          python delivery_screener.py --refresh-universe
+      - name: Send optional Delivery alerts
+        if: always() && !cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+        run: python dispatch_alerts.py --delivery
+      - name: Publish Delivery view and report promptly
+        if: always() && !cancelled()
+        run: bash publish_dashboard.sh delivery
       - name: Prepare the next opening shortlist
         if: success()
         run: |
@@ -212,8 +246,39 @@ jobs:
             reports/
           if-no-files-found: error
 
+  delivery-only:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.delivery_only == true && inputs.replay_date == '' && inputs.delivery_replay_date == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      TZ: Asia/Kolkata
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: professional-upgrade
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python delivery_screener.py --refresh-universe
+      - name: Publish Delivery on the same website
+        if: always() && !cancelled()
+        run: bash publish_dashboard.sh delivery
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: delivery-results
+          path: |
+            delivery_snapshot.json
+            reports/delivery_report_*.pdf
+          if-no-files-found: error
+
   historical-replay:
-    if: github.event_name == 'workflow_dispatch' && inputs.replay_date != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.replay_date != '' && inputs.delivery_replay_date == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -234,4 +299,31 @@ jobs:
         with:
           name: historical-replay
           path: reports/backtest_*
+          if-no-files-found: error
+
+  delivery-research:
+    if: github.event_name == 'workflow_dispatch' && inputs.delivery_replay_date != '' && inputs.replay_date == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      REPLAY_DATE: ${{ inputs.delivery_replay_date }}
+      REPLAY_SYMBOLS: ${{ inputs.replay_symbols }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: professional-upgrade
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Research Delivery at a completed historical close
+        run: |
+          args=(--date "$REPLAY_DATE")
+          if [[ -n "$REPLAY_SYMBOLS" ]]; then args+=(--symbols "$REPLAY_SYMBOLS"); fi
+          python delivery_screener.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: delivery-historical-research
+          path: delivery_replay/
           if-no-files-found: error

@@ -1,4 +1,5 @@
 """Optional delivery to explicitly configured Telegram/email destinations."""
+import argparse
 import os
 import smtplib
 import ssl
@@ -30,9 +31,9 @@ def email(event, text):
         smtp.send_message(m)
 
 
-def deliver(today, channels):
-    events = read_json(EVENTS, []) or []
-    state = read_json(STATE, {}) or {}
+def deliver(today, channels, *, events_path=EVENTS, state_path=STATE, mode=None):
+    events = read_json(events_path, []) or []
+    state = read_json(state_path, {}) or {}
     if state.get("date") != today:
         state = {"date": today}
     for channel, sender in channels.items():
@@ -40,7 +41,8 @@ def deliver(today, channels):
         for event in events:
             if str(event.get("time_ist", ""))[:10] != today or event["id"] in done:
                 continue
-            text = f"NSE PRO SCREENER | {event['title']}\n{event['message']}\n{event['time_ist']} (IST)"
+            label = f"NSE PRO SCREENER ({mode})" if mode else "NSE PRO SCREENER"
+            text = f"{label} | {event['title']}\n{event['message']}\n{event['time_ist']} (IST)"
             try:
                 sender(event, text)
             except Exception as exc:
@@ -48,13 +50,21 @@ def deliver(today, channels):
                 print(f"{channel} delivery failed ({type(exc).__name__}); will retry.")
                 break
             done.append(event["id"])
-            write_json(STATE, state)
+            write_json(state_path, state)
 
 
 if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--delivery", action="store_true")
+    args = cli.parse_args()
     channels = {}
     if all(os.environ.get(x) for x in ("TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID")):
         channels["telegram"] = lambda e, text: telegram(text)
     if all(os.environ.get(x) for x in ("SMTP_HOST","SMTP_USERNAME","SMTP_PASSWORD","SMTP_FROM","SMTP_TO")):
         channels["email"] = email
-    deliver(datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(), channels)
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+    if args.delivery:
+        deliver(today, channels, events_path=Path("delivery_events.json"),
+                state_path=Path("delivery_alert_delivery.json"), mode="Delivery")
+    else:
+        deliver(today, channels)

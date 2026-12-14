@@ -27,3 +27,16 @@ The dashboard opens at <http://127.0.0.1:8765>. During the regular trading sessi
 ## GitHub and alerts
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the branch, Actions, Pages, calendar, and optional alerts. See [PRO_GUIDE.md](PRO_GUIDE.md) for how to read outcomes and replay results.
+
+## One website, two modes
+
+- **Intraday:** unchanged 5-minute breakout criteria and entry window. The dashboard ranks all reported BUY setups, shows the strongest first and keeps the other tools in **More**. The 09:30 list is WATCH; the earliest qualifying 5-minute breakout is 09:35. The setup is not a same-day execution instruction.
+- **Delivery:** independent daily/weekly strategy for multi-session research. It evaluates the liquid Nifty 100 universe by default using completed daily and weekly data, market direction, trend, momentum, relative volume, breakout levels and volatility. It produces a separate BUY/WATCH list, history, outcomes, and closing PDF. Signals in this mode are not intraday signals and may evolve over subsequent sessions.
+
+Run the Delivery scanner after the daily bars have settled:
+
+```text
+python delivery_screener.py
+```
+
+Open the same dashboard and tap **Delivery** at the top. Switch back to **Intraday** without reloading a different website. All setups are rule-based research from an unofficial feed; neither mode connects to or submits orders in Groww.

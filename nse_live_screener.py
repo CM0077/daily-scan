@@ -930,6 +930,14 @@ def outcome_alerts(data, now):
                 event(kind, now, title, f"{symbol}: {result} on completed Yahoo candles.", symbol)
 
 
+def rank_for_publication(signals, top):
+    """Keep the existing featured limit, but retain every qualifying BUY."""
+    ranked = sorted(signals, key=lambda signal: (-float(signal["score"]), signal["sym"]))
+    featured = ranked[:top]
+    extra = [signal for signal in ranked[top:] if signal["side"] == "BUY"]
+    return {"featured": featured, "published": featured + extra}
+
+
 def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -> None:
     now_ist = clock or (lambda: pd.Timestamp.now(tz=IST))
     if not target_day:
@@ -988,8 +996,10 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
     sigs, all_sigs = [], []
     if can_signal:
         bias, all_sigs = scan(available, shortlist, now, args.support or None, args.ignore_market, len(shortlist))
-        sigs = all_sigs[:args.top]
-        render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
+        ranked = rank_for_publication(all_sigs, args.top)
+        sigs = ranked["published"]
+        featured_buys = {s["sym"] for s in ranked["featured"] if s["side"] == "BUY"}
+        render(bias, ranked["featured"], now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
         for sig in sigs:
             sig["time_ist"] = str(now)
             if sig["side"] == "BUY":
@@ -1001,15 +1011,16 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
                 sig["rsi"] = float(last.rsi)
                 sig["current_price"] = float(last.close)
                 if (now.date(), sig["sym"], "BUY") not in seen:
-                    sig["sector"] = get_stock_sector(sig["sym"])
+                    if sig["sym"] in featured_buys:
+                        sig["sector"] = get_stock_sector(sig["sym"])
                     event("BUY", now, "BUY setup – research only", f"{sig['sym']} entry ₹{sig['enter']:.2f}. Manual execution only.", sig["sym"])
                 elif sig["sym"] in SECTOR_CACHE:
                     sig["sector"] = SECTOR_CACHE[sig["sym"]]
         persist_signal_context(sigs, now, seen)
         log_new(sigs, now, seen)
     all_watches = watch_candidates(available, shortlist, now, bias, all_sigs, len(shortlist)) if in_entry else []
-    watches = all_watches[:args.top]
-    for watch in watches:
+    watches = all_watches
+    for watch in watches[:args.top]:
         event("WATCH", now, "WATCH – near breakout", f"{watch['symbol']} is approaching its opening range. Not a BUY signal.", watch["symbol"])
     selected = {x["sym"] for x in sigs} | {x["symbol"] for x in watches} | set(read_buys(now.date()).get("symbol", []))
     for sym in selected.intersection(sessions):

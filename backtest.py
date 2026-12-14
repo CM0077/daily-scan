@@ -31,7 +31,7 @@ def replay(data, symbols, day):
             continue
         eligible = [symbol for symbol in symbols if symbol in at_signal and
                     expected.isin(at_signal[symbol].index).all()]
-        _, signals = scr.scan(at_signal, eligible, now, None, False, 10)
+        _, signals = scr.scan(at_signal, eligible, now, None, False, len(eligible))
         for s in signals:
             symbol = s["sym"]
             if symbol in seen or s["side"] != "BUY":

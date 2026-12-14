@@ -15,3 +15,13 @@ python backtest.py --date YYYY-MM-DD --symbols SYMBOL1,SYMBOL2 --universe-as-of 
 ```
 
 The replay looks only at completed bars available at each historical signal timestamp. No broker integration or risk-management module is installed.
+
+## Delivery mode
+
+A separate end-of-day screen ranks qualifying long setups using completed daily and weekly candles. It checks multi-timeframe trend, the broad-market benchmark, liquidity, RSI, MACD, ADX, relative volume, prior breakout levels, and volatility. It uses its own research entries, stop and targets rather than the 5-minute intraday opening range. Targets and stops are scenarios, not instructions; a price can gap through a stop. Options, leverage, automatic orders and predictions of guaranteed profit are not included.
+
+See the run's report and data coverage. Checkpoints and outcomes are measured for the chosen strategy and are not combined with intraday performance.
+
+Delivery BUY uses a rising completed weekly EMA 20, a bullish Nifty 50 trend, price above an aligned daily EMA 20/50/200, RSI 52–72, ADX at least 20, positive and non-decreasing MACD histogram, at least 1.5× average daily volume, and a close above the preceding 20-session high without exceeding 1.5 ATR of extension. The liquidity shortlist uses at least ₹10 crore average preceding-session daily turnover; the strategy does not rank by the incomplete day's data. The stop is volatility-based and target references are 2R and 3R. WATCH is an earlier shortlist, not a BUY.
+
+Delivery forward results start with the next trading session and track up to 20 sessions. Missing bars or a large price discontinuity are excluded from measured outcomes. If stop and target are both touched in one day, the result assumes stop first. A historical Delivery scan with `python delivery_screener.py --date YYYY-MM-DD` is isolated and does not count as a verified forward result. The reported target-hit rate is never a forecast.

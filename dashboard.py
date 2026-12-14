@@ -21,6 +21,32 @@ def read_json(path, default):
         return default
 
 
+def signal_rows(path):
+    if not path.is_file():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        rows = [r for r in csv.DictReader(f) if r.get("time_ist") and r.get("symbol") and r.get("side")]
+    return sorted(rows, key=lambda r: r["time_ist"], reverse=True)
+
+
+def delivery_snapshot(reports):
+    latest = read_json(ROOT / "delivery_snapshot.json", {})
+    rows = signal_rows(ROOT / "delivery_signal_history.csv")
+    session = latest.get("session")
+    pdfs = sorted((p.name for p in reports.glob("delivery_*.pdf") if p.is_file()), reverse=True)
+    replay_paths = sorted(reports.glob("delivery_backtest*.json"), reverse=True)
+    events = read_json(ROOT / "delivery_events.json", [])
+    if not events:
+        events = read_json(ROOT / "delivery_events.json", {}).get("events", []) or latest.get("events", [])
+    return {"snapshot": latest, "rows": [r for r in rows if session and (r.get("session") or r["time_ist"][:10]) == session],
+            "history": rows[:1000], "history_total": len(rows), "events": events[-500:],
+            "outcomes": read_json(ROOT / "delivery_outcomes.json", []),
+            "system": read_json(ROOT / "delivery_status.json", {}),
+            "report_files": pdfs, "performance": read_json(ROOT / "delivery_performance.json", {})
+            or read_json(reports / "delivery_performance.json", {}),
+            "backtest": read_json(replay_paths[0], {}) if replay_paths else {}}
+
+
 def snapshot():
     now = datetime.now(IST)
     day = now.date().isoformat()
@@ -32,12 +58,7 @@ def snapshot():
             market = "PRE-OPEN"
         elif 555 <= minute < 930:
             market = "OPEN"
-    path = ROOT / "signals_log.csv"
-    all_rows = []
-    if path.exists():
-        with path.open(encoding="utf-8", newline="") as f:
-            all_rows = [r for r in csv.DictReader(f) if r.get("time_ist") and r.get("symbol") and r.get("side")]
-    all_rows.sort(key=lambda r: r["time_ist"], reverse=True)
+    all_rows = signal_rows(ROOT / "signals_log.csv")
     rows = [r for r in all_rows if r["time_ist"].startswith(day)]
     counts = {}
     for r in all_rows:
@@ -48,7 +69,7 @@ def snapshot():
     indices = read_json(ROOT / "indices.json", {})
     reports = ROOT / "reports"
     performance = read_json(reports / "performance.json", {})
-    pdfs = sorted((p.name for p in reports.glob("*.pdf") if p.is_file()), reverse=True)
+    pdfs = sorted((p.name for p in reports.glob("*.pdf") if p.is_file() and not p.name.startswith("delivery_")), reverse=True)
     replay_paths = sorted(reports.glob("backtest_*.json"), reverse=True)
     replay = read_json(replay_paths[0], {}) if replay_paths else {}
     outcome_paths = sorted(reports.glob("outcomes_*.json"), reverse=True)
@@ -62,7 +83,8 @@ def snapshot():
             "history": all_rows[:1000], "history_total": len(all_rows), "holidays": holidays,
             "calendar_years": sorted({d[:4] for d in holidays}),
             "report_files": pdfs, "backtest": replay, "outcome_date": outcome_date, "outcomes": outcomes[:200],
-            "events": events[-500:], "system": read_json(ROOT / "system_status.json", {})}
+            "events": events[-500:], "system": read_json(ROOT / "system_status.json", {}),
+            "delivery": delivery_snapshot(reports)}
 
 
 class Handler(BaseHTTPRequestHandler):
