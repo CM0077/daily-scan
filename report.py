@@ -203,12 +203,15 @@ def build_rows(buys: pd.DataFrame, data: dict, day, *, signal_context=None, avai
         if "rvol" in technical and "adx" in technical:
             technical["setup"] = ("RVOL >= 2x" if technical["rvol"] >= 2 else "RVOL < 2x") + (
                 " / ADX >= 25" if technical["adx"] >= 25 else " / ADX < 25")
+        entry_setup = stored.get("entry_setup") or r.get("entry_setup")
+        if entry_setup == scr.EARLY_SETUP:
+            technical.pop("opening_range_high", None)
         headline = stored.get("news_headline") or r.get("news_headline")
         rows.append({
             "sym": sym, "time": hhmm, "entry": entry, "stop": stop, "t1": t1, "t2": t2,
             "p12": point(NOON), "p315": point(CLOSE_CHECK), "p330": point(FINAL_CHECK),
             "peak": peak_after_signal(df, day, sig_time, available_at),
-            "technical": technical, "news_headline": headline if isinstance(headline, str) and headline.strip() else None,
+            "technical": technical, "entry_setup": entry_setup, "news_headline": headline if isinstance(headline, str) and headline.strip() else None,
             **outcome_details(df, day, hhmm, stop, t1, t2, available_at=available_at,
                               opening_range_high=technical.get("opening_range_high")),
         })

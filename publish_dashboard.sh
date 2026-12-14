@@ -2,7 +2,7 @@
 # One writer per repo session. Runtime files are distinct from strategy code.
 set -euo pipefail
 phase="${1:-intraday}"
-python market_overview.py
+if [[ "$phase" != "intraday-opening" ]]; then python market_overview.py; fi
 export_dir=$(mktemp -d)
 trap 'rm -rf "$export_dir"' EXIT
 python dashboard.py --export --output "$export_dir"

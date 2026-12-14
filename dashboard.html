@@ -308,7 +308,7 @@ function expectedDailySession(local){
  return null;
 }
 const cal = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',weekday:'long',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
-function session(){const p=Object.fromEntries(cal.formatToParts(new Date()).map(v=>[v.type,v.value]));const day=p.year+'-'+p.month+'-'+p.day,m=Number(p.hour)*60+Number(p.minute), holiday=obj(model.holidays)[day], known=list(model.calendar_years).includes(p.year), weekend=['Saturday','Sunday'].includes(p.weekday), open=known&&!weekend&&!holiday&&m>=555&&m<930, entries=open&&m>=570&&m<=870;let label=weekend?'Market closed · Weekend':holiday?'Market closed · '+holiday:!known?'NSE calendar not verified':m<555?'Before market open':m>=930?'Market closed':m<570?'Market open · Opening range':m<575?'Market open · Watchlist':m<=870?'Market open · Scanning':'Market open · Tracking only';return {p,day,m,holiday,open,entries,label}}
+function session(){const p=Object.fromEntries(cal.formatToParts(new Date()).map(v=>[v.type,v.value]));const day=p.year+'-'+p.month+'-'+p.day,m=Number(p.hour)*60+Number(p.minute), holiday=obj(model.holidays)[day], known=list(model.calendar_years).includes(p.year), weekend=['Saturday','Sunday'].includes(p.weekday), open=known&&!weekend&&!holiday&&m>=555&&m<930, entries=open&&m>=560&&m<=870;let label=weekend?'Market closed · Weekend':holiday?'Market closed · '+holiday:!known?'NSE calendar not verified':m<555?'Before market open':m>=930?'Market closed':m<560?'Market open · First candle':m<575?'Market open · Early scan':m<=870?'Market open · Scanning':'Market open · Tracking only';return {p,day,m,holiday,open,entries,label}}
 function clock(){const v=session(),s=$('session');
  if(isDelivery()){
   const last=sessionOf(obj(currentModel().snapshot));
@@ -356,8 +356,8 @@ function growwLink(row,compact=false){
  a.setAttribute('aria-label',action+' (opens in a new tab)');
  return a;
 }
-const signalTable=(rows,fil)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.side==='BUY'?growwLink(r,true):r.symbol,b(r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
-const signalRow=(s,time,session)=>({time_ist:time,session:s.session??session,symbol:s.sym||s.symbol,groww_url:s.groww_url,side:s.side,entry:s.enter??s.entry,stop:s.stop,target1:s.t1??s.target1,target2:s.t2??s.target2,score:s.score});
+const signalTable=(rows,fil)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.side==='BUY'?growwLink(r,true):r.symbol,b(r.setup==='EARLY_5M'?'EARLY BUY':r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
+const signalRow=(s,time,session)=>({time_ist:time,session:s.session??session,symbol:s.sym||s.symbol,groww_url:s.groww_url,side:s.side,entry:s.enter??s.entry,stop:s.stop,target1:s.t1??s.target1,target2:s.t2??s.target2,score:s.score,setup:s.setup});
 function quoteTiles(d,keys){return keys.map(([k,name])=>{const q=obj(obj(d.indices)[k]);return tile(name,num(q.price,2),q.time?pct(q.session_change)+' · '+timestr(q.time)+(q.delayed?' · Delayed':''):'No timestamped quote',Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'')})}
 const PDF_JS_ROOT='https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
 let pdfModule, pdfPreview=null;
@@ -487,8 +487,10 @@ const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h
   return {snap,m,h,local,ready,live:ready,decision,candles,expected,evaluated,lastBar,reason};
  }
  const ready=!failed&&local.entries&&validAge(snapshotAge,15)&&validAge(candles,25)&&String(snap.time_ist||'').startsWith(local.day);
- const live=ready&&local.m>=575&&['BUY','DO_NOT_BUY'].includes(status), decision=live?(status==='BUY'?'BUY':'DO NOT BUY'):'WAIT';
- const reason=failed?'Refresh failed.':!local.entries?'Outside the entry window.':local.m<575?'Watchlist only until 09:35 IST.':!ready?'Latest intraday scan is stale or missing.':!live?'Checking the opening-range breakout.':'Completed 5-minute scan.';
+ const opening=local.m<575;
+ const phaseOk=opening?(m.phase==='EARLY'&&validAge(candles,5)):m.phase!=='EARLY';
+ const live=ready&&phaseOk&&['BUY','DO_NOT_BUY'].includes(status), decision=live?(status==='BUY'?'BUY':'DO NOT BUY'):'WAIT';
+ const reason=failed?'Refresh failed.':!local.entries?'Outside the 09:20–14:30 entry window.':!live?(m.reason||(opening?'Waiting for a fresh 09:20 or later candle.':'Waiting for a confirmed opening-range scan.')):opening?'Early momentum · completed 5-minute candle.':'Confirmed-phase scan · completed 5-minute candle.';
  return {snap,m,h,local,ready,live,decision,candles,reason};
 };
 const ranked=c=>list(c.snap.signals).filter(x=>x.side==='BUY').map(x=>signalRow(x,x.time_ist??c.snap.time_ist,c.evaluated)).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
@@ -513,11 +515,12 @@ function drawFrontBuys(){
  const panels=['intraday','delivery'].map(strategy=>{
   const d=currentModel(strategy),c=scans(d,strategy),v=homeBuys(d,c);
   const title=strategy==='intraday'?'Intraday BUY':'Delivery BUY';
+  const isEarly=strategy==='intraday'&&c.live&&c.m.phase==='EARLY';
   const card=el('article',null,'buy-front-card');card.setAttribute('aria-label',title);card.dataset.strategy=strategy;
   const head=el('div',null,'buy-front-head');
   head.append(el('h3',title),decisionBadge(c.decision));card.append(head);
   const dateLabel=v.date?' · '+new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(v.date+'T00:00:00Z')):'';
-  const status=v.kind==='logged'?'Last logged'+dateLabel+' · not current':v.kind==='current'?(v.rows.length?'Verified'+dateLabel:'No BUY in latest scan'+dateLabel):c.reason;
+  const status=v.kind==='logged'?'Last logged'+dateLabel+' · not current':v.kind==='current'?(v.rows.length?(isEarly?'Early momentum':'Verified')+dateLabel:'No BUY in latest scan'+dateLabel):c.reason;
   const dateLine=el('p',status,'muted');if(v.date)dateLine.title=v.date;card.append(dateLine);
   for(const r of v.rows){
    const row=el('div',null,'buy-front-row'),top=el('div',null,'buy-front-first');
@@ -562,7 +565,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  set('movers',groups.map(([k,l])=>{const box=el('div',null,'tile');const vals=list(m[k]);box.append(el('h3',l),table(['Stock',k==='active'?'Traded value':'Change'],vals.map(x=>[x.symbol,k==='active'&&isNum(x.turnover)?'₹'+num(x.turnover/10000000,2)+' cr':pct(x.change)]),'No completed values.'));return box}));
  set('sectorTiles',quoteTiles(d,[['it','IT'],['auto','Auto'],['pharma','Pharma'],['fmcg','FMCG'],['metal','Metal'],['realty','Realty'],['energy','Energy']]));
 }
-const checkLabels={vwap:'VWAP confirmation',ema:'EMA 9/20/50 alignment',orb:'Opening-range breakout',rvol:'Relative volume threshold',rsi:'RSI within required range',macd:'MACD momentum',adx:'ADX strength threshold',nifty:'Nifty trend confirmation'};
+const checkLabels={vwap:'VWAP confirmation',ema:'EMA 9/20/50 alignment',orb:'Opening-range breakout',opening_move:'Early opening momentum',rvol:'Relative volume threshold',rsi:'RSI within required range',macd:'MACD momentum',adx:'ADX strength threshold',nifty:'Nifty trend confirmation'};
 const dailyChecks={liquidity:'Average daily traded value',ema_trend:'Daily EMA 20 / 50 / 200 trend',weekly_trend:'Weekly trend confirmation',benchmark:'Nifty daily trend',rsi:'Daily RSI in range',macd:'Daily MACD momentum',adx:'Daily ADX strength',rvol:'Daily relative volume',breakout:'20-session resistance breakout',atr_extension:'Breakout extension within ATR'};
 function closingChart(snapshot,symbol,strategy){
  const daily=strategy==='delivery',store=obj(snapshot.price_history);
@@ -695,7 +698,8 @@ function drawStock(d,c){
  const articles=list(obj(sig.news).articles);if(articles.some(a=>validAge(headlineAge(a.published),1440)))title.append(b('NEW','neutral'));
  det.append(title,el('p',isDelivery()?'NSE session: '+(r.session||String(r.time_ist||'').slice(0,10)||'Unavailable')+' · Horizon: '+(isNum(sig.horizon_sessions)?num(sig.horizon_sessions)+' sessions':'Not recorded'):'Signal / candidate time: '+timestr(r.time_ist), 'muted'));
  if(outcome)det.append(el('p','Lifecycle: '+(outcome.result??outcome.status??'Unknown')+' · Last tracked session: '+(outcome.last_session??'Unavailable')+' · '+pct(outcome.change_pct),'muted'));
- const prices=el('div',null,'grid');prices.append(tile('Entry',money(r.entry)),tile('Last completed price',money(now),isNum(move)?pct(move)+' vs entry':'Not a live quote'),tile('Stop-loss',money(r.stop)),tile('Target 1',money(r.target1)),tile('Target 2',money(r.target2)),tile('Breakout level',money(sig.breakout)));det.append(prices);
+ const prices=el('div',null,'grid');prices.append(tile('Entry',money(r.entry)),tile('Last completed price',money(now),isNum(move)?pct(move)+' vs entry':'Not a live quote'),tile('Stop-loss',money(r.stop)),tile('Target 1',money(r.target1)),tile('Target 2',money(r.target2)),tile(sig.setup==='EARLY_5M'?'First candle high':'Breakout level',money(sig.breakout)));det.append(prices);
+ if(sig.setup==='EARLY_5M')det.append(el('p','Early momentum setup. Not a confirmed 15-minute breakout.','muted'));
  const checks=obj(sig.checklist), ul=el('ul',null,'checklist');for(const [k,label] of Object.entries(isDelivery()?dailyChecks:checkLabels)){const state=checks[k], item=el('li');item.append(el('span',label),b(state===true||state==='PASS'?'PASS':state===false||state==='FAIL'?'FAIL':'Not recorded',state===true||state==='PASS'?'good':state===false||state==='FAIL'?'bad':'neutral'));ul.append(item)}
  const sec=obj(sig.sector), sector=sec.name??(typeof sig.sector==='string'?sig.sector:'Not recorded'), sectorChange=obj(obj(d.indices)[sec.index_key]).session_change??sig.sector_change;
  det.append(el('h3','Technical conditions at the scan'),ul,el('p','Relative volume: '+num(sig.rvol??(watch&&!isDelivery()?sig.score:null),2)+' · ADX: '+num(sig.adx,1)+' · RSI: '+num(sig.rsi,1)+' · Sector: '+sector+' · Sector index proxy: '+pct(sectorChange),'muted'));
@@ -725,7 +729,7 @@ function drawPerformance(d){const rows=Object.entries(obj(d.performance));set('p
  const rep=obj(d.backtest);set('replaySummary',Object.keys(rep).length?[el('p','Replay '+(rep.date||rep.day||rep.session||'')+' · '+(rep.status||'Published')),el('p','Signals: '+num(rep.total_signals??rep.signal_count??(Array.isArray(rep.signals)?rep.signals.length:rep.signals))+' · Measured outcomes: '+num(rep.measured??rep.summary?.measured)),el('p',list(rep.warnings).join(' ')||rep.note||rep.warning||'')]:[empty('No machine-readable replay summary has been published.')]);}
 function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
  set('systemTiles',[tile('Snapshot',timestr(d.now),failed?'Refresh failed':'Export timestamp'),tile('Scanner heartbeat',timestr(h.heartbeat_ist||h.time_ist),h.status||'Heartbeat not published'),tile('Last successful scan',timestr(h.last_successful_scan_ist),s.status||'No scan status'),tile(isDelivery()?'Completed daily session':'Latest Yahoo candle',isDelivery()?(c.lastBar||'Unavailable'):timestr(s.candle_end),isDelivery()?(c.expected?'Expected session '+c.expected:'Calendar not verified'):c.local.open&&Number.isFinite(c.candles)?num(Math.max(0,c.candles),1)+' min old':isNum(m.delay_minutes)?num(m.delay_minutes,1)+' min behind at scan time':'Data delay unavailable'),tile('Missing or stale candles',num(m.missing??m.missing_count??h.missing),'No inference from a failed data request'),tile('Scan coverage',isNum(m.completion_pct)?num(m.completion_pct,1)+'%':'—',isNum(m.universe)?num(m.received??m.downloaded)+' / '+num(m.universe)+' shortlist':'No coverage data')]);plain('systemError',h.last_error?'Last scanner error: '+h.last_error:'No scanner error reported in this snapshot.');
- plain('systemScope',isDelivery()?'Universe: '+(s.universe_source||'Nifty 100')+(isNum(m.eligibility_universe)?' · Daily data: '+num(m.liquidity_received)+' / '+num(m.eligibility_universe)+' · Deep checks: '+num(m.received)+' / '+num(m.universe):''):'Universe: existing NSE intraday liquidity shortlist.');
+ plain('systemScope',isDelivery()?'Universe: '+(s.universe_source||'Nifty 100')+(isNum(m.eligibility_universe)?' · Daily data: '+num(m.liquidity_received)+' / '+num(m.eligibility_universe)+' · Deep checks: '+num(m.received)+' / '+num(m.universe):''):'Universe: '+(m.scope||'NSE intraday liquidity shortlist')+'.');
  const years=list(d.calendar_years);plain('calendarInfo',years.length?'Loaded scheduled holiday calendar: '+years.join(', ')+'. Special sessions or later exchange amendments may not be reflected.':'No official-year holiday dates loaded in this snapshot.');
  set('calendarRows',[table(['Date (IST)','Scheduled market holiday'],Object.entries(obj(d.holidays)).sort((a,b)=>a[0].localeCompare(b[0])),'No holiday records are available.')]);
 }

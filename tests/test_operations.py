@@ -42,14 +42,34 @@ class OperationsTests(TestCase):
             scanner.run_pass(self.args, symbols, None, set(), clock=lambda: now)
         return state.read_json("market_snapshot.json"), scan
 
-    def test_930_watchlist_without_early_buy(self):
+    def test_930_watchlist_with_no_qualifying_early_buy(self):
         snap, scan = self.run_scan("09:30:00", {"NIFTY":frame(),"ABC":frame()},
                                    watches=[{"symbol":"ABC","price":101,"breakout":102,"score":1.6}])
-        scan.assert_not_called()
-        self.assertEqual(snap["status"], "WAIT")
+        scan.assert_called_once()
+        self.assertEqual(snap["status"], "DO NOT BUY")
+        self.assertEqual(snap["metrics"]["phase"], "EARLY")
         self.assertEqual([w["symbol"] for w in snap["watches"]], ["ABC"])
-        self.assertEqual([e["type"] for e in state.read_json("events.json")], ["WATCH"])
+        self.assertEqual([e["type"] for e in state.read_json("events.json")], ["WATCH","DO_NOT_BUY"])
         self.assertIn("last_successful_scan_ist", state.read_json("system_status.json"))
+
+    def test_920_runs_before_935_and_919_never_signals(self):
+        for stamp in ("09:19:59","09:20:10"):
+            snap, scan = self.run_scan(stamp, {"NIFTY":frame(),"ABC":frame()})
+            if stamp.startswith("09:19"):
+                scan.assert_not_called()
+                self.assertEqual(snap["status"],"WAIT")
+            else:
+                scan.assert_called_once()
+                self.assertEqual(scan.call_args.args[2],pd.Timestamp("2026-12-14 09:20",tz=scanner.IST))
+                self.assertEqual(snap["status"],"DO NOT BUY")
+                self.assertEqual(snap["metrics"]["phase"],"EARLY")
+
+    def test_935_does_not_replay_an_outdated_early_signal(self):
+        stale_frame=frame().iloc[:-2]  # Last close 09:30.
+        snap, scan=self.run_scan("09:35:15",{"NIFTY":stale_frame,"ABC":stale_frame})
+        scan.assert_not_called()
+        self.assertEqual(snap["status"],"WAIT")
+        self.assertIn("09:35",snap["metrics"]["reason"])
 
     def test_missing_opening_candle_is_wait_not_rejected(self):
         snap, scan = self.run_scan("09:35:00", {"NIFTY":frame(),"ABC":frame("09:20:00")})

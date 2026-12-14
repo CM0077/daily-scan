@@ -39,7 +39,7 @@ def replay(data, symbols, day):
             seen.add(symbol)
             rows.append({"time": str(now), "time_ist": str(now), "symbol": symbol,
                          "entry": s["enter"], "stop": s["stop"],
-                         "target1": s["t1"], "target2": s["t2"]})
+                         "target1": s["t1"], "target2": s["t2"], "entry_setup":s.get("setup")})
     return rows
 
 

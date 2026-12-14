@@ -55,8 +55,13 @@ T1_R, T2_R = 2.0, 3.0
 MAX_RISK_ATR = 1.5
 MAX_EXTENSION_ATR = 1.0
 OR_END = dtime(9, 30)
-FIRST_ENTRY, LAST_ENTRY = dtime(9, 30), dtime(14, 30)
-FIRST_SIGNAL = dtime(9, 35)   # earliest scan that can fire: the 9:15-9:30 range must close first, then a candle must break it
+FIRST_ENTRY, LAST_ENTRY = dtime(9, 20), dtime(14, 30)
+FIRST_SIGNAL = FIRST_ENTRY
+ORB_FIRST_SIGNAL = dtime(9, 35)
+EARLY_MAX_AGE = 5
+EARLY_SHORTLIST = 60
+EARLY_SETUP = "EARLY_5M"
+ORB_SETUP = "ORB_15M"
 SESSION_END = dtime(15, 30)   # cloud run stops here; the PDF report is built right after
 SKIP_SYMBOLS = {"GUJVICTORY", "TANFACIND"}   # Yahoo has no data for these (see yahoo_download.log)
 CANDLE = pd.Timedelta(minutes=5)
@@ -545,7 +550,7 @@ def evaluate(sym: str, raw: pd.DataFrame, now: pd.Timestamp, sides: set[str]) ->
     d = add_indicators(completed(raw, now))
     today = now.date()
     t, p = d[d["day"] == today], d[d["day"] < today]
-    if p.empty or len(t) < 4:
+    if p.empty or t.empty:
         return None
     # Skip a symbol if its most recent completed Yahoo candle is stale.
     symbol_candle_end = t.index[-1] + CANDLE
@@ -555,16 +560,43 @@ def evaluate(sym: str, raw: pd.DataFrame, now: pd.Timestamp, sides: set[str]) ->
     required = ["vwap", "rsi", "macd_hist", "ema9", "ema20", "ema50", "adx", "atr"]
     if not np.isfinite(last[required].to_numpy(dtype=float)).all() or last["atr"] <= 0:
         return None
-    orb = t[t.index.time < OR_END]
-    if len(orb) < 3:
-        return None
-    or_hi, or_lo = orb["high"].max(), orb["low"].min()
     yday = p[p["day"] == p["day"].iloc[-1]]
     pdh, pdl = yday["high"].max(), yday["low"].min()
     rv = rel_volume(d, today, last.name.time())
     if rv is None or rv < MIN_RVOL:
         return None
     px, atr = last["close"], last["atr"]
+    # 09:20 is opening momentum, not a break of the incomplete 15-minute range.
+    if FIRST_SIGNAL <= symbol_candle_end.time() < ORB_FIRST_SIGNAL:
+        opening = pd.Timestamp(datetime.combine(today, dtime(9, 15)), tz=IST)
+        expected = pd.date_range(opening, last.name, freq=CANDLE)
+        if (not expected.isin(t.index).all() or symbol_candle_end != now
+                or "BUY" not in sides or "open" not in t.columns):
+            return None
+        first = t.loc[opening]
+        if len(expected) == 1:
+            span = last["high"] - last["low"]
+            opening_move = (span > 0 and px > last["open"] and
+                            (px-last["low"])/span >= .70 and px-last["open"] <= MAX_EXTENSION_ATR*atr)
+        else:
+            opening_move = px > first["high"] and px-first["high"] <= MAX_EXTENSION_ATR*atr
+        risk = max(atr, px-last["low"])
+        if (opening_move and px > last["vwap"] and last["ema9"] > last["ema20"] > last["ema50"]
+                and last["adx"] > ADX_MIN and LONG_RSI[0] <= last["rsi"] <= LONG_RSI[1]
+                and last["macd_hist"] > 0 and risk <= MAX_RISK_ATR*atr
+                and (pdh <= px or pdh-px >= T1_R*risk)):
+            return {"sym":sym,"side":"BUY","enter":tick(px),"stop":tick(px-risk),
+                    "t1":tick(px+T1_R*risk),"t2":tick(px+T2_R*risk),"setup":EARLY_SETUP,
+                    "opening_high":float(first["high"]),"score":float(rv*last["adx"]),
+                    "rvol":float(rv),"adx":float(last["adx"])}
+        return None
+
+    if symbol_candle_end.time() < ORB_FIRST_SIGNAL or len(t) < 4:
+        return None
+    orb = t[t.index.time < OR_END]
+    if len(orb) < 3:
+        return None
+    or_hi, or_lo = orb["high"].max(), orb["low"].min()
 
     if "BUY" in sides and px > last["vwap"] and px > or_hi and px - or_hi <= MAX_EXTENSION_ATR * atr \
             and last["ema9"] > last["ema20"] > last["ema50"] and last["adx"] > ADX_MIN \
@@ -573,7 +605,7 @@ def evaluate(sym: str, raw: pd.DataFrame, now: pd.Timestamp, sides: set[str]) ->
         if risk <= MAX_RISK_ATR * atr and (pdh <= px or pdh - px >= T1_R * risk):
             return {"sym": sym, "side": "BUY", "enter": tick(px), "stop": tick(px - risk),
                     "t1": tick(px + T1_R * risk), "t2": tick(px + T2_R * risk),
-                    "score": float(rv * last["adx"]), "rvol": float(rv), "adx": float(last["adx"])}
+                    "setup": ORB_SETUP, "score": float(rv * last["adx"]), "rvol": float(rv), "adx": float(last["adx"])}
 
     if "SELL" in sides and px < last["vwap"] and px < or_lo and or_lo - px <= MAX_EXTENSION_ATR * atr \
             and last["ema9"] < last["ema20"] < last["ema50"] and last["adx"] > ADX_MIN \
@@ -582,7 +614,7 @@ def evaluate(sym: str, raw: pd.DataFrame, now: pd.Timestamp, sides: set[str]) ->
         if risk <= MAX_RISK_ATR * atr and (pdl >= px or px - pdl >= T1_R * risk):
             return {"sym": sym, "side": "SELL", "enter": tick(px), "stop": tick(px + risk),
                     "t1": tick(px - T1_R * risk), "t2": tick(px - T2_R * risk),
-                    "score": float(rv * last["adx"]), "rvol": float(rv), "adx": float(last["adx"])}
+                    "setup": ORB_SETUP, "score": float(rv * last["adx"]), "rvol": float(rv), "adx": float(last["adx"])}
     return None
 
 
@@ -592,6 +624,11 @@ def scan(data: dict[str, pd.DataFrame], symbols: list[str], now: pd.Timestamp,
     sides = {"LONG": {"BUY"}, "SHORT": {"SELL"}}.get(
         bias, {"BUY", "SELL"} if ignore_market else set())
     sigs = []
+    early = FIRST_SIGNAL <= now.time() < ORB_FIRST_SIGNAL
+    if early:
+        # The early phase never bypasses the Nifty trend, even in an experimental local run.
+        sides = {"BUY"} if bias == "LONG" else set()
+        symbols = symbols[:EARLY_SHORTLIST]
     for sym in symbols:
         if sym in data and sides:
             try:
@@ -795,6 +832,18 @@ def warm_next_session(args, now):
         print("Next-session shortlist was not cached: coverage below configured minimum.")
 
 
+def opening_fallback_symbols(path=None):
+    """Use the bundled verified Nifty 100 list only while the full shortlist is cold."""
+    source = path or Path(__file__).resolve().parent / "config" / "nifty100_members.csv"
+    try:
+        with source.open(encoding="utf-8-sig", newline="") as f:
+            return sorted({row.get("Symbol", "").strip().upper() for row in csv.DictReader(f)
+                           if row.get("Series", "").strip().upper() == "EQ"
+                           and re.fullmatch(r"[A-Za-z0-9&._-]+",row.get("Symbol","").strip())})
+    except (OSError, csv.Error):
+        return []
+
+
 def run_yahoo(args) -> None:
     target_day = None
     if args.date:
@@ -828,6 +877,36 @@ def run_yahoo(args) -> None:
         cached = read_json(cache, {}) or {}
         if cached.get("date") == today and cached.get("settings") == settings:
             shortlist = cached.get("symbols")
+    if not shortlist and args.watch and not target_day and pd.Timestamp.now(tz=IST).time() < ORB_FIRST_SIGNAL:
+        opening_pool = opening_fallback_symbols()
+        if opening_pool:
+            try:
+                provisional, ok, total = build_liquid_shortlist(
+                    opening_pool, min(args.max_intraday_symbols, EARLY_SHORTLIST), args.min_turnover_cr)
+            except SystemExit as exc:
+                print(f"Early shortlist unavailable: {exc}", flush=True)
+                provisional, ok, total = [], 0, 1
+            if provisional and ok / max(1, total) >= MIN_DAILY_COVERAGE:
+                stamp = pd.Timestamp.now(tz=IST)
+                first = pd.Timestamp(datetime.combine(stamp.date(), FIRST_SIGNAL), tz=IST) + pd.Timedelta(seconds=5)
+                provisional_seen = load_seen(stamp.date())
+                if stamp < first:
+                    print("Nifty 100 opening shortlist is ready. Waiting for the 09:20 check.", flush=True)
+                    time.sleep((first-stamp).total_seconds())
+                args.opening_scope = "Nifty 100 liquidity fallback"
+                try:
+                    while pd.Timestamp.now(tz=IST).time() < ORB_FIRST_SIGNAL:
+                        try:
+                            run_pass(args, provisional, None, provisional_seen)
+                        except Exception as exc:
+                            print(f"Opening scan failed; retrying at next candle: {str(exc)[:140]}", flush=True)
+                            record_wait(pd.Timestamp.now(tz=IST),"Early scan failed; retrying at the next candle.")
+                        if pd.Timestamp.now(tz=IST).time() < ORB_FIRST_SIGNAL:
+                            sleep_to_next_candle()
+                finally:
+                    del args.opening_scope
+                stamp = pd.Timestamp.now(tz=IST)
+                record_wait(stamp,"Preparing the full shortlist for the confirmed opening-range setup.")
     while not shortlist:
         all_symbols, _ = load_nse_equity_symbols(refresh=not args.use_cached_universe)
         shortlist, daily_ok, total = build_liquid_shortlist(
@@ -849,6 +928,12 @@ def run_yahoo(args) -> None:
     print("Universe: NSE main-board EQ shares. Five-minute checks: most liquid shortlist.")
 
     seen = set() if target_day else load_seen(pd.Timestamp.now(tz=IST).date())
+    if args.watch and not target_day:
+        now = pd.Timestamp.now(tz=IST)
+        at = pd.Timestamp(datetime.combine(now.date(), FIRST_SIGNAL), tz=IST) + pd.Timedelta(seconds=5)
+        if now < at:
+            print("Shortlist ready. The first completed-candle check is after 09:20 IST.", flush=True)
+            time.sleep((at-now).total_seconds())
     while True:
         try:
             run_pass(args, shortlist, target_day, seen)
@@ -932,7 +1017,9 @@ def persist_signal_context(sigs, now, seen):
         articles = s.get("news", {}).get("articles", [])
         items[s["sym"]] = {"news_headline": articles[0].get("title") if articles else None,
                            "news": articles,
-                           "technical": {"rvol":s["rvol"],"rsi":s["rsi"],"adx":s["adx"],"opening_range_high":s["breakout"]}}
+                           "entry_setup": s.get("setup",ORB_SETUP),
+                           "technical": {"rvol":s["rvol"],"rsi":s["rsi"],"adx":s["adx"],
+                                         **({"opening_range_high":s["breakout"]} if s.get("setup") != EARLY_SETUP else {})}}
     if new_buys:
         path.parent.mkdir(exist_ok=True)
         write_json(path, items)
@@ -970,6 +1057,10 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
     now_ist = clock or (lambda: pd.Timestamp.now(tz=IST))
     if not target_day:
         heartbeat("SCANNING", now_ist(), universe=len(shortlist))
+    request_at = now_ist()
+    early_request = not target_day and request_at.time() < ORB_FIRST_SIGNAL
+    if early_request:
+        shortlist = shortlist[:EARLY_SHORTLIST]
     data, intraday_ok = fetch_intraday_yahoo(shortlist)
     now = (pd.Timestamp(datetime.combine(target_day, dtime(14, 30)), tz=IST)
            if target_day else now_ist())
@@ -983,7 +1074,9 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
         print("Historical 14:30 snapshot only; not a backtest.")
         return
 
-    metrics = {"universe": len(shortlist), "received": 0, "downloaded": intraday_ok, "missing": len(shortlist)}
+    metrics = {"universe": len(shortlist), "received": 0, "downloaded": intraday_ok, "missing": len(shortlist),
+               "phase": "EARLY" if early_request else "OPENING_RANGE",
+               "scope": getattr(args,"opening_scope","NSE liquidity shortlist")}
     today_nifty = completed_session(nifty, now) if nifty is not None else None
     if today_nifty is None or today_nifty.empty:
         record_wait(now, "No completed Yahoo Nifty 5-minute candles for this session.", metrics=metrics)
@@ -993,6 +1086,18 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
     metrics["delay_minutes"] = round(age, 2)
     if age > MAX_FEED_AGE_MINUTES or has_session_gaps(today_nifty):
         record_wait(now, "Nifty candles are stale or missing inside the session.", last_end, metrics)
+        return
+    if early_request and now.time() >= ORB_FIRST_SIGNAL:
+        record_wait(now, "Early window has ended. Loading the full opening-range shortlist.", last_end, metrics)
+        return
+    if now.time() < FIRST_SIGNAL or last_end.time() < FIRST_SIGNAL:
+        record_wait(now, "Waiting for the first completed 09:15–09:20 candle.", last_end, metrics)
+        return
+    if early_request and age > EARLY_MAX_AGE:
+        record_wait(now, "Yahoo’s first candles arrived too late for an early BUY.", last_end, metrics)
+        return
+    if not early_request and last_end.time() < ORB_FIRST_SIGNAL:
+        record_wait(now, "Waiting for the 09:35 opening-range confirmation candle.", last_end, metrics)
         return
 
     available, sessions, movers, charts = {"NIFTY": nifty}, {}, [], {}
@@ -1028,8 +1133,8 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
         return
 
     bias = market_bias(nifty, last_end, args.support or None)
-    # Never treat the 09:30 boundary itself as a confirmed 5-minute breakout.
-    can_signal = in_entry and last_end.time() >= FIRST_SIGNAL and (args.any_time or now.time() >= FIRST_SIGNAL)
+    # Early and confirmed setups are distinct; the timing guards above reject stale early bars.
+    can_signal = in_entry
     sigs, all_sigs = [], []
     if can_signal:
         bias, all_sigs = scan(available, shortlist, last_end, args.support or None, args.ignore_market, len(shortlist))
@@ -1040,22 +1145,24 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
         for sig in sigs:
             sig["time_ist"] = str(now)
             if sig["side"] == "BUY":
-                sig["checklist"] = {k: True for k in ("vwap", "ema", "orb", "rvol", "rsi", "macd", "adx", "nifty")}
+                early = sig.get("setup") == EARLY_SETUP
+                sig["checklist"] = {k: True for k in ("vwap", "ema", "rvol", "rsi", "macd", "adx", "nifty")}
+                sig["checklist"]["opening_move" if early else "orb"] = True
                 sig["checklist"]["nifty"] = bias == "LONG"
                 frame = sessions[sig["sym"]]
                 last = add_indicators(completed(available[sig["sym"]], last_end)).iloc[-1]
-                sig["breakout"] = float(frame[frame.index.time < OR_END].high.max())
+                sig["breakout"] = sig["opening_high"] if early else float(frame[frame.index.time < OR_END].high.max())
                 sig["rsi"] = float(last.rsi)
                 sig["current_price"] = float(last.close)
                 if (now.date(), sig["sym"], "BUY") not in seen:
                     if sig["sym"] in featured_buys:
                         sig["sector"] = get_stock_sector(sig["sym"])
-                    event("BUY", now, "BUY setup – research only", f"{sig['sym']} entry ₹{sig['enter']:.2f}. Manual execution only.", sig["sym"])
+                    event("BUY", now, ("Early BUY" if early else "Opening-range BUY")+" – research only", f"{sig['sym']} entry ₹{sig['enter']:.2f}. Manual execution only.", sig["sym"])
                 elif sig["sym"] in SECTOR_CACHE:
                     sig["sector"] = SECTOR_CACHE[sig["sym"]]
         persist_signal_context(sigs, now, seen)
         log_new(sigs, now, seen)
-    all_watches = watch_candidates(available, shortlist, last_end, bias, all_sigs, len(shortlist)) if in_entry else []
+    all_watches = watch_candidates(available, shortlist, last_end, bias, all_sigs, len(shortlist)) if in_entry and last_end.time() >= OR_END else []
     watches = all_watches
     for watch in watches[:args.top]:
         event("WATCH", now, "WATCH – near breakout", f"{watch['symbol']} is approaching its opening range. Not a BUY signal.", watch["symbol"])
@@ -1072,7 +1179,7 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
                    gainers=sorted(movers,key=lambda x:x["change"],reverse=True)[:5],
                    losers=sorted(movers,key=lambda x:x["change"])[:5],
                    active=sorted(movers,key=lambda x:x["turnover"],reverse=True)[:5],
-                   reason=("Awaiting 09:35 or fresh completed breakout candle." if in_entry else "Outside the entry window; tracking prior signals.") if not can_signal else "")
+                   reason="Outside the entry window; tracking prior signals." if not can_signal else "")
     save_snapshot(status, sigs, watches, now, last_end, breadth, charts, metrics)
     heartbeat("ONLINE", now, last_successful_scan_ist=str(now), last_error=None, **metrics_status(metrics))
     render_tracker(available, now)

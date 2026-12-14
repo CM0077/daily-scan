@@ -2,14 +2,12 @@ name: NSE intraday screener
 
 on:
   schedule:
-    - cron: "45 3 * * 1-5" # 09:15 IST; GitHub runs cron only on the default branch
+    - cron: "35 3 * * 1-5" # 09:05 IST preparation; GitHub runs cron only on the default branch
   push:
     branches: [professional-upgrade]
     paths:
       - delivery_screener.py
       - config/nifty100_members.csv
-      - publish_dashboard.sh
-      - .github/workflows/screener.yml
   workflow_dispatch:
     inputs:
       delivery_only:
@@ -54,7 +52,7 @@ jobs:
     needs: calendar
     if: needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == '' && inputs.delivery_replay_date == '' && inputs.delivery_only != true
     runs-on: ubuntu-latest
-    timeout-minutes: 345
+    timeout-minutes: 355
     permissions:
       contents: write
     env:
@@ -91,13 +89,28 @@ jobs:
           ) &
           scanner=$!
           trap 'kill "$scanner" 2>/dev/null || true' EXIT
+          published=""
           while kill -0 "$scanner" 2>/dev/null; do
-            python dispatch_alerts.py
-            bash publish_dashboard.sh intraday || echo "::warning::Snapshot publication failed; retrying next cycle"
-            for i in $(seq 1 30); do
-              if ! kill -0 "$scanner" 2>/dev/null; then break; fi
-              sleep 10
-            done
+            minute=$(date +%H%M)
+            if [[ "$minute" < "0943" ]]; then
+              # Do not wait for the five-minute publisher cycle at the open.
+              # Skip extra index downloads on this latency-sensitive path.
+              if [[ -s market_snapshot.json ]]; then
+                fresh=$(sha256sum market_snapshot.json | cut -d' ' -f1)
+                if [[ "$fresh" != "$published" ]]; then
+                  if bash publish_dashboard.sh intraday-opening; then published="$fresh"; fi
+                  python dispatch_alerts.py
+                fi
+              fi
+              sleep 3
+            else
+              python dispatch_alerts.py
+              bash publish_dashboard.sh intraday || echo "::warning::Snapshot publication failed; retrying next cycle"
+              for i in $(seq 1 30); do
+                if ! kill -0 "$scanner" 2>/dev/null; then break; fi
+                sleep 10
+              done
+            fi
           done
           wait "$scanner"
       - name: Publish final entry snapshot

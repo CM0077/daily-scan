@@ -72,7 +72,7 @@ class ReportTests(unittest.TestCase):
             rows, quality = backtest.run_session({"A&B": self.df, "NIFTY": self.df}, ["A&B"], DAY)
         self.assertTrue(quality["complete"])
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["time"], "09:35:00")
+        self.assertEqual(rows[0]["time"], "09:20:00")
 
     def test_replay_requires_full_session_and_preceding_history(self):
         rows, quality = backtest.run_session({"A&B": self.df.loc[str(DAY)], "NIFTY": self.df}, ["A&B"], DAY)

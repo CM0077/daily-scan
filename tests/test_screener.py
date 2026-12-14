@@ -11,8 +11,8 @@ class ScreenerTests(unittest.TestCase):
             {"close": [100., 102., 103.], "low": [99., 98., 102.], "high": [101., 106., 104.]},
             index=pd.date_range("2026-12-11 15:15", periods=3, freq="5min", tz=scr.IST))
     def test_session_settings(self):
-        self.assertEqual(scr.FIRST_ENTRY, time(9,30))
-        self.assertEqual(scr.FIRST_SIGNAL, time(9,35))
+        self.assertEqual(scr.FIRST_ENTRY, time(9,20))
+        self.assertEqual(scr.FIRST_SIGNAL, time(9,20))
         self.assertEqual(scr.SESSION_END, time(15,30))
         self.assertEqual(report.FINAL_CHECK, scr.SESSION_END)
     def test_completed_candle(self):
