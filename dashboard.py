@@ -205,6 +205,9 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(urlsplit(self.path).path)
         if path == "/":
             data, kind = PAGE.encode("utf-8"), "text/html; charset=utf-8"
+        elif path == "/market-impact.json":
+            data = json.dumps(read_json(ROOT / "docs" / "market-impact.json", {})).encode("utf-8")
+            kind = "application/json"
         elif path == "/api/signals":
             try:
                 data, kind = json.dumps(snapshot(), allow_nan=False).encode("utf-8"), "application/json"
@@ -241,6 +244,9 @@ if __name__ == "__main__":
         out.mkdir(exist_ok=True)
         (out / "index.html").write_text(PAGE, encoding="utf-8")
         (out / "snapshot.json").write_text(json.dumps(snapshot(), allow_nan=False), encoding="utf-8")
+        impact = read_json(ROOT / "docs" / "market-impact.json", {})
+        if impact:
+            (out / "market-impact.json").write_text(json.dumps(impact), encoding="utf-8")
         raise SystemExit(0)
     print("NSE PRO SCREENER: http://127.0.0.1:8765")
     ThreadingHTTPServer(("127.0.0.1", 8765), Handler).serve_forever()

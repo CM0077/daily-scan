@@ -59,7 +59,21 @@ nav details:not([open]) .navmenu{display:none}
 .navgroup a{padding:.34rem .65rem;font-size:.82rem}
 main{padding-top:10px;padding-bottom:28px}
 main>section{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:clamp(14px,2.5vw,22px);margin-bottom:14px;min-width:0}
-#dashboard{background:transparent;border:0;border-radius:0;padding:0}
+#dashboard{background:transparent;border:0;border-radius:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:start}
+.overview-core{min-width:0;container:market-overview / inline-size}
+@media(min-width:1100px){#dashboard{grid-template-columns:minmax(0,1fr) minmax(235px,25%);gap:12px}}
+.impact-panel{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:.72rem .76rem}
+.impact-panel h2{font-size:1rem}
+.impact-panel h3{font-size:.89rem;line-height:1.3;margin:.26rem 0}
+.impact-panel p{font-size:.76rem;line-height:1.4;margin:.2rem 0 .34rem}
+.impact-panel article{padding:.62rem 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.impact-panel article:last-child{padding-bottom:.2rem}
+.impact-panel .source-link,.impact-panel time{font-size:.69rem}
+.impact-panel time{color:var(--muted)}
+.impact-panel .impact-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.24rem .4rem;line-height:1.15}
+#impactNote{margin-top:.53rem}
+.impact-jump{display:none}
+@media(max-width:1099px){.impact-jump{display:inline}}
 .overview-heading{display:flex;gap:12px;align-items:baseline;justify-content:space-between;margin:1px 0 10px}
 .overview-heading>div{min-width:0}
 .overview-heading p{font-size:.79rem;margin:.28rem 0 0}
@@ -219,7 +233,7 @@ main{padding-top:8px;padding-bottom:14px}
  .front-table th,.front-table td{padding-inline:.16rem}
  .front-table{font-size:.73rem}
 }
-@media(max-width:830px){
+@container market-overview (max-width:830px){
  .front-table{display:block;min-width:0}
  .front-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  .front-table tbody{display:block}
@@ -251,6 +265,7 @@ main{padding-top:8px;padding-bottom:14px}
 <div class="navwrap"><nav id="nav" aria-label="Dashboard sections"><details id="moreNav"><summary>More</summary><div class="navmenu" id="navMore"></div></details></nav></div>
 <main>
 <section id="dashboard">
+  <div class="overview-core">
   <div class="hit-cards">
   <aside class="hit-card" id="entryHitCard" aria-labelledby="entryHitTitle">
     <span id="entryHitTitle" class="entry-hit-title">Intraday hit rate</span>
@@ -269,7 +284,7 @@ main{padding-top:8px;padding-bottom:14px}
     <span class="hit-caption hit-note" id="deliveryHitNote" title="Looks at daily highs over the next 20 NSE sessions, starting after the signal day. Exactly 5% does not count. Early hits are shown separately until the full window ends.">More than 5% above entry within 20 sessions · Not a profit rate</span>
   </aside>
   </div>
-  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
+  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a class="impact-jump" href="#marketImpact">Market news</a><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
   <div class="grid" id="indexTiles" aria-label="Market overview"></div>
   <details id="scanDetails">
     <summary><span>Scan status and details</span><span id="scanOverview"></span></summary>
@@ -280,6 +295,13 @@ main{padding-top:8px;padding-bottom:14px}
     <details class="events-details"><summary>Recent scanner events</summary><div id="dashboardEvents"></div></details>
   </details>
   <div id="frontBuys" class="buy-front" aria-label="Intraday and Delivery BUY signals"></div>
+  </div>
+  <aside id="marketImpact" class="impact-panel" aria-labelledby="marketImpactTitle">
+    <h2 id="marketImpactTitle">Market-moving news</h2>
+    <p id="impactChecked" class="muted">Loading the daily brief…</p>
+    <div id="impactStories"></div>
+    <p id="impactNote" class="muted">Major events only. Possible sector effects, not trading signals.</p>
+  </aside>
 </section>
 <section id="live"><h2 id="liveTitle">All BUY Signals</h2><p id="liveState"></p><div class="entrybar"><label>Stock <input id="liveFilter" placeholder="Filter symbol" autocomplete="off"></label></div><div class="pager"><button type="button" id="livePrev">Previous</button><p id="livePage" class="countbar"></p><button type="button" id="liveNext">Next</button></div><div id="liveRows" class="scroll"></div></section>
 <section id="watchlist"><h2>Watchlist</h2><p id="watchIntro" class="muted">Watchlist candidates are not BUY signals. Early momentum checks start at 9:20 AM IST; confirmed opening-range checks start at 9:35 AM IST. Both require completed candles.</p><div id="watchRows" class="scroll"></div></section>
@@ -874,8 +896,56 @@ function drawDeliveryHitRate(){
   delta.textContent=(change>0?'+':'')+num(change,1)+' pp overall';
  }
 }
+const impactCategories={CRUDE:'Crude oil',TRADE:'Trade & tariffs',INDIA_TAX:'India tax',RBI:'RBI rates',FED:'US Fed rates',INFLATION:'Inflation'};
+const impactStatuses={confirmed:'Confirmed',announced:'Announced',proposed:'Proposal',in_force:'In force',market_move:'Market move'};
+const impactFeed='https://raw.githubusercontent.com/CM0077/nse-screener/refs/heads/market-impact-feed/docs/market-impact.json';
+const impactTime=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const impactText=(x,n)=>typeof x==='string'?x.trim().slice(0,n):'';
+let impactEdition=null,impactFailed=false,impactBusy=false;
+function impactStamp(x){if(typeof x!=='string')return null;const ms=Date.parse(x);return Number.isFinite(ms)?ms:null}
+function impactDate(ms){return impactTime.format(new Date(ms))+' IST'}
+function drawImpact(){
+ if(!impactEdition){
+  plain('impactChecked',impactFailed?'Daily brief unavailable':'Loading the daily brief…');
+  return;
+ }
+ const now=Date.now(),stamp=impactStamp(impactEdition.checked_at),stale=now-stamp>32*3600000;
+ plain('impactChecked',(impactFailed?'Refresh unavailable · ':stale?'Previous edition · ':impactEdition.status==='partial'?'Partial source check · ':'Checked ')+impactDate(stamp));
+ const items=[],seen=new Set();
+ for(const rawStory of list(impactEdition.items)){
+  const item=obj(rawStory),title=impactText(item.headline,110),why=impactText(item.impact,205),source=impactText(item.source,48),ms=impactStamp(item.published_at);
+  if(!title||!why||!source||!Object.hasOwn(impactCategories,item.category)||!Object.hasOwn(impactStatuses,item.status)||
+     ms===null||ms>now+5*60000||ms>stamp+5*60000||now-ms>72*3600000||seen.has(title))continue;
+  const link=safeLink(source,item.url);
+  if(link.tagName!=='A')continue;
+  seen.add(title);link.classList.add('source-link');
+  const story=el('article'),meta=el('div',null,'impact-meta'),when=el('time',impactDate(ms));when.dateTime=new Date(ms).toISOString();
+  meta.append(b(impactCategories[item.category],'neutral'),b(impactStatuses[item.status],item.status==='proposed'||item.status==='announced'?'wait':'neutral'));
+  const by=el('div',null,'impact-meta');by.append(link,when);
+  story.append(meta,el('h3',title),el('p',why),by);items.push(story);
+  if(items.length===4)break;
+ }
+ set('impactStories',items.length?items:[empty(stale||impactFailed?'No recent verified items in this edition.':impactEdition.status==='partial'?'No major news verified in the sources available.':'No major market-moving updates found.')]);
+}
+async function refreshImpact(){
+ if(impactBusy)return;
+ impactBusy=true;
+ try{
+  for(const endpoint of [impactFeed,'market-impact.json']){
+   try{
+    const result=await fetch(endpoint+'?_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(5000):undefined});
+    if(!result.ok)continue;
+    const d=await result.json(),ms=impactStamp(d?.checked_at);
+    if(d?.version!==1||!Array.isArray(d.items)||!['verified','partial'].includes(d.status)||ms===null||ms>Date.now()+5*60000)continue;
+    if(!impactEdition||ms>=impactStamp(impactEdition.checked_at))impactEdition=d;
+    impactFailed=false;return;
+   }catch{/* Keep a valid older edition if a request fails. */}
+  }
+  impactFailed=true;
+ }finally{impactBusy=false;drawImpact()}
+}
 let overviewDay='';
-function render(){const d=currentModel(),c=scans(d);overviewDay=c.local.day;clock();drawEntryHitRate();drawDeliveryHitRate();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
+function render(){const d=currentModel(),c=scans(d);overviewDay=c.local.day;clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
  const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
 const raw='https://raw.githubusercontent.com/CM0077/nse-screener/refs/heads/professional-upgrade/docs/snapshot.json';
@@ -897,7 +967,7 @@ $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentMo
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
 for(const id of ['historyFilter','historyDate','historySide'])$(id).addEventListener('input',()=>{outcomePage=0;drawHistory(currentModel())});
- render();setInterval(()=>{if(session().day!==overviewDay)render();else clock();},1000);refresh();setInterval(refresh,15000);
+ render();setInterval(()=>{if(session().day!==overviewDay)render();else clock();},1000);refresh();setInterval(refresh,15000);refreshImpact();setInterval(refreshImpact,300000);
 </script>
 </body>
 </html>
