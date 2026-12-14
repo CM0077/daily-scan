@@ -28,3 +28,5 @@ To inspect a past Delivery setup independently, fill **Delivery point-in-time re
 Delivery defaults to the [official Nifty 100 constituents](https://www.niftyindices.com/indices/equity/broad-based-indices/nifty-100), with a bundled NSE snapshot as fallback. Its BUY list contains every qualifier within that coverage. The separate Intraday universe is unchanged. For slower broader local research, run `python delivery_screener.py --all-eq --out delivery_broad_research`. Do not use that separate output as the default dashboard snapshot.
 
 Updates to the Delivery engine or the constituent fallback on `professional-upgrade` also trigger a one-time Delivery refresh. This refresh does not change the default branch or turn on the daily schedule.
+
+Publishing exports to a temporary directory so the tracked local demo files do not block a clean update. Git pushes are fast-forward only; if an external edit moves the branch during a run, start a new run on the updated branch rather than forcing a push.

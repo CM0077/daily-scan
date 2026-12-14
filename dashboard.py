@@ -118,12 +118,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 if __name__ == "__main__":
-    import sys
-    if "--export" in sys.argv:
-        out = ROOT / "site"
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--export", action="store_true")
+    parser.add_argument("--output", type=Path, default=ROOT / "site")
+    args = parser.parse_args()
+    if args.export:
+        out = args.output
         out.mkdir(exist_ok=True)
         (out / "index.html").write_text(PAGE, encoding="utf-8")
         (out / "snapshot.json").write_text(json.dumps(snapshot(), allow_nan=False), encoding="utf-8")
-        sys.exit(0)
+        raise SystemExit(0)
     print("NSE PRO SCREENER: http://127.0.0.1:8765")
     ThreadingHTTPServer(("127.0.0.1", 8765), Handler).serve_forever()

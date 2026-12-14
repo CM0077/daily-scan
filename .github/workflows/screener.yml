@@ -8,6 +8,8 @@ on:
     paths:
       - delivery_screener.py
       - config/nifty100_members.csv
+      - publish_dashboard.sh
+      - .github/workflows/screener.yml
   workflow_dispatch:
     inputs:
       delivery_only:
