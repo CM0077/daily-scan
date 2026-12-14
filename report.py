@@ -72,7 +72,7 @@ def build_rows(buys: pd.DataFrame, data: dict, day) -> list[dict]:
             price, end = hit
             lag = (datetime.combine(day, at) - end.tz_localize(None).to_pydatetime()).total_seconds() / 60
             return {"kind": "ok", "price": price, "chg": (price / entry - 1) * 100,
-                    "asof": f"{end:%H:%M}" if lag > 6 else ""}
+                    "asof": f"{end:%H:%M}" if lag > 0 else ""}
 
         rows.append({
             "sym": sym, "time": hhmm, "entry": entry, "stop": float(r["stop"]),
