@@ -183,6 +183,8 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"signals_report_{day.isoformat()}.pdf"
     build_pdf(rows, day, out)
+    import json
+    (out_dir / f'outcomes_{day.isoformat()}.json').write_text(json.dumps(rows, default=str), encoding='utf-8')
     print(f"Report saved: {out}")
 
 
