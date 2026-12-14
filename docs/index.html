@@ -13,6 +13,17 @@
 
 header{padding-block:12px 8px}h1{font-size:clamp(1.25rem,4vw,1.85rem);margin:0;letter-spacing:.025em}.headerline{flex-wrap:nowrap;gap:8px;align-items:flex-start}.headerline [id=clock]{font-size:.72rem;margin:.23rem 0 0}.headerline [id=session]{font-size:.69rem;max-width:175px}.modebar{display:inline-flex;gap:3px;border:1px solid var(--border);background:var(--panel);padding:3px;border-radius:10px;margin-top:9px}.modebar button{font-size:.85rem;line-height:1.12;padding:.43rem .83rem;background:transparent;border:1px solid transparent;color:var(--muted)}.modebar button[aria-pressed=true]{background:var(--bg);border-color:var(--blue);color:var(--blue);font-weight:750}.navwrap{padding-top:3px;padding-bottom:5px}.navwrap nav{display:flex;gap:3px;overflow:visible;flex-wrap:nowrap}.navwrap nav>a,.navwrap summary{font-size:.85rem;padding:.33rem .56rem}.navwrap details{border:0;margin:0;padding:0;position:relative}.navwrap details[open] summary{color:var(--blue)}.navmenu{position:absolute;top:100%;right:0;display:grid;min-width:175px;max-height:65vh;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 25px #0005;padding:.3rem}.navmenu a{font-size:.82rem;padding:.35rem .5rem}.navwrap details:not([open]) .navmenu{display:none}main{padding-top:9px}#dashboard{padding:12px}#dashboard h2{font-size:1.08rem;line-height:1.2;margin:0}#dashboard h3{font-size:.97rem;margin:0}#dashboard .grid{gap:5px;margin:.45rem 0;grid-template-columns:repeat(3,minmax(0,1fr))}#dashboard .tile{padding:.38rem .48rem}#dashboard .tile strong{font-size:1rem;margin:.12rem 0}#dashboard .tile small{font-size:.68rem;line-height:1.08;display:block}#dashboard .tile small:empty{display:none}.statusbar{display:flex;align-items:center;gap:6px;justify-content:space-between;margin-bottom:.34rem}.statusbar p{margin:0;font-size:.76rem;text-align:right}.statusbar .badge{font-size:.65rem;padding:3px 5px}.statusbar .reason{display:none}#dashboardHealth,#countdown{font-size:.72rem;line-height:1.24;margin:.35rem 0}.rankline{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:.4rem 0}.rankline a{font-size:.76rem;white-space:nowrap}.quick td,.quick th{font-size:.78rem;padding:.43rem .35rem}.quick td:first-child{font-weight:750}.quick a{color:var(--ink);text-decoration:none}.quick a:hover{text-decoration:underline}.countbar{font-size:.78rem;margin:.2rem 0 .45rem}.pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pager p{margin:0}.pager[hidden]{display:none}.dashboard-links{display:flex;gap:14px;flex-wrap:wrap;font-size:.8rem;margin:.55rem 0 .1rem}#dashboardEvents{font-size:.83rem}.events-details{margin:.6rem 0 0;padding:.37rem .55rem}.events-details summary{font-size:.77rem}.checks-heading{margin-top:.5rem}
 @media(max-width:480px){.headerline .headername{white-space:nowrap;min-width:0}.headerline [id=session]{max-width:120px;padding:3px 5px;line-height:1.1}.headerline [id=clock]{font-size:.65rem}.headerline h1{font-size:1.27rem}.navwrap nav>a,.navwrap summary{padding:.39rem .48rem}.quick td,.quick th{font-size:.72rem;padding:.42rem .22rem}.quick td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:60px}.statusbar .reason{display:none}#dashboard .tile small{font-size:.65rem}}
+
+.buy-front{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0 14px}
+.buy-front-card{min-width:0;padding:11px 12px;border:1px solid var(--border);border-radius:9px;background:var(--panel)}
+.buy-front-head,.buy-front-first{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.buy-front-head h3{font-size:1rem;margin:0}.buy-front-card p{margin:.28rem 0;font-size:.75rem}
+.buy-front-row{padding:.36rem 0;border-top:1px solid var(--border);font-size:.84rem}
+.buy-front-first a{font-weight:700;overflow-wrap:anywhere}.buy-front-first strong{white-space:nowrap}
+.buy-front-levels{font-size:.73rem;color:var(--muted);line-height:1.4}
+.buy-front-more{display:inline-block;margin-top:.32rem;font-size:.76rem}
+@media(max-width:480px){.buy-front{gap:7px}.buy-front-card{padding:8px}.buy-front-head{gap:3px}.buy-front-head h3{font-size:.83rem}.buy-front-row{font-size:.76rem}.buy-front-levels{font-size:.65rem}}
+@media(max-width:340px){.buy-front{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -21,7 +32,7 @@ header{padding-block:12px 8px}h1{font-size:clamp(1.25rem,4vw,1.85rem);margin:0;l
 </header>
 <div class="navwrap"><nav id="nav" aria-label="Dashboard sections"><details id="moreNav"><summary>More</summary><div class="navmenu" id="navMore"></div></details></nav></div>
 <main>
-<section id="dashboard"><div class="statusbar"><h2 id="dashboardTitle">Intraday scanner</h2><p id="decision"></p></div><p id="dashboardHealth" class="muted"></p><div class="grid" id="signalTiles"></div><div class="grid" id="indexTiles"></div><div class="rankline"><h3>Top ranked BUYs</h3><a href="#live" id="allBuysLink">All BUY signals →</a></div><div id="quickRows" class="scroll quick"></div><div class="dashboard-links"><a href="#watchlist">Open Watchlist →</a><a href="#reports">Open reports →</a></div><p id="countdown" class="muted"></p><details class="events-details"><summary>Recent scanner events</summary><div id="dashboardEvents"></div></details></section>
+<section id="dashboard"><div class="statusbar"><h2 id="dashboardTitle">Intraday scanner</h2><p id="decision"></p></div><p id="dashboardHealth" class="muted"></p><div id="frontBuys" class="buy-front" aria-label="Intraday and Delivery BUY signals"></div><div class="grid" id="signalTiles"></div><div class="grid" id="indexTiles"></div><div class="dashboard-links"><a href="#watchlist">Open Watchlist →</a><a href="#reports">Open reports →</a></div><p id="countdown" class="muted"></p><details class="events-details"><summary>Recent scanner events</summary><div id="dashboardEvents"></div></details></section>
 <section id="live"><h2 id="liveTitle">All BUY Signals</h2><p id="liveState"></p><div class="entrybar"><label>Stock <input id="liveFilter" placeholder="Filter symbol" autocomplete="off"></label></div><div class="pager"><button type="button" id="livePrev">Previous</button><p id="livePage" class="countbar"></p><button type="button" id="liveNext">Next</button></div><div id="liveRows" class="scroll"></div></section>
 <section id="watchlist"><h2>Watchlist</h2><p id="watchIntro" class="muted">Opening-range candidates from 9:30 AM IST if completed candles are available. A watch is not a BUY. Confirmed breakout checks start no earlier than 9:35 AM IST.</p><div id="watchRows" class="scroll"></div></section>
 <section id="stocks"><h2>Stock Analysis</h2><label>Stock symbol <input id="stockFilter" placeholder="e.g. RELIANCE" autocomplete="off"></label><div id="stockCards"></div><button id="stockMore" type="button" hidden>Show more stocks</button></section>
@@ -139,8 +150,8 @@ const canNotify=()=>('Notification' in window)&&window.isSecureContext;
 function notice(){const supported=canNotify();$('notify').disabled=!supported||Notification.permission==='denied';const active=supported&&Notification.permission==='granted'&&cache.get('nse-browser-alerts')==='on';$('notify').textContent=(active?'Turn off':'Enable')+' browser alerts';plain('notificationState',!supported?'This browser or page does not support secure desktop notifications. Scanner events are still visible in the dashboard.':Notification.permission==='denied'?'Browser permission is blocked. Update the site permission in your browser to enable alerts.':active?'Browser alerts are enabled on this device.':'Browser alerts are off on this device.')}
 $('notify').onclick=async()=>{if(!canNotify())return;if(Notification.permission==='granted'&&cache.get('nse-browser-alerts')==='on')cache.put('nse-browser-alerts','off');else if(await Notification.requestPermission()==='granted')cache.put('nse-browser-alerts','on');notice()};notice();
 function notifyEvents(es){if(!canNotify()||Notification.permission!=='granted'||cache.get('nse-browser-alerts')!=='on')return;for(const e of es.slice().reverse()){if(!eventTitles[e.key]||(seen.has(e.strategy+':'+e.id)||(e.strategy==='intraday'&&seen.has(e.id)))||!validAge(age(e.at),10))continue;seen.add(e.strategy+':'+e.id);try{new Notification((e.strategy==='delivery'?'Delivery':'Intraday')+' · '+(e.title||eventTitles[e.key]),{body:e.message||e.symbol||'NSE PRO SCREENER',tag:e.strategy+':'+e.id})}catch{}}cache.put('nse-alert-seen',JSON.stringify([...seen].slice(-500)))}
-const scans=x=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h=obj(x.system??x.system_health),local=session(),candles=age(snap.candle_end),snapshotAge=age(snap.time_ist??x.now), status=norm(snap.status);
- if(isDelivery()){
+const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h=obj(x.system??x.system_health),local=session(),candles=age(snap.candle_end),snapshotAge=age(snap.time_ist??x.now), status=norm(snap.status);
+ if(strategy==="delivery"){
   const expected=expectedDailySession(local),evaluated=sessionOf(snap),lastBar=String(snap.candle_end??snap.last_completed_session??'').slice(0,10);
   const ready=!failed&&!snap.replay&&Boolean(expected)&&evaluated===expected&&lastBar===expected&&['BUY','WATCH','DO_NOT_BUY'].includes(status);
   const decision=ready?(status==='DO_NOT_BUY'?'DO NOT BUY':status):'WAIT';
@@ -153,6 +164,48 @@ const scans=x=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h=obj(x.system??x
  return {snap,m,h,local,ready,live,decision,candles,reason};
 };
 const ranked=c=>list(c.snap.signals).filter(x=>x.side==='BUY').map(x=>signalRow(x,x.time_ist??c.snap.time_ist,c.evaluated)).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+function homeBuys(d,c){
+ if(c.live)return {kind:'current',date:c.evaluated||c.local.day,rows:ranked(c).slice(0,3)};
+ const records=list(d.history).length?list(d.history):list(d.rows);
+ const dayOf=r=>String(r.session||r.time_ist||'').slice(0,10);
+ const buys=records.filter(r=>r.side==='BUY'&&r.symbol&&/^\d{4}-\d{2}-\d{2}$/.test(dayOf(r))&&dayOf(r)<=c.local.day);
+ const date=buys.map(dayOf).sort().at(-1);
+ if(!date)return {kind:'empty',rows:[]};
+ const ordered=buys.filter(r=>dayOf(r)===date).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+ const seen=new Set(),rows=[];
+ for(const r of ordered){
+  if(seen.has(r.symbol))continue;
+  seen.add(r.symbol);
+  rows.push(r);
+  if(rows.length===3)break;
+ }
+ return {kind:'logged',date,rows};
+}
+function drawFrontBuys(){
+ const panels=['intraday','delivery'].map(strategy=>{
+  const d=currentModel(strategy),c=scans(d,strategy),v=homeBuys(d,c);
+  const title=strategy==='intraday'?'Intraday BUY':'Delivery BUY';
+  const card=el('article',null,'buy-front-card');card.setAttribute('aria-label',title);card.dataset.strategy=strategy;
+  const head=el('div',null,'buy-front-head');
+  head.append(el('h3',title),b(c.decision,colorFor(norm(c.decision))));card.append(head);
+  const dateLabel=v.date?' · '+v.date:'';
+  const status=v.kind==='logged'?'Last logged'+dateLabel+' · not current':v.kind==='current'?(v.rows.length?'Latest verified scan'+dateLabel:'No BUY in latest scan'+dateLabel):c.reason;
+  card.append(el('p',status,'muted'));
+  for(const r of v.rows){
+   const row=el('div',null,'buy-front-row'),top=el('div',null,'buy-front-first');
+   top.append(growwLink(r,true),el('strong','Entry '+money(r.entry)));
+   row.append(top,el('div','Stop '+money(r.stop)+' · T1 '+money(r.target1)+' · T2 '+money(r.target2),'buy-front-levels'));
+   card.append(row);
+  }
+  const canViewHistory=v.kind==='logged';
+  const more=el('a',canViewHistory?'Signal history →':'All BUYs →','buy-front-more');
+  more.href='?mode='+strategy+(canViewHistory?'#history':'#live');
+  more.setAttribute('aria-label',(canViewHistory?'Open ':'See all ')+title+(canViewHistory?' history':' signals'));
+  card.append(more);
+  return card;
+ });
+ set('frontBuys',panels);
+}
 function showAll(c){
  const filter=$('liveFilter').value.trim().toUpperCase(),all=c.live?ranked(c):[],items=all.filter(r=>r.symbol?.toUpperCase().includes(filter)),size=30,pages=Math.max(1,Math.ceil(items.length/size));
  livePage=Math.min(livePage,pages-1);$('livePrev').disabled=livePage===0;$('liveNext').disabled=livePage>=pages-1;
@@ -171,8 +224,6 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  const status=norm(c.decision);set('decision',[b(c.decision,colorFor(status)),el('span',' '+c.reason,'reason')]);$('decision').title=c.reason;
  plain('dashboardHealth',isDelivery()?('Expected: '+(c.expected??'unverified')+' · Last daily bar: '+(c.lastBar||'unavailable')+' · '+c.reason):(c.ready?'Feed '+(String(s.candle_end).match(/[T ](\d{2}:\d{2})/)?.[1]||'—')+' IST · '+(Number.isFinite(c.candles)?num(Math.max(0,c.candles),0)+' min old · ':'')+c.reason:c.reason));
  plain('liveState',c.decision+' · '+c.reason+(m.reason&&!c.ready?' '+m.reason:''));
- const picks=c.live?accepted.slice(0,5):[];
- set('quickRows',[table(['Stock','Entry','Stop','Target 1','Target 2'],picks.map(r=>[growwLink(r,true),money(r.entry),money(r.stop),money(r.target1),money(r.target2)]),c.live?'No stock qualified in the latest scan.':'No current BUY. Past signals are in History.')]);
  showAll(c);
  const watch=c.ready?list(s.watches):[];
  set('watchRows',[table(['Stock','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume'],watch.map(w=>[w.symbol??w.sym,money(w.price??w.current_price),money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—']),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.')]);
@@ -229,7 +280,7 @@ function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
  const years=list(d.calendar_years);plain('calendarInfo',years.length?'Loaded scheduled holiday calendar: '+years.join(', ')+'. Special sessions or later exchange amendments may not be reflected.':'No official-year holiday dates loaded in this snapshot.');
  set('calendarRows',[table(['Date (IST)','Scheduled market holiday'],Object.entries(obj(d.holidays)).sort((a,b)=>a[0].localeCompare(b[0])),'No holiday records are available.')]);
 }
-function render(){const d=currentModel(),c=scans(d);clock();drawSummary(d,c);drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
+function render(){const d=currentModel(),c=scans(d);clock();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
  const es=events(d);set('dashboardEvents',eventRows(es.slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
 const raw='https://raw.githubusercontent.com/CM0077/nse-screener/professional-upgrade/docs/snapshot.json';
