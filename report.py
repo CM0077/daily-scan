@@ -304,7 +304,7 @@ def main() -> None:
     symbols = sorted(set(buys["symbol"])) if not buys.empty else []
     print(f"{len(buys)} BUY signal(s) logged on {day}.")
     data = fetch_5m(symbols, day) if symbols else {}
-    rows = build_rows(buys, data, day) if symbols else []
+    rows = build_rows(buys, data, day, signal_context=context) if symbols else []
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
