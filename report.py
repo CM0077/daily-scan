@@ -57,6 +57,15 @@ def money(x) -> str:
     return f"{x:,.2f}"
 
 
+def recorded_score(value) -> float | None:
+    """Use the original signal ranking; missing or invalid scores stay unavailable."""
+    try:
+        score = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return score if math.isfinite(score) else None
+
+
 def session_index(day, start: dtime, end: dtime) -> pd.DatetimeIndex:
     return pd.date_range(pd.Timestamp(datetime.combine(day, start), tz=scr.IST),
                          pd.Timestamp(datetime.combine(day, end), tz=scr.IST),
@@ -207,7 +216,7 @@ def build_rows(buys: pd.DataFrame, data: dict, day, *, signal_context=None, avai
             technical.pop("opening_range_high", None)
         headline = stored.get("news_headline") or r.get("news_headline")
         rows.append({
-            "sym": sym, "time": hhmm, "entry": entry, "stop": stop, "t1": t1, "t2": t2,
+            "sym": sym, "time": hhmm, "score": recorded_score(r.get("score")), "entry": entry, "stop": stop, "t1": t1, "t2": t2,
             "p12": point(NOON), "p315": point(CLOSE_CHECK), "p330": point(FINAL_CHECK),
             "peak": peak_after_signal(df, day, sig_time, available_at),
             "technical": technical, "entry_setup": entry_setup, "news_headline": headline if isinstance(headline, str) and headline.strip() else None,
@@ -243,7 +252,7 @@ def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> 
     def cash(value):
         return money(value) if value is not None else "&mdash;"
 
-    headings = ("Stock name", "Signal time", "Initial buy price (Rs)",
+    headings = ("Stock name", "Signal time", "Signal score", "Initial buy price (Rs)",
                 "Highest after signal (Rs)", "3:30 PM price (Rs)")
     table_rows = [[Paragraph(h,head) for h in headings]]
     for r in rows:
@@ -251,10 +260,12 @@ def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> 
         name = names.get(sym.upper(),sym)
         stock = f"<b>{escape(name)}</b>" + (f'<br/><font color="#53647a" size="8">{escape(sym)}</font>' if name != sym else "")
         end = exact(r["p330"])
+        score = recorded_score(r.get("score"))
         table_rows.append([Paragraph(stock,body), Paragraph(escape(r["time"]),body),
+                           Paragraph(f"{score:.1f}" if score is not None else "&mdash;",right),
                            Paragraph(cash(r["entry"]),right), Paragraph(cash(r.get("peak")),right),
                            Paragraph(cash(end),right)])
-    widths = [33,13,17,20,17]
+    widths = [29,11,11,16,18,15]
     table = Table(table_rows, colWidths=[doc.width * w/100 for w in widths], repeatRows=1, hAlign="LEFT")
     table.setStyle(TableStyle([
         ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#203a5d")),
@@ -266,7 +277,7 @@ def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> 
     ]))
     story += [table, Spacer(1,4*mm), Paragraph(
         "Peak uses full five-minute candles after the signal through 3:30 PM. "
-        "A dash means unavailable. The 3:30 PM Yahoo reference is not the official NSE auction close.",
+        "Score is the screener’s ranking at signal time, not a percentage. A dash means unavailable. The 3:30 PM Yahoo reference is not the official NSE auction close.",
         foot)]
     doc.build(story)
 

@@ -30,9 +30,10 @@ class IntradayPdfSummaryTests(unittest.TestCase):
     
     def test_fields_correct_and_judged_at_end(self):
         buys=pd.DataFrame([dict(symbol="SUNPHARMA",time_ist="2026-12-14 11:58:20",
-                                entry=100.,stop=90.,target1=120.,target2=130.)])
+                                entry=100.,stop=90.,target1=120.,target2=130.,score=181.432)])
         row=build_rows(buys,{"SUNPHARMA":self.bars},self.day,available_at=self.end)[0]
         self.assertEqual(row["peak"],123.)
+        self.assertEqual(row["score"],181.432)
         self.assertEqual(row["p12"]["price"],100.)
         self.assertEqual(row["p330"]["price"],102.)
         self.assertAlmostEqual(row["p330"]["chg"],2.)
@@ -42,12 +43,12 @@ class IntradayPdfSummaryTests(unittest.TestCase):
                 build_pdf([row],self.day,pdf)
             headers, values = table.call_args.args[0]
             self.assertEqual([p.getPlainText() for p in headers], [
-                "Stock name", "Signal time", "Initial buy price (Rs)",
+                "Stock name", "Signal time", "Signal score", "Initial buy price (Rs)",
                 "Highest after signal (Rs)", "3:30 PM price (Rs)",
             ])
             self.assertIn("SUNPHARMA", values[0].getPlainText())
             self.assertEqual([p.getPlainText() for p in values[1:]],
-                             ["11:58:20", "100.00", "123.00", "102.00"])
+                             ["11:58:20", "181.4", "100.00", "123.00", "102.00"])
             self.assertTrue(pdf.read_bytes().startswith(b"%PDF"))
 
     def test_missing_final_is_not_mistaken_for_final_checkpoint(self):
@@ -58,3 +59,6 @@ class IntradayPdfSummaryTests(unittest.TestCase):
         self.assertEqual(row["p12"]["kind"],"after")
         self.assertEqual(row["p330"]["asof"],"15:25")
         self.assertIsNone(row["peak"])
+        self.assertIsNone(row["score"])
+        buys["score"] = float("inf")
+        self.assertIsNone(build_rows(buys, {}, self.day, available_at=self.end)[0]["score"])
