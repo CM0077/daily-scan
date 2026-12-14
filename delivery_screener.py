@@ -189,19 +189,64 @@ def fetch_benchmark():
         return None
 
 
+def nse_company_names(path=None) -> dict[str, str]:
+    """Company labels from the existing NSE equity directory, not market measurements."""
+    path = path or Path(__file__).resolve().with_name("nse_equity_universe.csv")
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            records = csv.reader(f)
+            fields = [x.strip().upper() for x in next(records, [])]
+            symbol, name = fields.index("SYMBOL"), fields.index("NAME OF COMPANY")
+            return {r[symbol].strip().upper():r[name].strip() for r in records
+                    if len(r) > max(symbol, name) and r[symbol].strip() and r[name].strip()}
+    except (OSError, ValueError, csv.Error):
+        return {}
+
+
+def delivery_lookup(universe, scored, turnover, names, gate_reason):
+    """Publish per-stock decisions, including rows that did not qualify."""
+    rows = []
+    for symbol in sorted(set(universe)):
+        assessment = scored.get(symbol, {})
+        value = turnover.get(symbol)
+        if assessment:
+            status, data = assessment["status"], assessment["data"]
+            reason = {"BUY":"All Delivery checks passed.",
+                      "WATCH":"Near the breakout area, but not all checks passed.",
+                      "DO NOT BUY":"This stock did not meet every Delivery rule."}[status]
+        elif value is not None and value < MIN_TURNOVER:
+            status, data = "DO NOT BUY", {"turnover_cr":round(value, 2), "checklist":{"liquidity":False}}
+            reason = f"Average daily traded value was below ₹{MIN_TURNOVER:g} crore. Not scored."
+        else:
+            status, data = "WAIT", {}
+            reason = ("It was outside the deep-analysis shortlist or lacks enough completed daily/weekly candles."
+                      if value is not None else "Completed price and volume history was insufficient to score.")
+        # The market-wide coverage gate remains authoritative. Do not publish a BUY or
+        # a misleading score when the overall scan cannot establish a usable result.
+        if gate_reason:
+            status, data, reason = "WAIT", {}, gate_reason
+        fields = ("score","checklist","price","rsi","rvol","adx","atr","ema20","ema50","ema200",
+                  "breakout","turnover_cr","enter","stop","t1","t2")
+        rows.append({"symbol":symbol,"name":names.get(symbol) or symbol,"status":status,"reason":reason,
+                     **{k:data[k] for k in fields if k in data}})
+    return rows
+
+
 def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlcv, day: date,
-         holidays: set[str], now: pd.Timestamp, *, liquidity_received: int, source: str) -> dict:
+         holidays: set[str], now: pd.Timestamp, *, liquidity_received: int, source: str,
+         turnover_by_symbol: dict | None = None, company_names: dict | None = None) -> dict:
     benchmark = validate(benchmark_ohlcv, day, benchmark=True)
     bias = market_bias(benchmark, day, holidays)
     signals, watches, charts, daily_moves = [], [], {}, []
     rejected = 0
-    missing = []
+    missing, scored = [], {}
     for sym in shortlist:
         frame = validate(frames.get(sym), day)
         state, row = evaluate(sym, frame, day, holidays, bias)
         if state == "missing":
             missing.append(sym)
             continue
+        scored[sym] = {"status":{"buy":"BUY","watch":"WATCH","rejected":"DO NOT BUY"}[state],"data":row}
         if state == "buy":
             signals.append(row)
         elif state == "watch":
@@ -222,6 +267,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
         reason = "Yahoo delivered too few recent NSE equity bars to rank liquidity reliably."
     elif shortlist_coverage < MIN_COVERAGE:
         reason = "Too many shortlisted stocks have missing or stale daily/weekly data."
+    gate_reason = reason
     if reason:
         signals, watches, charts = [], [], {}
         status = "WAIT"
@@ -239,6 +285,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
         "candle_end": session_stamp(day).isoformat() if not benchmark.empty and benchmark.index[-1].date() == day else None,
         "status": status, "data_source": "Yahoo Finance daily OHLCV; weekly values aggregate completed daily bars.",
         "universe_source": source, "signals": signals, "watches": watches, "charts": charts,
+        "lookup": delivery_lookup(universe, scored, turnover_by_symbol or {}, company_names or {}, gate_reason),
         "breadth": {"advances": adv, "declines": dec, "unchanged": flat, "sample": len(daily_moves),
                     "scope": "Evaluated delivery shortlist", "advance": adv, "decline": dec, "flat": flat},
         "metrics": {"bias": bias, "buy_count": len(signals), "watch_count": len(watches),
@@ -604,7 +651,8 @@ def main():
         data.update(fetch(sorted(targets - set(universe)), "2y"))
     benchmark = fetch_benchmark() if scan_enabled else None
     snapshot = scan(universe, shortlist, data, benchmark, day, holidays, now,
-                    liquidity_received=len(coverage), source=source)
+                    liquidity_received=len(coverage), source=source,
+                    turnover_by_symbol=coverage, company_names=nse_company_names())
     snapshot["replay"] = bool(a.date)
     snapshot["scoped"] = bool(a.symbols)
     if a.date:

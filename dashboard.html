@@ -123,6 +123,22 @@ footer{margin-top:14px;font-size:.75rem;color:var(--muted)}
  #indexTiles .tile{padding:.42rem .49rem}#indexTiles .tile strong{font-size:.88rem}.tile small{font-size:.64rem}
 }
 @media(max-width:350px){.headerline{display:flex;flex-wrap:wrap}.marketstatus{text-align:left}.buy-front{grid-template-columns:1fr}}
+
+.lookup-search{max-width:560px;margin:.75rem 0}
+.lookup-search label{display:block;font-size:.8rem;font-weight:650;margin-bottom:.32rem}
+.lookup-search input{width:100%;padding:.65rem .75rem}
+.lookup-options{display:flex;flex-wrap:wrap;gap:6px;margin:.35rem 0 .65rem}
+.lookup-options button{font-size:.78rem;text-align:left}
+.lookup-options button[aria-pressed=true]{background:var(--accent-fill);color:var(--accent)}
+.lookup-card{border:1px solid var(--border);border-radius:9px;padding:clamp(10px,2vw,16px);margin-top:.7rem;min-width:0}
+.lookup-card .buy-front-head{margin-bottom:.15rem}
+.lookup-card .grid{grid-template-columns:repeat(auto-fit,minmax(108px,1fr))}
+.lookup-card .tile strong{font-size:.98rem}
+.lookup-card .lookup-score{font-size:1.13rem;margin:.3rem 0}
+.lookup-card .checklist{margin:.4rem 0}
+.lookup-card svg.chart{margin-top:.6rem}
+.buy-front-actions{display:flex;flex-wrap:wrap;column-gap:10px;margin-top:auto}
+.buy-front-actions .buy-front-more{margin-top:0}
 </style>
 </head>
 <body>
@@ -153,7 +169,17 @@ footer{margin-top:14px;font-size:.75rem;color:var(--muted)}
 </section>
 <section id="live"><h2 id="liveTitle">All BUY Signals</h2><p id="liveState"></p><div class="entrybar"><label>Stock <input id="liveFilter" placeholder="Filter symbol" autocomplete="off"></label></div><div class="pager"><button type="button" id="livePrev">Previous</button><p id="livePage" class="countbar"></p><button type="button" id="liveNext">Next</button></div><div id="liveRows" class="scroll"></div></section>
 <section id="watchlist"><h2>Watchlist</h2><p id="watchIntro" class="muted">Opening-range candidates from 9:30 AM IST if completed candles are available. A watch is not a BUY. Confirmed breakout checks start no earlier than 9:35 AM IST.</p><div id="watchRows" class="scroll"></div></section>
-<section id="stocks"><h2>Stock Analysis</h2><label>Stock symbol <input id="stockFilter" placeholder="e.g. RELIANCE" autocomplete="off"></label><div id="stockCards"></div><button id="stockMore" type="button" hidden>Show more stocks</button></section>
+<section id="stocks">
+ <h2 id="stockPageTitle">Stock Analysis</h2>
+ <div id="deliveryLookup" hidden>
+  <p class="muted">Check the latest Delivery score and why a stock passed or failed. Online coverage: Nifty 100.</p>
+  <div class="lookup-search"><label for="deliverySearch">Company name or NSE ticker</label><input id="deliverySearch" type="search" placeholder="e.g. Sun Pharma, RELIANCE or HDFC Bank" autocomplete="off" aria-controls="deliveryLookupOptions deliveryLookupResult"></div>
+  <p id="deliveryLookupStatus" class="muted" role="status"></p>
+  <div id="deliveryLookupOptions" class="lookup-options" role="group" aria-label="Matching Delivery stocks"></div>
+  <div id="deliveryLookupResult"></div>
+ </div>
+ <div id="intradayStockTools"><label>Stock symbol <input id="stockFilter" placeholder="e.g. RELIANCE" autocomplete="off"></label><div id="stockCards"></div><button id="stockMore" type="button" hidden>Show more stocks</button></div>
+</section>
 <section id="market"><h2>Market Overview</h2><p id="marketModeNote" class="muted"></p><div class="grid" id="marketTiles"></div><p id="breadth"></p><div id="movers" class="grid"></div></section>
 <section id="sectors"><h2>Sector Analysis</h2><p class="muted">Indicative change versus previous regular session close. A missing reference leaves the change unavailable.</p><div id="sectorTiles" class="grid"></div></section>
 <section id="news"><h2>Market News</h2><p class="muted">Linked headlines supplied for scanned stocks. A headline is not a recommendation.</p><div id="newsList"></div></section>
@@ -206,7 +232,7 @@ function showRoute(){
  $('moreNav').toggleAttribute('data-active',!primary.includes(target));
  $('moreNav').open=false;
 }
-function modeButtons(){for(const key of ['intraday','delivery'])$(key==='intraday'?'modeIntraday':'modeDelivery').setAttribute('aria-pressed',String(key===mode));document.documentElement.dataset.mode=mode}
+function modeButtons(){for(const key of ['intraday','delivery'])$(key==='intraday'?'modeIntraday':'modeDelivery').setAttribute('aria-pressed',String(key===mode));document.documentElement.dataset.mode=mode;const lookupNav=document.querySelector('#nav [data-key="stocks"]');if(lookupNav)lookupNav.textContent=isDelivery()?'Stock Lookup':'Stock Analysis'}
 function switchMode(next,{persist=false,replace=false}={}){if(next!==mode){mode=next;livePage=0;outcomePage=0;stockLimit=20;for(const id of ['liveFilter','stockFilter','historyFilter','historyDate','historySide'])$(id).value='';$('stockCards').replaceChildren()}if(persist){cache.put('nse-mode',next);const url=new URL(location.href);url.searchParams.set('mode',next);history[replace?'replaceState':'pushState'](null,'',url)}modeButtons();showRoute();render()}
 $('modeIntraday').onclick=()=>switchMode('intraday',{persist:true});$('modeDelivery').onclick=()=>switchMode('delivery',{persist:true});
 window.addEventListener('hashchange',showRoute);window.addEventListener('popstate',()=>switchMode(readMode()));
@@ -338,7 +364,9 @@ function drawFrontBuys(){
   const more=el('a',canViewHistory?'Signal history →':'All BUYs →','buy-front-more');
   more.href='?mode='+strategy+(canViewHistory?'#history':'#live');
   more.setAttribute('aria-label',(canViewHistory?'Open ':'See all ')+title+(canViewHistory?' history':' signals'));
-  card.append(more);
+  const actions=el('div',null,'buy-front-actions');actions.append(more);
+  if(strategy==='delivery'){const lookup=el('a','Stock lookup →','buy-front-more');lookup.href='?mode=delivery#stocks';actions.append(lookup)}
+  card.append(actions);
   return card;
  });
  set('frontBuys',panels);
@@ -370,10 +398,87 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  set('sectorTiles',quoteTiles(d,[['it','IT'],['auto','Auto'],['pharma','Pharma'],['fmcg','FMCG'],['metal','Metal'],['realty','Realty'],['energy','Energy']]));
 }
 const checkLabels={vwap:'VWAP confirmation',ema:'EMA 9/20/50 alignment',orb:'Opening-range breakout',rvol:'Relative volume threshold',rsi:'RSI within required range',macd:'MACD momentum',adx:'ADX strength threshold',nifty:'Nifty trend confirmation'};
-const dailyChecks={liquidity:'Median daily traded value',ema_trend:'Daily EMA 20 / 50 / 200 trend',weekly_trend:'Weekly trend confirmation',benchmark:'Nifty daily trend',rsi:'Daily RSI in range',macd:'Daily MACD momentum',adx:'Daily ADX strength',rvol:'Daily relative volume',breakout:'20-session resistance breakout',atr_extension:'Breakout extension within ATR'};
+const dailyChecks={liquidity:'Average daily traded value',ema_trend:'Daily EMA 20 / 50 / 200 trend',weekly_trend:'Weekly trend confirmation',benchmark:'Nifty daily trend',rsi:'Daily RSI in range',macd:'Daily MACD momentum',adx:'Daily ADX strength',rvol:'Daily relative volume',breakout:'20-session resistance breakout',atr_extension:'Breakout extension within ATR'};
 function chart(points){const valid=list(points).filter(p=>isNum(p.price));if(valid.length<2)return null;const width=600,height=112,prices=valid.map(p=>Number(p.price)),lo=Math.min(...prices),hi=Math.max(...prices);const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 600 112');svg.setAttribute('class','chart');svg.setAttribute('role','img');svg.setAttribute('aria-label',isDelivery()?'Completed daily candle closing prices':'Completed 5-minute candle closing prices');const line=document.createElementNS(svg.namespaceURI,'polyline');line.setAttribute('points',prices.map((p,i)=>[5+i*(width-10)/(prices.length-1),hi===lo?height/2:height-5-(height-10)*(p-lo)/(hi-lo)].join(',')).join(' '));svg.append(line);return svg}
 function articleNode(a,symbol){const n=el('p',null,'rowline');if(symbol)n.append(el('strong',symbol+' · '));n.append(safeLink(a.title||'Headline',a.link),el('small',' · '+(a.publisher||'Source not supplied')+(a.published?' · '+a.published:'')));return n}
-function drawStock(d,c){const f=$('stockFilter').value.trim().toUpperCase(), open=new Set([...$('stockCards').querySelectorAll('details[open]')].map(x=>x.dataset.symbol)), cards=[], names=new Set;let matched=0;
+let lookupChoice='';
+const lookupParts=s=>String(s||'').normalize('NFKD').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+function lookupMatches(rows,raw){
+ const query=lookupParts(raw);
+ if(!query)return [];
+ const compact=query.replace(/ /g,''),parts=query.split(' ');
+ return rows.map(r=>{
+  const ticker=lookupParts(r.symbol).replace(/ /g,''),name=lookupParts(r.name);
+  const exact=ticker===compact||name===query;
+  const rank=exact?0:ticker.startsWith(compact)?1:name.startsWith(query)?2:parts.every(word=>(ticker+' '+name).includes(word))?3:4;
+  return {r,rank,exact};
+ }).filter(x=>x.rank<4).sort((a,b)=>a.rank-b.rank||String(a.r.symbol).localeCompare(String(b.r.symbol)));
+}
+function drawDeliveryLookup(d,c){
+ const field=$('deliverySearch'),raw=field.value.trim();
+ const records=list(c.snap.lookup),matches=lookupMatches(records,raw),visible=matches.slice(0,12);
+ const picked=matches.find(x=>x.r.symbol===lookupChoice)||matches.find(x=>x.exact)||(matches.length===1?matches[0]:null);
+ let message='';
+ if(!records.length)message='Scores will appear after a Delivery scan is published.';
+ else if(!raw)message='Search '+records.length+' covered stocks. Try Sun Pharma or TCS.';
+ else if(!matches.length)message='No match in this Delivery scan. Try the NSE ticker. Stocks outside the covered universe do not have a score here.';
+ else message=matches.length+(matches.length===1?' match':' matches')+(matches.length>visible.length?' · refine your search to see more':'');
+ if($('deliveryLookupStatus').textContent!==message)plain('deliveryLookupStatus',message);
+ const previous=document.activeElement?.dataset?.lookupSymbol;
+ set('deliveryLookupOptions',visible.map(({r})=>{
+  const option=el('button',(r.name&&r.name!==r.symbol?r.name+' · ':'')+r.symbol);
+  option.type='button';option.dataset.lookupSymbol=r.symbol;
+  option.setAttribute('aria-pressed',String(picked?.r.symbol===r.symbol));
+  option.onclick=()=>{lookupChoice=r.symbol;drawDeliveryLookup(d,c)};
+  return option;
+ }));
+ if(previous){for(const option of $('deliveryLookupOptions').children)if(option.dataset.lookupSymbol===previous){option.focus({preventScroll:true});break}}
+ if(!picked){set('deliveryLookupResult',[]);return}
+ const row=picked.r,available=c.live&&!c.snap.replay;
+ const decision=available?row.status:'WAIT';
+ const card=el('article',null,'lookup-card');
+ card.setAttribute('aria-label',row.symbol+' Delivery score');
+ const header=el('div',null,'buy-front-head');
+ header.append(el('h3',row.name||row.symbol),b(decision||'WAIT',colorFor(norm(decision||'WAIT'))));
+ card.append(header,el('p',row.symbol+' · NSE'+(c.evaluated?' · Session '+c.evaluated:''),'muted'));
+ const summary=!available?'Latest session is not verified. Any score below is historical, not a current BUY.':row.reason;
+ card.append(el('p',summary,'muted'));
+ const score=el('p',null,'lookup-score');
+ score.append(el('strong',(available?'Setup score: ':'Last recorded score: ')+(isNum(row.score)?num(row.score)+' / 100':'Not scored')));
+ card.append(score,el('p','A rules score, not a probability of profit. BUY means the screener’s checks passed.','muted'));
+ const values=[['Last daily close',money(row.price),row.price],['RSI',num(row.rsi,1),row.rsi],
+  ['Relative volume',num(row.rvol,2)+'×',row.rvol],['ADX',num(row.adx,1),row.adx],
+  ['20-session resistance',money(row.breakout),row.breakout],['ATR',money(row.atr),row.atr],
+  ['Avg daily traded value','₹'+num(row.turnover_cr,1)+' cr',row.turnover_cr]];
+ const visibleValues=values.filter(x=>isNum(x[2]));
+ if(visibleValues.length){const g=el('div',null,'grid');g.append(...visibleValues.map(([k,v])=>tile(k,v)));card.append(g)}
+ if(available&&decision==='BUY'){
+  const targets=el('div',null,'grid');
+  targets.append(tile('Entry',money(row.enter)),tile('Stop',money(row.stop)),tile('Target 1',money(row.t1)),tile('Target 2',money(row.t2)));
+  card.append(targets);
+ }
+ const checklist=obj(row.checklist);
+ const checks=Object.entries(dailyChecks).filter(([key])=>typeof checklist[key]==='boolean');
+ if(checks.length){
+  const details=el('details');details.open=true;
+  const ul=el('ul',null,'checklist');
+  for(const [key,label] of checks){const li=el('li');li.append(el('span',label),b(checklist[key]?'PASS':'FAIL',checklist[key]?'good':'bad'));ul.append(li)}
+  details.append(el('summary','Why this status?'),ul);
+  if(isNum(row.ema20)&&isNum(row.ema50)&&isNum(row.ema200)){
+   details.append(el('p','Daily EMAs: 20 '+money(row.ema20)+' · 50 '+money(row.ema50)+' · 200 '+money(row.ema200),'muted'));
+  }
+  card.append(details);
+ }
+ const plotted=chart(obj(c.snap.charts)[row.symbol]);if(plotted)card.append(plotted);
+ card.append(growwLink(row));
+ set('deliveryLookupResult',[card]);
+}
+function drawStock(d,c){
+ $('deliveryLookup').hidden=!isDelivery();
+ $('intradayStockTools').hidden=isDelivery();
+ plain('stockPageTitle',isDelivery()?'Delivery stock lookup':'Stock Analysis');
+ if(isDelivery()){drawDeliveryLookup(d,c);return}
+ const f=$('stockFilter').value.trim().toUpperCase(), open=new Set([...$('stockCards').querySelectorAll('details[open]')].map(x=>x.dataset.symbol)), cards=[], names=new Set;let matched=0;
  const complete=[...list(c.snap.signals).map(x=>({row:signalRow(x,x.time_ist??c.snap.time_ist,c.evaluated),sig:x,watch:false})),...list(c.snap.watches).map(x=>({row:signalRow({...x,side:'WATCH'},c.snap.time_ist,c.evaluated),sig:x,watch:true})),...list(isDelivery()?d.history:d.rows).map(row=>({row,sig:isDelivery()?row:{},watch:false}))];
  for(const {row:r,sig,watch} of complete){if(!r.symbol||!r.symbol.toUpperCase().includes(f)||names.has(r.symbol))continue;names.add(r.symbol);matched++;if(cards.length>=stockLimit)continue;
  const outcome=isDelivery()?list(d.outcomes).find(o=>(o.symbol??o.sym)===r.symbol&&(!r.session||o.session===r.session)):null;
@@ -430,6 +535,11 @@ async function refresh(){if(loading)return;loading=true;
 $('refresh').onclick=refresh;
 $('liveFilter').addEventListener('input',()=>{livePage=0;showAll(scans(currentModel()))});
 $('livePrev').onclick=()=>{livePage--;showAll(scans(currentModel()))};$('liveNext').onclick=()=>{livePage++;showAll(scans(currentModel()))};
+$('deliverySearch').addEventListener('input',()=>{lookupChoice='';drawStock(currentModel(),scans(currentModel()))});
+$('deliverySearch').addEventListener('keydown',e=>{
+ if(e.key!=='Enter')return;
+ const option=$('deliveryLookupOptions').querySelector('button');if(option){e.preventDefault();option.click()}
+});
 $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentModel(),scans(currentModel()))});
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
