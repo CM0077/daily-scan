@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import shutil
 import io
 import logging
@@ -766,7 +767,44 @@ def run_yahoo(args) -> None:
         sleep_to_next_candle()
 
 
+def watch_candidates(data, symbols, now, bias, signals, top):
+    """Near-breakout candidates, never actionable BUY signals."""
+    if bias != "LONG":
+        return []
+    excluded = {s["sym"] for s in signals}
+    rows = []
+    for sym in symbols:
+        if sym in excluded or sym not in data:
+            continue
+        try:
+            d = add_indicators(completed(data[sym], now))
+            t = d[d["day"] == now.date()]
+            if len(t) < 3 or now - (t.index[-1] + CANDLE) > pd.Timedelta(minutes=MAX_FEED_AGE_MINUTES):
+                continue
+            orb = t[t.index.time < OR_END]
+            if len(orb) < 3:
+                continue
+            last = t.iloc[-1]
+            px, high = float(last["close"]), float(orb["high"].max())
+            rv = rel_volume(d, now.date(), last.name.time())
+            if rv is not None and rv >= MIN_RVOL and px > last["vwap"] and last["ema9"] > last["ema20"] > last["ema50"] and 0 <= high-px <= last["atr"]:
+                rows.append({"symbol":sym,"price":px,"breakout":high,"score":float(rv)})
+        except Exception:
+            continue
+    return sorted(rows,key=lambda x:x["score"],reverse=True)[:top]
+
+
+def save_snapshot(status, signals, watches, now, candle):
+    payload = {"status":status,"time_ist":str(now),"candle_end":str(candle) if candle is not None else None,
+               "signals":signals,"watches":watches}
+    tmp = Path("market_snapshot.tmp")
+    tmp.write_text(json.dumps(payload, default=float, allow_nan=False),encoding="utf-8")
+    tmp.replace("market_snapshot.json")
+
+
 def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
+    if not target_day:
+        save_snapshot("WAIT", [], [], pd.Timestamp.now(tz=IST), None)
     data, intraday_ok = fetch_intraday_yahoo(shortlist)
     now = (pd.Timestamp(datetime.combine(target_day, dtime(14, 30)), tz=IST)
            if target_day else pd.Timestamp.now(tz=IST))
@@ -811,6 +849,10 @@ def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
         else:
             render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
             log_new(sigs, now, seen)
+            watches = watch_candidates(data, shortlist, now, bias, sigs, args.top)
+            save_snapshot("BUY" if any(x["side"] == "BUY" for x in sigs) else "DO NOT BUY", sigs, watches, now, last_end)
+            for w in watches:
+                print(colour(f"  WATCH | {w['symbol']} | {w['price']:.2f} | Near opening-range high", YELLOW))
     if not target_day:
         render_tracker(data, now)
 
