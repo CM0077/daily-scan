@@ -104,8 +104,29 @@ function clock(){const v=session(),s=$('session');
  s.textContent=v.label;s.className='badge '+(v.open?'good':'neutral');plain('clock',v.p.day+'/'+v.p.month+'/'+v.p.year+' · '+v.p.hour+':'+v.p.minute+' IST');const next=300-(v.m%5)*60-Number(v.p.second);plain('countdown',v.entries?'Next 5-minute candle boundary: '+Math.floor(next/60)+':'+String(next%60).padStart(2,'0')+' · Actual scan can run later.':'Intraday · Entry window 09:30–14:30 IST.')}
 const colorFor=status=>['BUY','TARGET1','TARGET2','REPORT_READY','START'].includes(status)?'good':['SELL','STOP','ERROR','DO_NOT_BUY'].includes(status)?'bad':['WAIT','WATCH','DATA_WARNING'].includes(status)?'wait':'neutral';
 const norm=x=>String(x||'').trim().toUpperCase().replace(/[\s-]+/g,'_');
-const signalTable=(rows,fil)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.symbol,b(r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
-const signalRow=(s,time,session)=>({time_ist:time,session:s.session??session,symbol:s.sym||s.symbol,side:s.side,entry:s.enter??s.entry,stop:s.stop,target1:s.t1??s.target1,target2:s.t2??s.target2,score:s.score});
+const verifiedGrowwSlugs=new Map([
+  ['SUNPHARMA','sun-pharmaceutical-industries-ltd'],
+  ['SAKSOFT','saksoft-ltd'],
+  ['UNOMINDA','minda-industries-ltd'],
+  ['CROMPTON','crompton-greaves-consumer-electricals-ltd'],
+  ['IVALUE','ivalue-infosolutions-ltd'],
+]);
+function growwDestination(symbol,supplied){
+ const ticker=String(symbol||'').trim().toUpperCase(),slug=verifiedGrowwSlugs.get(ticker);
+ if(slug)return {url:'https://groww.in/stocks/'+slug,direct:true};
+ if(typeof supplied==='string'&&/^https:\/\/groww\.in\/stocks\/[a-z0-9-]+\/?$/.test(supplied))return {url:supplied,direct:true};
+ return {url:'https://groww.in/search?q='+encodeURIComponent(ticker),direct:false};
+}
+function growwLink(row,compact=false){
+ const link=growwDestination(row.symbol,row.groww_url);
+ const action=link.direct?'Open '+row.symbol+' on Groww':'Search Groww for '+row.symbol;
+ const a=safeLink(compact?row.symbol+' ↗':action,link.url);
+ a.title=action;
+ a.setAttribute('aria-label',action+' (opens in a new tab)');
+ return a;
+}
+const signalTable=(rows,fil)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.side==='BUY'?growwLink(r,true):r.symbol,b(r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
+const signalRow=(s,time,session)=>({time_ist:time,session:s.session??session,symbol:s.sym||s.symbol,groww_url:s.groww_url,side:s.side,entry:s.enter??s.entry,stop:s.stop,target1:s.t1??s.target1,target2:s.t2??s.target2,score:s.score});
 function quoteTiles(d,keys){return keys.map(([k,name])=>{const q=obj(obj(d.indices)[k]);return tile(name,num(q.price,2),q.time?pct(q.session_change)+' · '+timestr(q.time)+(q.delayed?' · Delayed':''):'No timestamped quote',Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'')})}
 function assets(d){const base=local?location.origin+'/reports/':'https://raw.githubusercontent.com/CM0077/nse-screener/professional-upgrade/reports/';const files=list(d.report_files).filter(n=>typeof n==='string'&&/^[-A-Za-z0-9_.]+\.pdf$/.test(n)); const links=names=>names.map(n=>{const p=el('div',null,'rowline');p.append(safeLink(n,base+encodeURIComponent(n)));return p});set('pdfFiles',files.length?links(files):[empty('No PDFs are listed in the latest snapshot.')]);const replay=files.filter(n=>/backtest|replay/i.test(n));set('replayFiles',replay.length?links(replay):[empty('No backtesting PDF has been published.')])}
 const eventAliases={SYSTEM_ONLINE:'START',TARGET_1:'TARGET1',TARGET_2:'TARGET2'};
@@ -150,7 +171,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  plain('dashboardHealth',isDelivery()?('Expected: '+(c.expected??'unverified')+' · Last daily bar: '+(c.lastBar||'unavailable')+' · '+c.reason):(c.ready?'Feed '+(String(s.candle_end).match(/[T ](\d{2}:\d{2})/)?.[1]||'—')+' IST · '+(Number.isFinite(c.candles)?num(Math.max(0,c.candles),0)+' min old · ':'')+c.reason:c.reason));
  plain('liveState',c.decision+' · '+c.reason+(m.reason&&!c.ready?' '+m.reason:''));
  const picks=c.live?accepted.slice(0,5):[];
- set('quickRows',[table(['Stock','Entry','Stop','Target 1','Target 2'],picks.map(r=>{const a=el('a',r.symbol);a.href='#stocks';a.onclick=()=>{$('stockFilter').value=r.symbol;stockLimit=20;drawStock(d,c)};return [a,money(r.entry),money(r.stop),money(r.target1),money(r.target2)]}),c.live?'No stock qualified in the latest scan.':'No current BUY. Past signals are in History.')]);
+ set('quickRows',[table(['Stock','Entry','Stop','Target 1','Target 2'],picks.map(r=>[growwLink(r,true),money(r.entry),money(r.stop),money(r.target1),money(r.target2)]),c.live?'No stock qualified in the latest scan.':'No current BUY. Past signals are in History.')]);
  showAll(c);
  const watch=c.ready?list(s.watches):[];
  set('watchRows',[table(['Stock','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume'],watch.map(w=>[w.symbol??w.sym,money(w.price??w.current_price),money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—']),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.')]);
@@ -179,8 +200,7 @@ function drawStock(d,c){const f=$('stockFilter').value.trim().toUpperCase(), ope
  det.append(el('h3','Technical conditions at the scan'),ul,el('p','Relative volume: '+num(sig.rvol??(watch&&!isDelivery()?sig.score:null),2)+' · ADX: '+num(sig.adx,1)+' · RSI: '+num(sig.rsi,1)+' · Sector: '+sector+' · Sector index proxy: '+pct(sectorChange),'muted'));
  const cv=chart(points);if(cv)det.append(cv,el('small','Completed candles · '+(isDelivery()?String(points.at(-1)?.time??points.at(-1)?.date??'').slice(0,10):timestr(points.at(-1)?.time))));
  if(articles.length)det.append(...articles.slice(0,5).map(a=>articleNode(a)));else if(isDelivery()&&sig.news_headline)det.append(el('p',sig.news_headline,'muted'));
- const groww=typeof sig.groww_url==='string'&&sig.groww_url.startsWith('https://groww.in/stocks/')?sig.groww_url:'https://groww.in/search?query='+encodeURIComponent(r.symbol);
- det.append(safeLink(groww.includes('/stocks/')?'Open stock on Groww':'Find '+r.symbol+' on Groww',groww));
+ det.append(growwLink({...r,groww_url:sig.groww_url??r.groww_url}));
  cards.push(det)}
  $('stockMore').hidden=matched<=stockLimit;
  set('stockCards',cards.length?cards:[empty('No scanned or logged stock matches this search.')]);
