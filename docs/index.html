@@ -179,6 +179,14 @@ footer{margin-top:14px;font-size:.75rem;color:var(--muted)}
 .pdf-preview-pages{padding:.48rem .8rem;justify-content:center;border-top:1px solid var(--border)}
 .pdf-preview-pages p{margin:0;font-size:.78rem}
 
+/* Do not style the historical hit rate as a live green BUY signal. */
+#entryHitCard{display:flex;align-items:center;flex-wrap:wrap;gap:.2rem .8rem;width:fit-content;max-width:100%;margin:0 0 9px;padding:.42rem .62rem;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
+.entry-hit-title{font-size:.76rem;font-weight:700}
+.entry-hit-value{font-size:1.15rem;line-height:1.25;font-variant-numeric:tabular-nums}
+#entryHitSample,#entryHitDay,#entryHitNote{font-size:.72rem}
+#entryHitNote{color:var(--muted)}
+#entryHitDay,#entryHitSample{color:var(--muted)}
+@media(max-width:650px){#entryHitCard{gap:.15rem .55rem}#entryHitNote{flex-basis:100%}}
 /* Overview: preserve full signal lists without letting a busy scan push other panels off-screen. */
 header,.navwrap,main{width:min(1440px,100%)}
 header{padding-block:9px 4px}
@@ -244,6 +252,14 @@ main{padding-top:8px;padding-bottom:14px}
 <div class="navwrap"><nav id="nav" aria-label="Dashboard sections"><details id="moreNav"><summary>More</summary><div class="navmenu" id="navMore"></div></details></nav></div>
 <main>
 <section id="dashboard">
+  <aside id="entryHitCard" aria-labelledby="entryHitTitle">
+    <span id="entryHitTitle" class="entry-hit-title">Intraday hit rate</span>
+    <strong id="entryHitValue" class="entry-hit-value" aria-describedby="entryHitNote">—</strong>
+    <span id="entryHitSample">Waiting for completed results</span>
+    <span id="entryHitDay"></span>
+    <span id="entryHitDelta" class="badge neutral" hidden></span>
+    <span id="entryHitNote" title="Uses verified, completed 5-minute candles after the signal through 3:30 PM IST. A price equal to entry is not a hit.">Price crossed above entry · Not a profit rate</span>
+  </aside>
   <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
   <div class="grid" id="indexTiles" aria-label="Market overview"></div>
   <details id="scanDetails">
@@ -811,8 +827,28 @@ function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
  const years=list(d.calendar_years);plain('calendarInfo',years.length?'Loaded scheduled holiday calendar: '+years.join(', ')+'. Special sessions or later exchange amendments may not be reflected.':'No official-year holiday dates loaded in this snapshot.');
  set('calendarRows',[table(['Date (IST)','Scheduled market holiday'],Object.entries(obj(d.holidays)).sort((a,b)=>a[0].localeCompare(b[0])),'No holiday records are available.')]);
 }
+function drawEntryHitRate(){
+ const stats=obj(model.entry_hit_rate),latest=obj(stats.latest);
+ const ratio=(hits,total)=>num(hits)+'/'+num(total);
+ const formatRate=value=>isNum(value)?num(value,1)+'%':'—';
+ plain('entryHitValue',formatRate(stats.rate));
+ const count=Number(stats.sessions)||0, unknown=Number(stats.unmeasured)||0;
+ plain('entryHitSample',isNum(stats.measured)&&Number(stats.measured)>0?ratio(stats.hits,stats.measured)+' measured · '+count+(count===1?' session':' sessions')+(unknown?' · '+unknown+' unmeasured':''):unknown?unknown+' unmeasured · no verified rate':'Waiting for completed results');
+ const day=String(latest.session??'');
+ const date=/^\d{4}-\d{2}-\d{2}$/.test(day)?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z')):'';
+ const daily=Number(latest.measured)>0?ratio(latest.hits,latest.measured)+' ('+formatRate(latest.rate)+')':Number(latest.unmeasured)>0?'Not enough data':'No BUY signals';
+ plain('entryHitDay',date?'Latest '+date+' · '+daily:'');
+ const delta=$('entryHitDelta'),show=isNum(latest.change_pp)&&Number(latest.measured)>0;
+ delta.hidden=!show;
+ if(show){
+  const change=Number(latest.change_pp);
+  delta.className='badge '+(change>0?'good':change<0?'bad':'neutral');
+  delta.textContent=(change>0?'+':'')+num(change,1)+' pp overall';
+  delta.title='Change in the cumulative rate after this session';
+ }
+}
 let overviewDay='';
-function render(){const d=currentModel(),c=scans(d);overviewDay=c.local.day;clock();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
+function render(){const d=currentModel(),c=scans(d);overviewDay=c.local.day;clock();drawEntryHitRate();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
  const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
 const raw='https://raw.githubusercontent.com/CM0077/nse-screener/professional-upgrade/docs/snapshot.json';

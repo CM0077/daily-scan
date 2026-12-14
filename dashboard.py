@@ -1,8 +1,9 @@
 """Local read-only dashboard. Run: python dashboard.py"""
 import csv
 import json
+import math
 import re
-from datetime import datetime
+from datetime import date, datetime, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -27,6 +28,74 @@ def signal_rows(path):
     with path.open(encoding="utf-8-sig", newline="") as f:
         rows = [r for r in csv.DictReader(f) if r.get("time_ist") and r.get("symbol") and r.get("side")]
     return sorted(rows, key=lambda r: r["time_ist"], reverse=True)
+
+
+def intraday_entry_hit_rate(reports, buys, now):
+    """Count BUY signals whose verified post-signal five-minute high exceeded entry."""
+    seed = read_json(reports / "entry_hit_baseline.json", {}).get("sessions", {})
+    sessions = {day: rows for day, rows in seed.items() if isinstance(rows, list)} if isinstance(seed, dict) else {}
+    for path in reports.glob("outcomes_*.json"):
+        session = path.stem.removeprefix("outcomes_")
+        sessions[session] = read_json(path, [])
+    logged = {}
+    for row in sorted(buys, key=lambda item: item["time_ist"]):
+        if row["side"] != "BUY":
+            continue
+        stamp = row["time_ist"]
+        logged.setdefault(stamp[:10], {}).setdefault(row["symbol"].strip().upper(), row)
+
+    def quoted_price(value):
+        try:
+            x = float(value)
+        except (ValueError, TypeError, OverflowError):
+            return None
+        return round(x, 2) if math.isfinite(x) and x > 0 else None
+
+    def signal_time(value):
+        try:
+            return time.fromisoformat(str(value)[:8])
+        except ValueError:
+            return None
+
+    def rate(hits, measured):
+        return 100 * hits / measured if measured else None
+
+    hits = measured = unmeasured = session_count = 0
+    latest = None
+    for day, outcomes in sorted(sessions.items()):
+        try:
+            session = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if session > now.date() or (session == now.date() and now.hour * 60 + now.minute < 930):
+            continue
+        lookup = {}
+        for row in outcomes:
+            if isinstance(row, dict):
+                sym = str(row.get("sym", "")).strip().upper()
+                key = (sym, signal_time(row.get("time")))
+                lookup.setdefault(key, row)
+        day_hits = day_measured = 0
+        for symbol, signal in logged.get(day, {}).items():
+            when = signal_time(signal["time_ist"][11:19])
+            row = lookup.get((symbol, when), {})
+            peak, entry = quoted_price(row.get("peak")), quoted_price(signal.get("entry"))
+            if when is None or peak is None or entry is None or quoted_price(row.get("entry")) != entry:
+                continue
+            day_measured += 1
+            day_hits += peak > entry
+        day_unknown = len(logged.get(day, {})) - day_measured
+        before = rate(hits, measured)
+        hits += day_hits
+        measured += day_measured
+        unmeasured += day_unknown
+        session_count += bool(day_measured)
+        after = rate(hits, measured)
+        latest = {"session": day, "hits": day_hits, "measured": day_measured, "unmeasured": day_unknown,
+                  "rate": rate(day_hits, day_measured),
+                  "change_pp": round(after - before, 6) if after is not None and before is not None else None}
+    return {"hits": hits, "measured": measured, "unmeasured": unmeasured,
+            "sessions": session_count, "rate": rate(hits, measured), "latest": latest}
 
 
 def delivery_snapshot(reports):
@@ -78,7 +147,7 @@ def snapshot():
     events = read_json(ROOT / "events.json", [])
     if not events:
         events = read_json(ROOT / "events.json", {}).get("events", []) or latest.get("events", [])
-    return {"performance": performance, "indices": indices, "history_counts": counts, "snapshot": latest,
+    return {"performance": performance, "entry_hit_rate": intraday_entry_hit_rate(reports, all_rows, now), "indices": indices, "history_counts": counts, "snapshot": latest,
             "day": day, "now": now.isoformat(timespec="seconds"), "market": market, "rows": rows,
             "history": all_rows[:1000], "history_total": len(all_rows), "holidays": holidays,
             "calendar_years": sorted({d[:4] for d in holidays}),
