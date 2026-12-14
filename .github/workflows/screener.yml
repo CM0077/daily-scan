@@ -78,6 +78,7 @@ jobs:
             git config user.name screener-bot
             git config user.email screener-bot@users.noreply.github.com
             git add -f docs/snapshot.json
+            if [ -f signals_log.csv ]; then git add -f signals_log.csv; fi
             if ! git diff --cached --quiet; then
               git commit -m "Intraday dashboard snapshot [skip ci]"
               git push origin HEAD:professional-upgrade || { echo "Snapshot publication failed"; exit 1; }
@@ -85,6 +86,20 @@ jobs:
             sleep 300
           done
           wait "$scanner"
+      - name: Publish final entry snapshot
+        if: always()
+        run: |
+          python dashboard.py --export
+          mkdir -p docs
+          cp site/snapshot.json docs/snapshot.json
+          git config user.name screener-bot
+          git config user.email screener-bot@users.noreply.github.com
+          git add -f docs/snapshot.json
+          if [ -f signals_log.csv ]; then git add -f signals_log.csv; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "Final entry snapshot [skip ci]"
+            git push origin HEAD:professional-upgrade
+          fi
       - name: Preserve signal history
         if: always()
         uses: actions/upload-artifact@v4
