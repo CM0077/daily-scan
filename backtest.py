@@ -35,4 +35,13 @@ if __name__ == "__main__":
         raise SystemExit("Incomplete historical data; no valid replay")
     rows=replay(data,symbols,day)
     pd.DataFrame(rows,columns=["time","symbol","entry","stop","target1","target2","outcome"]).to_csv("backtest_results.csv",index=False)
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table
+    from reportlab.lib.styles import getSampleStyleSheet
+    from collections import Counter
+    from pathlib import Path
+    root = Path("reports"); root.mkdir(exist_ok=True)
+    styles = getSampleStyleSheet()
+    counts = Counter(x["outcome"] for x in rows)
+    story = [Paragraph("Historical NSE replay", styles["Title"]), Paragraph(f"{day}: fixed selected universe; hypothetical outcomes, no fees or execution simulation.", styles["Normal"]), Spacer(1,12), Table([["Outcome","Count"]]+list(counts.items()))]
+    SimpleDocTemplate(str(root / f"backtest_{day}.pdf")).build(story)
     print(f"{len(rows)} historical BUY setups; outcomes are hypothetical, not realized returns.")
