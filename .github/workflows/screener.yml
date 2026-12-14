@@ -33,8 +33,40 @@ jobs:
       - name: Install packages
         run: pip install -r requirements.txt
 
-      - name: Live screener (09:30 first signal window to 15:30 IST close)
-        run: python nse_live_screener.py --cloud
+      - name: Morning and afternoon entry scans
+        timeout-minutes: 325
+        run: python nse_live_screener.py --cloud --end 14:35
+      - name: Preserve signal history
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: signal-history
+          path: signals_log.csv
+          if-no-files-found: warn
+  closing:
+    needs: screener
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TZ: Asia/Kolkata
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: signal-history
+      - name: Track through closing session
+        run: python nse_live_screener.py --cloud --end 15:30
+      - name: Wait for closing data
+        if: always()
+        run: |
+          python -c "import time; from datetime import datetime; from zoneinfo import ZoneInfo; n=datetime.now(ZoneInfo('Asia/Kolkata')); time.sleep(max(0,(n.replace(hour=15,minute=35,second=0,microsecond=0)-n).total_seconds()))"
 
       - name: Build PDF report
         if: always()
