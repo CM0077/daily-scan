@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import shutil
 import io
 import logging
 import os
@@ -617,6 +618,11 @@ def log_new(sigs: list[dict], now: pd.Timestamp, seen: set) -> None:
     if not new:
         return
     write_header = not os.path.exists(LOG_FILE)
+    if not write_header:
+        backup = Path("backups") / f"signals_{now:%Y-%m-%d}.csv"
+        backup.parent.mkdir(exist_ok=True)
+        if not backup.exists():
+            shutil.copy2(LOG_FILE, backup)
     with open(LOG_FILE, "a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         if write_header:
