@@ -1,1 +1,1 @@
-{"status": "BUY", "heartbeat_ist": "2026-12-14T23:55:38.199944+05:30", "last_successful_scan_ist": "2026-12-14T23:55:38.199944+05:30", "last_error": null, "session": "2026-12-14"}
+{"status": "WAIT", "heartbeat_ist": "2026-12-15T00:14:10.756441+05:30", "last_successful_scan_ist": "2026-12-14T23:55:38.199944+05:30", "last_error": "Nifty 50 completed daily/weekly data is missing or stale.", "session": "2026-12-14"}
