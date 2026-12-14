@@ -145,6 +145,26 @@ footer{margin-top:14px;font-size:.75rem;color:var(--muted)}
 .lookup-card svg.chart{margin-top:.6rem}
 .buy-front-actions{display:flex;flex-wrap:wrap;column-gap:10px;margin-top:auto}
 .buy-front-actions .buy-front-more{margin-top:0}
+
+.decision-badge {
+  font-size:clamp(1rem, 2.6vw, 1.4rem);
+  font-weight:850;
+  line-height:1.12;
+  letter-spacing:.045em;
+  padding:.53rem .6rem;
+  border-inline-start:4px solid currentColor;
+}
+.buy-front-head .decision-badge {
+  flex:1 0 100%;
+  font-size:clamp(1.08rem, 3.2vw, 1.58rem);
+  margin:.1rem 0 .12rem;
+}
+.lookup-card .decision-badge { flex-basis:auto; margin:0; }
+#liveState { display:flex;align-items:center;flex-wrap:wrap;gap:.55rem; }
+.decision-note { color:var(--muted);font-size:.83rem; }
+@media(max-width:390px){
+ .buy-front-head .decision-badge { letter-spacing:.025em;padding:.43rem .48rem; }
+}
 </style>
 </head>
 <body>
@@ -278,6 +298,13 @@ function clock(){const v=session(),s=$('session');
  s.textContent=v.label;s.className='badge '+(v.open?'good':'neutral');plain('clock',v.p.day+'/'+v.p.month+'/'+v.p.year+' · '+v.p.hour+':'+v.p.minute+' IST');const next=300-(v.m%5)*60-Number(v.p.second);plain('countdown',v.entries?'Next 5-minute candle boundary: '+Math.floor(next/60)+':'+String(next%60).padStart(2,'0')+' · Actual scan can run later.':'Intraday · Entry window 09:30–14:30 IST.')}
 const colorFor=status=>['BUY','TARGET1','TARGET2','REPORT_READY','START'].includes(status)?'good':['SELL','STOP','ERROR','DO_NOT_BUY'].includes(status)?'bad':['WAIT','WATCH','DATA_WARNING'].includes(status)?'wait':'neutral';
 const norm=x=>String(x||'').trim().toUpperCase().replace(/[\s-]+/g,'_');
+function decisionBadge(status){
+ const key=norm(status)||'WAIT';
+ const text=key==='DO_NOT_BUY'?'DO NOT BUY':key.replaceAll('_',' ');
+ const badge=b(text,colorFor(key));
+ badge.classList.add('decision-badge');
+ return badge;
+}
 const verifiedGrowwSlugs=new Map([
   ['SUNPHARMA','sun-pharmaceutical-industries-ltd'],
   ['SAKSOFT','saksoft-ltd'],
@@ -356,7 +383,7 @@ function drawFrontBuys(){
   const title=strategy==='intraday'?'Intraday BUY':'Delivery BUY';
   const card=el('article',null,'buy-front-card');card.setAttribute('aria-label',title);card.dataset.strategy=strategy;
   const head=el('div',null,'buy-front-head');
-  head.append(el('h3',title),b(c.decision,colorFor(norm(c.decision))));card.append(head);
+  head.append(el('h3',title),decisionBadge(c.decision));card.append(head);
   const dateLabel=v.date?' · '+new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(v.date+'T00:00:00Z')):'';
   const status=v.kind==='logged'?'Last logged'+dateLabel+' · not current':v.kind==='current'?(v.rows.length?'Verified'+dateLabel:'No BUY in latest scan'+dateLabel):c.reason;
   const dateLine=el('p',status,'muted');if(v.date)dateLine.title=v.date;card.append(dateLine);
@@ -394,7 +421,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  set('signalTiles',[tile('BUY',num(completeStats?(m.buy_count??(c.live?accepted.length:null)):null),scanLabel,c.live&&accepted.length?'good':''),tile('WATCH',num(completeStats?(m.watch_count??(c.ready?list(s.watches).length:null)):null),c.ready?'Near breakout':scanLabel,'wait'),tile('Rejected',num(completeStats?(m.rejected_count??m.rejected):null),completeStats&&m.rejected_count!=null?'Eligible but no setup':'No exact count','bad')]);
  const status=norm(c.decision);set('decision',[b(c.decision,colorFor(status)),el('span',' '+c.reason,'reason')]);$('decision').title=c.reason;
  plain('dashboardHealth',isDelivery()?('Expected: '+(c.expected??'unverified')+' · Last daily bar: '+(c.lastBar||'unavailable')+' · '+c.reason):(c.ready?'Feed '+(String(s.candle_end).match(/[T ](\d{2}:\d{2})/)?.[1]||'—')+' IST · '+(Number.isFinite(c.candles)?num(Math.max(0,c.candles),0)+' min old · ':'')+c.reason:c.reason));
- plain('liveState',c.decision+' · '+c.reason+(m.reason&&!c.ready?' '+m.reason:''));
+ set('liveState',[decisionBadge(c.decision),el('span',c.reason+(m.reason&&!c.ready?' '+m.reason:''),'decision-note')]);
  showAll(c);
  const watch=c.ready?list(s.watches):[];
  set('watchRows',[table(['Stock','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume'],watch.map(w=>[w.symbol??w.sym,money(w.price??w.current_price),money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—']),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.')]);
@@ -487,7 +514,7 @@ function drawDeliveryLookup(d,c){
  const card=el('article',null,'lookup-card');
  card.setAttribute('aria-label',row.symbol+' Delivery score');
  const header=el('div',null,'buy-front-head');
- header.append(el('h3',row.name||row.symbol),b(decision||'WAIT',colorFor(norm(decision||'WAIT'))));
+ header.append(el('h3',row.name||row.symbol),decisionBadge(decision));
  card.append(header,el('p',row.symbol+' · NSE'+(c.evaluated?' · Session '+c.evaluated:''),'muted'));
  const summary=!available?'Latest session is not verified. Any score below is historical, not a current BUY.':row.reason;
  card.append(el('p',summary,'muted'));
