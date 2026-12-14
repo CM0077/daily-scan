@@ -2,6 +2,9 @@ from datetime import date,time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+
+from reportlab.platypus import Table
 
 import pandas as pd
 
@@ -35,7 +38,16 @@ class IntradayPdfSummaryTests(unittest.TestCase):
         self.assertAlmostEqual(row["p330"]["chg"],2.)
         with TemporaryDirectory() as root:
             pdf=Path(root)/"summary.pdf"
-            build_pdf([row],self.day,pdf)
+            with patch("report.Table", wraps=Table) as table:
+                build_pdf([row],self.day,pdf)
+            headers, values = table.call_args.args[0]
+            self.assertEqual([p.getPlainText() for p in headers], [
+                "Stock name", "Signal time", "Initial buy price (Rs)",
+                "Highest after signal (Rs)", "3:30 PM price (Rs)",
+            ])
+            self.assertIn("SUNPHARMA", values[0].getPlainText())
+            self.assertEqual([p.getPlainText() for p in values[1:]],
+                             ["11:58:20", "100.00", "123.00", "102.00"])
             self.assertTrue(pdf.read_bytes().startswith(b"%PDF"))
 
     def test_missing_final_is_not_mistaken_for_final_checkpoint(self):

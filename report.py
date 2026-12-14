@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-of-day Intraday BUY snapshot: entry, noon, post-signal peak and 15:30 reference.
+"""End-of-day Intraday BUY snapshot: signal time, initial buy price, post-signal peak and 15:30 reference.
 
     python report.py                 # today's report -> reports/signals_report_YYYY-MM-DD.pdf
     python report.py --date 2026-12-14
@@ -28,7 +28,6 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 import nse_live_screener as scr
 
 NOON, CLOSE_CHECK, FINAL_CHECK = dtime(12, 0), dtime(15, 15), dtime(15, 30)
-GREEN, RED, GREY = "#1a7f37", "#c62828", "#777777"
 
 
 def fetch_5m(symbols: list[str], day) -> dict[str, pd.DataFrame]:
@@ -244,24 +243,18 @@ def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> 
     def cash(value):
         return money(value) if value is not None else "&mdash;"
 
-    headings = ("Stock name", "Signal time", "Initial buy<br/>(Rs)", "12 PM price<br/>(Rs)",
-                "Highest after<br/>signal (Rs)", "3:30 PM price<br/>(Rs)", "End result<br/>vs entry")
+    headings = ("Stock name", "Signal time", "Initial buy price (Rs)",
+                "Highest after signal (Rs)", "3:30 PM price (Rs)")
     table_rows = [[Paragraph(h,head) for h in headings]]
     for r in rows:
         sym = str(r["sym"])
         name = names.get(sym.upper(),sym)
         stock = f"<b>{escape(name)}</b>" + (f'<br/><font color="#53647a" size="8">{escape(sym)}</font>' if name != sym else "")
-        noon, end = exact(r["p12"]), exact(r["p330"])
-        move = (end / r["entry"] - 1) * 100 if end is not None else None
-        change = "&mdash;"
-        if move is not None:
-            ink = GREEN if move > 0 else RED if move < 0 else GREY
-            change = f'<font color="{ink}"><b>{move:+.2f}%</b></font>'
+        end = exact(r["p330"])
         table_rows.append([Paragraph(stock,body), Paragraph(escape(r["time"]),body),
-                           Paragraph(cash(r["entry"]),right), Paragraph(cash(noon),right),
-                           Paragraph(cash(r.get("peak")),right), Paragraph(cash(end),right),
-                           Paragraph(change,right)])
-    widths = [29,10,11,12,13,13,12]
+                           Paragraph(cash(r["entry"]),right), Paragraph(cash(r.get("peak")),right),
+                           Paragraph(cash(end),right)])
+    widths = [33,13,17,20,17]
     table = Table(table_rows, colWidths=[doc.width * w/100 for w in widths], repeatRows=1, hAlign="LEFT")
     table.setStyle(TableStyle([
         ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#203a5d")),
@@ -273,7 +266,7 @@ def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> 
     ]))
     story += [table, Spacer(1,4*mm), Paragraph(
         "Peak uses full five-minute candles after the signal through 3:30 PM. "
-        "A dash means unavailable or before the signal. The 3:30 PM Yahoo reference is not the official NSE auction close.",
+        "A dash means unavailable. The 3:30 PM Yahoo reference is not the official NSE auction close.",
         foot)]
     doc.build(story)
 
