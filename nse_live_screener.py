@@ -550,7 +550,7 @@ def scan(data: dict[str, pd.DataFrame], symbols: list[str], now: pd.Timestamp,
 
 
 def render(bias: str, sigs: list[dict], now: pd.Timestamp, label: str,
-           max_loss: float, news_enabled: bool = True) -> None:
+           news_enabled: bool = True) -> None:
     """Render a compact dashboard that is easy to read in Windows Command Prompt."""
     print("\n" + "=" * 88)
     print(f"NSE INTRADAY SCREENER  |  {now:%a %d %b %Y, %H:%M} IST")
@@ -570,16 +570,16 @@ def render(bias: str, sigs: list[dict], now: pd.Timestamp, label: str,
     elif sell_sigs:
         print(colour("  RED  |  NO BUY SETUP — SHORT SETUPS ONLY", RED))
     print("\n  TOP OPPORTUNITIES  (ranked by volume and trend strength)")
-    header = f"  {'#':<3} {'STOCK':<14} {'SIDE':<6} {'ENTRY':>11} {'STOP':>11} {'TARGET 1':>11} {'TARGET 2':>11} {'QTY':>6}"
+    header = f"  {'#':<3} {'STOCK':<14} {'SIDE':<6} {'ENTRY':>11} {'STOP':>11} {'TARGET 1':>11} {'TARGET 2':>11}"
     print(header)
     print("  " + "-" * 84)
 
     for rank, signal in enumerate(sigs, start=1):
         side = signal["side"]
-        qty = int(max_loss // abs(signal["enter"] - signal["stop"])) if max_loss and signal["enter"] != signal["stop"] else "-"
+
         row = (f"  {rank:<3} {signal['sym']:<14} {side:<6} "
                f"{signal['enter']:>11.2f} {signal['stop']:>11.2f} "
-               f"{signal['t1']:>11.2f} {signal['t2']:>11.2f} {str(qty):>6}")
+               f"{signal['t1']:>11.2f} {signal['t2']:>11.2f}")
         print(colour(row, GREEN if side == "BUY" else RED))
 
     # Keep news brief: at most one headline per BUY candidate.
@@ -800,10 +800,10 @@ def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
     else:
         bias, sigs = scan(data, shortlist, now, args.support or None, args.ignore_market, args.top)
         if target_day:
-            render(bias, sigs, now, f"HISTORICAL SNAPSHOT ({target_day.isoformat()}) — RESEARCH ONLY", args.max_loss, news_enabled=False)
+            render(bias, sigs, now, f"HISTORICAL SNAPSHOT ({target_day.isoformat()}) — RESEARCH ONLY", news_enabled=False)
             print("\n  Historical 14:30 snapshot only; this is not a full intraday replay or a verified backtest.")
         else:
-            render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY", args.max_loss)
+            render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
             log_new(sigs, now, seen)
     if not target_day:
         render_tracker(data, now)
@@ -814,7 +814,7 @@ def run_demo(args) -> None:
     nifty = data.get("NIFTY")
     now = nifty.index[-1] + CANDLE if nifty is not None else pd.Timestamp.now(tz=IST)
     bias, sigs = scan(data, DEMO_UNIVERSE, now, None, args.ignore_market, args.top)
-    render(bias, sigs, now, "DEMO DATA, NOT REAL", args.max_loss, news_enabled=False)
+    render(bias, sigs, now, "DEMO DATA, NOT REAL", news_enabled=False)
     print("\nDEMO TEST ONLY — sample prices, not real market data.")
 
 
@@ -822,7 +822,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Broad-universe NSE intraday screener (Yahoo data; Groww manual execution only).")
     parser.add_argument("--source", choices=["yahoo", "demo"], default="yahoo")
     parser.add_argument("--watch", action="store_true", help="repeat scans after each 5-minute candle (may trigger Yahoo rate limits)")
-    parser.add_argument("--max-loss", type=float, default=0, help="hypothetical rupee risk per trade; displays approximate quantity")
     parser.add_argument("--support", type=float, default=0, help="optional Nifty support; 0 disables the hardcoded level check")
     parser.add_argument("--top", type=int, default=10, help="number of highest-ranked qualifying setups to display (default 10)")
     parser.add_argument("--date", help="historical Yahoo snapshot date (YYYY-MM-DD), within the recent 28 days; research only")
