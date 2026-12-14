@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+"""NSE intraday screener: all main-board EQ symbols -> liquidity shortlist -> top signals.
+
+Data: Yahoo Finance via yfinance (free, unofficial and potentially delayed/incomplete).
+Execution: manual only in the user's broker app (e.g. Groww). This script never places orders.
+
+Default workflow:
+  1) Download NSE's current main-board equity EQ-series symbol list.
+  2) Check daily Yahoo data for the full list and rank by average traded value.
+  3) Download 5-minute candles for the most liquid symbols (default 300).
+  4) Apply Nifty + stock filters and show up to 10 highest-scoring setups.
+  5) Fetch one concise Yahoo news headline for each BUY candidate.
+
+Cloud mode (--cloud): scans every 5 minutes from 09:30 and stops at 15:15 IST; report.py then builds the PDF.
+
+Console output is intentionally kept simple: GREEN = BUY, RED = NO TRADE,
+YELLOW = WAIT because market data is unavailable or incomplete.
+
+IMPORTANT: Yahoo intraday data is not guaranteed live, complete or available for every NSE symbol.
+A scan is not complete if downloads are skipped or data coverage is inadequate. No auto-trading.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import logging
+import os
+import re
+import sys
+import time
+from datetime import datetime, time as dtime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+IST = "Asia/Kolkata"
+NSE_EQUITY_CSV = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
+UNIVERSE_CACHE = Path("nse_equity_universe.csv")
+LOG_FILE = "signals_log.csv"
+
+# Existing technical rules retained from the user's original screener.
+MIN_RVOL = 1.5
+ADX_MIN = 20
+LONG_RSI = (55, 70)
+SHORT_RSI = (30, 45)
+T1_R, T2_R = 2.0, 3.0
+MAX_RISK_ATR = 1.5
+MAX_EXTENSION_ATR = 1.0
+OR_END = dtime(9, 30)
+FIRST_ENTRY, LAST_ENTRY = dtime(9, 30), dtime(14, 30)
+FIRST_SIGNAL = dtime(9, 35)   # earliest scan that can fire: the 9:15-9:30 range must close first, then a candle must break it
+SESSION_END = dtime(15, 15)   # cloud run stops here; the PDF report is built right after
+SKIP_SYMBOLS = {"GUJVICTORY", "TANFACIND"}   # Yahoo has no data for these (see yahoo_download.log)
+CANDLE = pd.Timedelta(minutes=5)
+
+# Yahoo download controls. The full official EQ list is checked on daily bars;
+# 5-minute scanning is focused on the most liquid stocks to limit throttling.
+DAILY_BATCH_SIZE = 80
+INTRADAY_BATCH_SIZE = 60
+DEFAULT_INTRADAY_SHORTLIST = 300
+MIN_AVG_TURNOVER_CRORE = 2.0
+MIN_DATA_COVERAGE = 0.60
+MIN_DAILY_COVERAGE = 0.60
+MAX_FEED_AGE_MINUTES = 25
+
+# Small fixed sample is used only for the synthetic demo mode.
+DEMO_UNIVERSE = [
+    "RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "SBIN", "BHARTIARTL", "ITC", "LT",
+    "KOTAKBANK", "AXISBANK", "HINDUNILVR", "BAJFINANCE", "BAJAJFINSV", "MARUTI", "M&M",
+    "SUNPHARMA", "TITAN", "ASIANPAINT", "ULTRACEMCO", "NTPC", "POWERGRID", "ONGC",
+    "TATASTEEL", "JSWSTEEL", "HINDALCO", "ADANIENT", "ADANIPORTS", "HCLTECH", "WIPRO",
+    "TECHM", "COALINDIA", "CIPLA", "DRREDDY", "APOLLOHOSP", "GRASIM", "INDUSINDBK",
+    "SBILIFE", "HDFCLIFE", "BPCL", "TRENT", "ETERNAL", "SHRIRAMFIN", "BEL", "TATACONSUM",
+    "EICHERMOT", "NESTLEIND", "BAJAJ-AUTO", "JIOFIN", "HEROMOTOCO",
+]
+
+# Console colours for Windows Command Prompt / Windows Terminal.
+def enable_console_colours() -> bool:
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):   # cloud logs are not a terminal but do show colours
+        return True
+    if os.name == "nt":
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.GetStdHandle(-11)
+            mode = ctypes.c_uint()
+            if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                return bool(kernel32.SetConsoleMode(handle, mode.value | 0x0004))
+        except Exception:
+            return False
+    return bool(getattr(sys.stdout, "isatty", lambda: False)())
+
+
+# Keep technical Yahoo/download warnings out of the main dashboard, but retain
+# them in a local diagnostic file so failures are not silently discarded.
+_YAHOO_LOG = Path("yahoo_download.log")
+for _logger_name in ("yfinance", "peewee", "urllib3", "requests"):
+    _logger = logging.getLogger(_logger_name)
+    _logger.setLevel(logging.WARNING)
+    _logger.propagate = False
+    if not any(getattr(h, "_screener_file_handler", False) for h in _logger.handlers):
+        _handler = logging.FileHandler(_YAHOO_LOG, encoding="utf-8")
+        _handler.setLevel(logging.WARNING)
+        _handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s: %(message)s"))
+        _handler._screener_file_handler = True
+        _logger.addHandler(_handler)
+
+USE_COLOUR = enable_console_colours()
+RESET = "\033[0m"
+BOLD = "\033[1m"
+GREEN = "\033[1;37;42m"
+RED = "\033[1;37;41m"
+YELLOW = "\033[1;33m"
+YELLOW_BG = "\033[1;30;43m"
+CYAN = "\033[1;36m"
+
+
+def colour(text: str, code: str) -> str:
+    return f"{code}{text}{RESET}" if USE_COLOUR else text
+
+
+def render_wait(reason: str, timestamp=None) -> None:
+    """Simple yellow status: the data cannot safely support a trading decision."""
+    print("\n" + "=" * 68)
+    if timestamp is not None:
+        try:
+            print(f"NSE INTRADAY SCREENER  |  {timestamp:%d %b %Y, %H:%M} IST")
+        except Exception:
+            print("NSE INTRADAY SCREENER")
+    else:
+        print("NSE INTRADAY SCREENER")
+    print("=" * 68)
+    print(colour("  YELLOW  |  WAIT — DO NOT TRADE", YELLOW_BG))
+    print("  Market data is missing, incomplete or too old.")
+    short_reason = " ".join(str(reason).split())
+    if len(short_reason) > 145:
+        short_reason = short_reason[:142].rstrip() + "..."
+    print(f"  Reason: {short_reason}")
+    print("=" * 68)
+
+
+NEWS_CACHE: dict[str, tuple[float, dict]] = {}
+NEWS_CACHE_SECONDS = 15 * 60
+
+
+def get_stock_news(symbol: str) -> dict:
+    """Get latest Yahoo Finance headlines for a BUY candidate; never stop the screener."""
+    cached = NEWS_CACHE.get(symbol)
+    now_mono = time.monotonic()
+    if cached and now_mono - cached[0] < NEWS_CACHE_SECONDS:
+        return cached[1]
+
+    try:
+        import yfinance as yf
+        ticker = yf.Ticker(f"{symbol}.NS")
+        try:
+            articles = ticker.get_news(count=3, tab="news")
+        except (AttributeError, TypeError):
+            articles = getattr(ticker, "news", []) or []
+
+        results = []
+        for item in articles or []:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content") if isinstance(item.get("content"), dict) else item
+            title = content.get("title") or item.get("title")
+            if not title:
+                continue
+            provider = content.get("provider") or item.get("publisher") or item.get("provider")
+            if isinstance(provider, dict):
+                publisher = provider.get("displayName") or provider.get("name") or "Yahoo Finance source"
+            else:
+                publisher = str(provider) if provider else "Yahoo Finance source"
+            published = (content.get("pubDate") or content.get("displayTime")
+                         or item.get("pubDate") or item.get("providerPublishTime"))
+            published_text = "time not provided"
+            if published:
+                try:
+                    stamp = pd.to_datetime(published, utc=True, errors="coerce")
+                    published_text = (stamp.tz_convert(IST).strftime("%d %b %Y, %H:%M IST")
+                                      if not pd.isna(stamp) else str(published))
+                except Exception:
+                    published_text = str(published)
+            link_value = (content.get("canonicalUrl") or content.get("clickThroughUrl")
+                          or item.get("link") or item.get("url"))
+            link = link_value.get("url", "") if isinstance(link_value, dict) else str(link_value or "")
+            results.append({"title": str(title).strip(), "publisher": publisher,
+                            "published": published_text, "link": link})
+        result = {"status": "available", "articles": results[:2]} if results else {
+            "status": "none", "articles": []}
+    except Exception as exc:
+        result = {"status": "error", "articles": [], "error": str(exc)[:180]}
+
+    NEWS_CACHE[symbol] = (now_mono, result)
+    return result
+
+
+def normalize(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize OHLCV columns and timestamps to Asia/Kolkata."""
+    needed = ["open", "high", "low", "close", "volume"]
+    work = df.copy()
+    work.columns = [str(c).lower() for c in work.columns]
+    work = work[needed].copy()
+    idx = pd.to_datetime(work.index)
+    work.index = idx.tz_localize(IST) if idx.tz is None else idx.tz_convert(IST)
+    for col in needed:
+        work[col] = pd.to_numeric(work[col], errors="coerce")
+    work = work.dropna(subset=["open", "high", "low", "close"])
+    return work[~work.index.duplicated()].sort_index()
+
+
+def extract_ticker_frame(raw: pd.DataFrame, ticker: str) -> pd.DataFrame | None:
+    if raw is None or raw.empty:
+        return None
+    try:
+        if isinstance(raw.columns, pd.MultiIndex):
+            if ticker in raw.columns.get_level_values(0):
+                part = raw[ticker].copy()
+            elif ticker in raw.columns.get_level_values(-1):
+                part = raw.xs(ticker, axis=1, level=-1).copy()
+            else:
+                return None
+        else:
+            part = raw.copy()
+        rename = {"Open": "open", "High": "high", "Low": "low",
+                  "Close": "close", "Volume": "volume"}
+        part = part.rename(columns=rename)
+        if not all(c in part.columns for c in ["open", "high", "low", "close", "volume"]):
+            return None
+        part = part[["open", "high", "low", "close", "volume"]].dropna(subset=["close"])
+        if part.empty:
+            return None
+        return normalize(part)
+    except Exception:
+        return None
+
+
+def load_nse_equity_symbols(refresh: bool = True) -> tuple[list[str], str]:
+    """Read current NSE main-board security list and keep ordinary EQ-series shares."""
+    import requests
+
+    csv_bytes = None
+    source_note = "official NSE CSV"
+    if refresh:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+            "Accept": "text/csv,text/plain,*/*",
+            "Referer": "https://www.nseindia.com/",
+        }
+        try:
+            response = requests.get(NSE_EQUITY_CSV, headers=headers, timeout=25)
+            response.raise_for_status()
+            if len(response.content) > 1000 and b"SYMBOL" in response.content[:5000].upper():
+                csv_bytes = response.content
+                UNIVERSE_CACHE.write_bytes(csv_bytes)
+        except Exception as exc:
+            print(colour(f"NSE symbol-list refresh failed: {str(exc)[:150]}", YELLOW))
+
+    if csv_bytes is None and UNIVERSE_CACHE.exists():
+        csv_bytes = UNIVERSE_CACHE.read_bytes()
+        source_note = "cached NSE CSV (refresh failed)"
+    if csv_bytes is None:
+        raise SystemExit(
+            "Could not download the NSE equity list and no cached list exists. "
+            "Check internet access, then run again. The script will not pretend a 50-stock list is 'all NSE'."
+        )
+
+    try:
+        table = pd.read_csv(io.BytesIO(csv_bytes))
+        table.columns = [str(c).strip().upper() for c in table.columns]
+        if "SYMBOL" not in table.columns or " SERIES" in table.columns:
+            table.columns = [c.strip() for c in table.columns]
+        if "SYMBOL" not in table.columns or "SERIES" not in table.columns:
+            raise ValueError(f"Unexpected NSE CSV columns: {list(table.columns)[:10]}")
+        table["SYMBOL"] = table["SYMBOL"].astype(str).str.strip().str.upper()
+        table["SERIES"] = table["SERIES"].astype(str).str.strip().str.upper()
+        # Main-board EQ-series ordinary shares only; exclude funds/trust units by company name.
+        eligible = table["SERIES"].eq("EQ")
+        name_col = next((c for c in table.columns if "NAME OF COMPANY" in c), None)
+        if name_col:
+            not_common_stock = table[name_col].astype(str).str.contains(
+                r"\bETF\b|EXCHANGE TRADED FUND|\bREIT\b|\bINVIT\b", case=False, regex=True, na=False
+            )
+            eligible &= ~not_common_stock
+        symbols = table.loc[eligible, "SYMBOL"].dropna().unique().tolist()
+        symbols = [s for s in symbols if re.fullmatch(r"[A-Z0-9&._-]+", s) and s not in ({"NIFTY", "NIFTY50"} | SKIP_SYMBOLS)]
+        if not symbols:
+            raise ValueError("NSE CSV contained no EQ-series symbols.")
+        return sorted(symbols), source_note
+    except Exception as exc:
+        raise SystemExit(f"Could not read NSE equity CSV: {exc}") from exc
+
+
+def download_yahoo_batch(symbols: list[str], interval: str, period: str) -> dict[str, pd.DataFrame]:
+    """Download one Yahoo batch, returning successful NSE symbol -> OHLCV DataFrame."""
+    import yfinance as yf
+
+    yahoo_tickers = [f"{s}.NS" for s in symbols]
+    raw = yf.download(
+        tickers=yahoo_tickers,
+        period=period,
+        interval=interval,
+        group_by="ticker",
+        auto_adjust=False,
+        progress=False,
+        threads=True,
+        timeout=25,
+        multi_level_index=True,
+    )
+    out = {}
+    for symbol, ticker in zip(symbols, yahoo_tickers):
+        frame = extract_ticker_frame(raw, ticker)
+        if frame is not None and not frame.empty:
+            out[symbol] = frame
+    return out
+
+
+def build_liquid_shortlist(all_symbols: list[str], max_symbols: int, min_turnover_cr: float,
+                           as_of_date=None) -> tuple[list[str], int, int]:
+    """Check daily data across all EQ shares, then shortlist by 20-session traded value.
+
+    When as_of_date is supplied, only daily bars strictly before that date are used.
+    """
+    turnover: dict[str, float] = {}
+    downloaded = 0
+    total_batches = (len(all_symbols) + DAILY_BATCH_SIZE - 1) // DAILY_BATCH_SIZE
+    for batch_no, start in enumerate(range(0, len(all_symbols), DAILY_BATCH_SIZE), start=1):
+        batch = all_symbols[start:start + DAILY_BATCH_SIZE]
+        progress = int(batch_no * 100 / total_batches)
+        print(f"\rChecking NSE stocks for liquidity: {progress:3d}%", end="", flush=True)
+        try:
+            records = download_yahoo_batch(batch, interval="1d", period="3mo")
+        except Exception as exc:
+            print(colour(f"\nYahoo daily batch {batch_no} failed: {str(exc)[:120]}", YELLOW))
+            continue
+        for symbol, frame in records.items():
+            daily = frame.copy()
+            # Exclude the current/incomplete day, or avoid look-ahead for a historical snapshot.
+            cutoff_date = as_of_date or pd.Timestamp.now(tz=IST).date()
+            daily = daily[daily.index.date < cutoff_date]
+            if daily.empty:
+                continue
+            traded_value = (daily["close"] * daily["volume"]).replace([np.inf, -np.inf], np.nan).dropna()
+            traded_value = traded_value[traded_value > 0].tail(20)
+            if len(traded_value) < 5:
+                continue
+            avg_value_cr = float(traded_value.mean() / 10_000_000)
+            if avg_value_cr >= min_turnover_cr:
+                turnover[symbol] = avg_value_cr
+        downloaded += len(records)
+        time.sleep(0.15)
+    print("\rChecking NSE stocks for liquidity: 100%  Done.        ")
+    if not turnover:
+        raise SystemExit(
+            "Yahoo returned no usable daily turnover data for the NSE EQ list. "
+            "Try again later; the screener will not fall back silently to a small list."
+        )
+    ranked = sorted(turnover, key=turnover.get, reverse=True)
+    shortlist = ranked[:max_symbols]
+    print(f"NSE stocks: {len(all_symbols):,}  |  Yahoo daily data: {downloaded:,}  |  Intraday shortlist: {len(shortlist):,}")
+    return shortlist, downloaded, len(all_symbols)
+
+
+def fetch_intraday_yahoo(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], int]:
+    out: dict[str, pd.DataFrame] = {}
+    batches = [symbols[i:i + INTRADAY_BATCH_SIZE] for i in range(0, len(symbols), INTRADAY_BATCH_SIZE)]
+    for batch_no, batch in enumerate(batches, start=1):
+        progress = int(batch_no * 100 / max(1, len(batches)))
+        print(f"\rDownloading intraday data: {progress:3d}%", end="", flush=True)
+        try:
+            out.update(download_yahoo_batch(batch, interval="5m", period="1mo"))
+        except Exception as exc:
+            print(colour(f"\nYahoo intraday batch {batch_no} failed: {str(exc)[:150]}", YELLOW))
+        time.sleep(0.2)
+    print("\rDownloading intraday data: 100%  Done.        ")
+
+    # Download Nifty separately; it is the market-direction filter.
+    try:
+        import yfinance as yf
+        raw = yf.download(tickers=["^NSEI"], period="1mo", interval="5m", group_by="ticker",
+                          auto_adjust=False, progress=False, threads=False, timeout=25,
+                          multi_level_index=True)
+        nifty = extract_ticker_frame(raw, "^NSEI")
+        if nifty is not None:
+            out["NIFTY"] = nifty
+    except Exception as exc:
+        print(colour(f"Nifty index download failed: {str(exc)[:150]}", YELLOW))
+    return out, len(out) - (1 if "NIFTY" in out else 0)
+
+
+def fetch_demo(symbols: list[str]) -> dict[str, pd.DataFrame]:
+    """Synthetic data to test formatting and pipeline offline. NOT market prices."""
+    rng = np.random.default_rng(5)
+    days = pd.bdate_range(end="2026-12-11", periods=22)
+    out = {}
+    chosen = symbols[:50]
+    for i, sym in enumerate(chosen + ["NIFTY"]):
+        px = 25900.0 if sym == "NIFTY" else float(rng.uniform(300, 3000))
+        trend = 0.0004 if (sym == "NIFTY" or i % 9 == 0) else (-0.0004 if i % 9 == 4 else 0.0)
+        parts = []
+        for day in days:
+            today = day == days[-1]
+            n = 24 if today else 75
+            idx = pd.date_range(day.normalize() + pd.Timedelta(hours=9, minutes=15), periods=n,
+                                freq="5min", tz=IST)
+            ret = rng.normal(trend if today else 0.0, 0.0012, n)
+            close = px * np.cumprod(1 + ret)
+            open_ = np.r_[px, close[:-1]]
+            high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 0.0005, n)))
+            low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 0.0005, n)))
+            vol = rng.lognormal(11, 0.4, n) * (2.2 if today and trend != 0 else 1.0)
+            parts.append(pd.DataFrame({"open": open_, "high": high, "low": low,
+                                       "close": close, "volume": vol}, index=idx))
+            px = close[-1]
+        out[sym] = pd.concat(parts)
+    return out
+
+
+def completed(df: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
+    return df[df.index + CANDLE <= now]
+
+
+def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
+    d = df.copy()
+    c, h, l, v = d["close"], d["high"], d["low"], d["volume"]
+    d["day"] = d.index.date
+    pv = ((h + l + c) / 3 * v).groupby(d["day"]).cumsum()
+    d["vwap"] = pv / v.groupby(d["day"]).cumsum().replace(0, np.nan)
+    for n in (9, 20, 50):
+        d[f"ema{n}"] = c.ewm(span=n, adjust=False).mean()
+    delta = c.diff()
+    up, dn = delta.clip(lower=0), -delta.clip(upper=0)
+    rs = (up.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+          / dn.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean().replace(0, np.nan))
+    d["rsi"] = 100 - 100 / (1 + rs)
+    macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
+    d["macd_hist"] = macd - macd.ewm(span=9, adjust=False).mean()
+    pc = c.shift()
+    tr = pd.concat([h - l, (h - pc).abs(), (l - pc).abs()], axis=1).max(axis=1)
+    atr = tr.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    up_move, dn_move = h.diff(), -l.diff()
+    plus_dm = pd.Series(np.where((up_move > dn_move) & (up_move > 0), up_move, 0.0), index=d.index)
+    minus_dm = pd.Series(np.where((dn_move > up_move) & (dn_move > 0), dn_move, 0.0), index=d.index)
+    plus_di = 100 * plus_dm.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean() / atr
+    minus_di = 100 * minus_dm.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean() / atr
+    dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
+    d["adx"] = dx.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    d["atr"] = atr
+    return d
+
+
+def rel_volume(d: pd.DataFrame, today, upto: dtime) -> float | None:
+    cum = {}
+    for day, g in d.groupby("day"):
+        if g.index[0].time() != dtime(9, 15) and day != today:
+            continue
+        cum[day] = g.loc[np.array(g.index.time) <= upto, "volume"].sum()
+    base = [cum[k] for k in sorted(cum) if k < today][-20:]
+    base = [b for b in base if b > 0]
+    if not base or today not in cum:
+        return None
+    return float(cum[today] / (sum(base) / len(base)))
+
+
+def tick(x: float) -> float:
+    return round(round(x / 0.05) * 0.05, 2)
+
+
+def market_bias(nifty: pd.DataFrame | None, now: pd.Timestamp, support: float | None) -> str:
+    if nifty is None:
+        return "UNKNOWN"
+    d = add_indicators(completed(nifty, now))
+    if d.empty or d[["ema9", "ema20"]].iloc[-1].isna().any():
+        return "UNKNOWN"
+    last = d.iloc[-1]
+    up = last["close"] > last["ema20"] and last["ema9"] > last["ema20"]
+    dn = last["close"] < last["ema20"] and last["ema9"] < last["ema20"]
+    if support:
+        up = up and last["close"] > support
+        dn = dn and last["close"] < support
+    return "LONG" if up else "SHORT" if dn else "NEUTRAL"
+
+
+def evaluate(sym: str, raw: pd.DataFrame, now: pd.Timestamp, sides: set[str]) -> dict | None:
+    d = add_indicators(completed(raw, now))
+    today = now.date()
+    t, p = d[d["day"] == today], d[d["day"] < today]
+    if p.empty or len(t) < 4:
+        return None
+    # Skip a symbol if its most recent completed Yahoo candle is stale.
+    symbol_candle_end = t.index[-1] + CANDLE
+    if (now - symbol_candle_end).total_seconds() > MAX_FEED_AGE_MINUTES * 60:
+        return None
+    last = t.iloc[-1]
+    required = ["vwap", "rsi", "macd_hist", "ema9", "ema20", "ema50", "adx", "atr"]
+    if last[required].isna().any():
+        return None
+    orb = t[t.index.time < OR_END]
+    if len(orb) < 3:
+        return None
+    or_hi, or_lo = orb["high"].max(), orb["low"].min()
+    yday = p[p["day"] == p["day"].iloc[-1]]
+    pdh, pdl = yday["high"].max(), yday["low"].min()
+    rv = rel_volume(d, today, last.name.time())
+    if rv is None or rv < MIN_RVOL:
+        return None
+    px, atr = last["close"], last["atr"]
+
+    if "BUY" in sides and px > last["vwap"] and px > or_hi and px - or_hi <= MAX_EXTENSION_ATR * atr \
+            and last["ema9"] > last["ema20"] > last["ema50"] and last["adx"] > ADX_MIN \
+            and LONG_RSI[0] <= last["rsi"] <= LONG_RSI[1] and last["macd_hist"] > 0:
+        risk = max(atr, px - last["low"])
+        if risk <= MAX_RISK_ATR * atr and (pdh <= px or pdh - px >= T1_R * risk):
+            return {"sym": sym, "side": "BUY", "enter": tick(px), "stop": tick(px - risk),
+                    "t1": tick(px + T1_R * risk), "t2": tick(px + T2_R * risk),
+                    "score": float(rv * last["adx"]), "rvol": float(rv), "adx": float(last["adx"])}
+
+    if "SELL" in sides and px < last["vwap"] and px < or_lo and or_lo - px <= MAX_EXTENSION_ATR * atr \
+            and last["ema9"] < last["ema20"] < last["ema50"] and last["adx"] > ADX_MIN \
+            and SHORT_RSI[0] <= last["rsi"] <= SHORT_RSI[1] and last["macd_hist"] < 0:
+        risk = max(atr, last["high"] - px)
+        if risk <= MAX_RISK_ATR * atr and (pdl >= px or px - pdl >= T1_R * risk):
+            return {"sym": sym, "side": "SELL", "enter": tick(px), "stop": tick(px + risk),
+                    "t1": tick(px - T1_R * risk), "t2": tick(px - T2_R * risk),
+                    "score": float(rv * last["adx"]), "rvol": float(rv), "adx": float(last["adx"])}
+    return None
+
+
+def scan(data: dict[str, pd.DataFrame], symbols: list[str], now: pd.Timestamp,
+         support: float | None, ignore_market: bool, top: int) -> tuple[str, list[dict]]:
+    bias = market_bias(data.get("NIFTY"), now, support)
+    sides = {"LONG": {"BUY"}, "SHORT": {"SELL"}}.get(
+        bias, {"BUY", "SELL"} if ignore_market else set())
+    sigs = []
+    for sym in symbols:
+        if sym in data and sides:
+            try:
+                candidate = evaluate(sym, data[sym], now, sides)
+            except Exception:
+                candidate = None
+            if candidate:
+                sigs.append(candidate)
+    sigs.sort(key=lambda s: s["score"], reverse=True)
+    return bias, sigs[:top]
+
+
+def render(bias: str, sigs: list[dict], now: pd.Timestamp, label: str,
+           max_loss: float, news_enabled: bool = True) -> None:
+    """Render a compact dashboard that is easy to read in Windows Command Prompt."""
+    print("\n" + "=" * 88)
+    print(f"NSE INTRADAY SCREENER  |  {now:%a %d %b %Y, %H:%M} IST")
+    print(f"NIFTY: {bias}  |  DATA: {label}")
+    print("=" * 88)
+
+    if not sigs:
+        print(colour("  RED  |  NO TRADE TODAY — DO NOT BUY", RED))
+        print("  No stock passed every required filter. Protect your capital.")
+        print("=" * 88)
+        return
+
+    buy_sigs = [s for s in sigs if s["side"] == "BUY"]
+    sell_sigs = [s for s in sigs if s["side"] == "SELL"]
+    if buy_sigs:
+        print(colour(f"  GREEN  |  {len(buy_sigs)} BUY SETUP(S) FOUND", GREEN))
+    elif sell_sigs:
+        print(colour("  RED  |  NO BUY SETUP — SHORT SETUPS ONLY", RED))
+    print("\n  TOP OPPORTUNITIES  (ranked by volume and trend strength)")
+    header = f"  {'#':<3} {'STOCK':<14} {'SIDE':<6} {'ENTRY':>11} {'STOP':>11} {'TARGET 1':>11} {'TARGET 2':>11} {'QTY':>6}"
+    print(header)
+    print("  " + "-" * 84)
+
+    for rank, signal in enumerate(sigs, start=1):
+        side = signal["side"]
+        qty = int(max_loss // abs(signal["enter"] - signal["stop"])) if max_loss and signal["enter"] != signal["stop"] else "-"
+        row = (f"  {rank:<3} {signal['sym']:<14} {side:<6} "
+               f"{signal['enter']:>11.2f} {signal['stop']:>11.2f} "
+               f"{signal['t1']:>11.2f} {signal['t2']:>11.2f} {str(qty):>6}")
+        print(colour(row, GREEN if side == "BUY" else RED))
+
+    # Keep news brief: at most one headline per BUY candidate.
+    if buy_sigs:
+        print("\n  BUY STOCK NEWS")
+        for signal in buy_sigs:
+            sym = signal["sym"]
+            if not news_enabled:
+                print(colour(f"  {sym}: historical news not checked", YELLOW))
+                continue
+            news = get_stock_news(sym)
+            if news["status"] == "available" and news["articles"]:
+                article = news["articles"][0]
+                headline = " ".join(article["title"].split())
+                if len(headline) > 130:
+                    headline = headline[:127].rstrip() + "..."
+                print(colour(f"  {sym} | NEWS AVAILABLE", CYAN))
+                print(f"    {headline}")
+                print(f"    {article['publisher']} | {article['published']}")
+                if article["link"]:
+                    print(f"    {article['link'][:115]}")
+            elif news["status"] == "none":
+                print(colour(f"  {sym}: no headline found in Yahoo news", YELLOW))
+            else:
+                print(colour(f"  {sym}: news check unavailable", YELLOW))
+
+    if sell_sigs:
+        print(colour("\n  SELL rows are short setups, not BUY signals. Check Groww availability and risks.", RED))
+    print("\n  Confirm prices in Groww before acting. No orders are placed automatically.")
+    print("=" * 88)
+
+
+def log_new(sigs: list[dict], now: pd.Timestamp, seen: set) -> None:
+    new = [s for s in sigs if (now.date(), s["sym"], s["side"]) not in seen]
+    if not new:
+        return
+    write_header = not os.path.exists(LOG_FILE)
+    with open(LOG_FILE, "a", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        if write_header:
+            writer.writerow(["time_ist", "symbol", "side", "entry", "stop", "target1", "target2", "score"])
+        for s in new:
+            writer.writerow([f"{now:%Y-%m-%d %H:%M}", s["sym"], s["side"], s["enter"], s["stop"],
+                             s["t1"], s["t2"], s["score"]])
+            seen.add((now.date(), s["sym"], s["side"]))
+
+
+def load_seen(day) -> set:
+    """Signals already logged today, so a restarted run does not log them twice."""
+    seen = set()
+    try:
+        if os.path.exists(LOG_FILE):
+            log = pd.read_csv(LOG_FILE)
+            for _, r in log.iterrows():
+                if str(r["time_ist"])[:10] == day.isoformat():
+                    seen.add((day, str(r["symbol"]), str(r["side"])))
+    except Exception:
+        pass
+    return seen
+
+
+def read_buys(day) -> pd.DataFrame:
+    """BUY rows logged on `day` (SELL setups are left out on purpose)."""
+    if not os.path.exists(LOG_FILE):
+        return pd.DataFrame()
+    log = pd.read_csv(LOG_FILE)
+    if log.empty:
+        return log
+    log["time_ist"] = log["time_ist"].astype(str)
+    log["symbol"] = log["symbol"].astype(str).str.strip()
+    return log[(log["time_ist"].str[:10] == day.isoformat()) & (log["side"] == "BUY")].reset_index(drop=True)
+
+
+def price_at(df, day, at: dtime):
+    """Close of the last COMPLETED 5-min candle at or before `at` on `day`.
+    Returns (price, candle_end_timestamp) or None when Yahoo has no candle by then."""
+    if df is None or df.empty:
+        return None
+    target = pd.Timestamp(datetime.combine(day, at), tz=IST)
+    part = df[(df.index.date == day) & (df.index + CANDLE <= target)]
+    if part.empty:
+        return None
+    return float(part["close"].iloc[-1]), part.index[-1] + CANDLE
+
+
+def signal_outcome(df, day, hhmm: str, stop: float, t1: float, t2: float, upto: dtime) -> str:
+    """Walk the 5-min candles after the signal. If one candle touches both stop and a target,
+    the stop is assumed to have come first (conservative)."""
+    if df is None or df.empty:
+        return "No data"
+    start = pd.Timestamp(f"{day.isoformat()} {hhmm}", tz=IST).floor("5min")
+    end = pd.Timestamp(datetime.combine(day, upto), tz=IST)
+    part = df[(df.index >= start) & (df.index + CANDLE <= end)]
+    hit1 = False
+    for _, c in part.iterrows():
+        if c["low"] <= stop:
+            return "T1 hit, then stop" if hit1 else "Stop hit"
+        if c["high"] >= t2:
+            return "Target 2 hit"
+        if c["high"] >= t1:
+            hit1 = True
+    return "Target 1 hit" if hit1 else "Open"
+
+
+def render_tracker(data: dict, now: pd.Timestamp) -> None:
+    """Live P/L view of every BUY signal given today (entry vs latest completed candle)."""
+    buys = read_buys(now.date())
+    if buys.empty:
+        return
+    print("\n  TODAY'S BUY SIGNALS - LIVE TRACKER")
+    print(f"  {'STOCK':<14} {'TIME':<6} {'ENTRY':>10} {'NOW':>10} {'CHANGE':>8}  STATUS")
+    print("  " + "-" * 70)
+    for _, r in buys.iterrows():
+        sym, hhmm = r["symbol"], str(r["time_ist"])[11:16]
+        frame = data.get(sym)
+        done = completed(frame, now) if frame is not None else None
+        if done is None or done.empty:
+            print(f"  {sym:<14} {hhmm:<6} {r['entry']:>10.2f} {'n/a':>10}")
+            continue
+        last = float(done["close"].iloc[-1])
+        chg = (last / float(r["entry"]) - 1) * 100
+        status = signal_outcome(frame, now.date(), hhmm, float(r["stop"]), float(r["target1"]),
+                                float(r["target2"]), now.time())
+        row = f"  {sym:<14} {hhmm:<6} {r['entry']:>10.2f} {last:>10.2f} {chg:>+7.2f}%  {status}"
+        print(colour(row, GREEN if chg >= 0 else RED))
+
+
+def sleep_to_next_candle() -> None:
+    now = datetime.now()
+    nxt = (now + timedelta(minutes=5 - now.minute % 5)).replace(second=20, microsecond=0)
+    time.sleep(max(1.0, (nxt - now).total_seconds()))
+
+
+def run_yahoo(args) -> None:
+    target_day = None
+    if args.date:
+        try:
+            target_day = datetime.strptime(args.date, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise SystemExit("Invalid --date. Use YYYY-MM-DD, for example 2026-12-11.") from exc
+        today_date = pd.Timestamp.now(tz=IST).date()
+        if target_day > today_date:
+            raise SystemExit("--date cannot be in the future.")
+        if target_day < today_date - timedelta(days=28):
+            raise SystemExit("Yahoo 5-minute history in this script is limited to the recent month. Choose a date within the last 28 calendar days.")
+        if args.watch:
+            raise SystemExit("Do not combine --date with --watch. Historical mode runs one snapshot.")
+
+    if args.end and not target_day and pd.Timestamp.now(tz=IST).time() >= args.end:
+        print(f"Session end ({args.end:%H:%M} IST) has already passed. Nothing to scan.")
+        return
+
+    print("\nNSE INTRADAY SCREENER")
+    print("Loading NSE stocks and checking liquidity. This may take a few minutes...\n")
+    all_symbols, list_source = load_nse_equity_symbols(refresh=not args.use_cached_universe)
+    shortlist, daily_ok, total = build_liquid_shortlist(
+        all_symbols, args.max_intraday_symbols, args.min_turnover_cr, as_of_date=target_day)
+    daily_coverage = daily_ok / max(1, total)
+    if daily_coverage < MIN_DAILY_COVERAGE:
+        render_wait(
+            f"Yahoo returned daily data for only {daily_coverage:.0%} of the NSE EQ list; broad-universe coverage is unreliable."
+        )
+        print("Try again later or use a data provider with broader NSE coverage. No orders were placed.")
+        return
+    print("Universe: NSE main-board EQ shares. Five-minute checks: most liquid shortlist.")
+
+    seen = set() if target_day else load_seen(pd.Timestamp.now(tz=IST).date())
+    while True:
+        try:
+            run_pass(args, shortlist, target_day, seen)
+        except Exception as exc:   # one bad pass must never end a whole trading day
+            print(colour(f"\nScan pass failed, will retry next candle: {str(exc)[:200]}", YELLOW))
+        if not args.watch:
+            break
+        if args.end and pd.Timestamp.now(tz=IST).time() >= args.end:
+            print(f"\nSession end {args.end:%H:%M} IST reached. Scanner stopped; no orders were placed.")
+            break
+        sleep_to_next_candle()
+
+
+def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
+    data, intraday_ok = fetch_intraday_yahoo(shortlist)
+    now = (pd.Timestamp(datetime.combine(target_day, dtime(14, 30)), tz=IST)
+           if target_day else pd.Timestamp.now(tz=IST))
+    nifty = data.get("NIFTY")
+    print(f"Intraday data: {intraday_ok}/{len(shortlist)} stocks  |  Nifty: {'OK' if nifty is not None else 'MISSING'}")
+    coverage = intraday_ok / max(1, len(shortlist))
+    if coverage < MIN_DATA_COVERAGE or nifty is None:
+        reason = (f"Only {intraday_ok}/{len(shortlist)} shortlisted stocks returned 5-minute data; "
+                  f"Nifty feed {'is missing' if nifty is None else 'is available'}.")
+        render_wait(reason, pd.Timestamp.now(tz=IST))
+        return
+    completed_nifty = completed(nifty, now)
+    today_nifty = completed_nifty[completed_nifty.index.date == now.date()]
+    if today_nifty.empty:
+        day_label = "the selected historical date" if target_day else "today's session"
+        render_wait(
+            f"No completed Yahoo Nifty 5-minute candles were found for {day_label}. "
+            "The market may be pre-open/closed, it may be a holiday, or Yahoo may not have supplied the session data.",
+            now,
+        )
+        return
+    last_end = today_nifty.index[-1] + CANDLE
+    age_minutes = max(0.0, (now - last_end).total_seconds() / 60)
+    print(f"Latest completed market candle: {last_end:%H:%M} IST")
+    if age_minutes > MAX_FEED_AGE_MINUTES:
+        render_wait(
+            f"The latest completed Nifty 5-minute candle appears {age_minutes:.1f} minutes old "
+            f"(allowed maximum: {MAX_FEED_AGE_MINUTES} minutes).",
+            now,
+        )
+    elif not target_day and not args.any_time and not (FIRST_ENTRY <= now.time() <= LAST_ENTRY):
+        print(colour("\n  YELLOW  |  WAIT — OUTSIDE THE ENTRY WINDOW", YELLOW_BG))
+        print(f"  New entries are allowed from {FIRST_ENTRY:%H:%M} to {LAST_ENTRY:%H:%M} IST.")
+    elif not target_day and not args.any_time and now.time() < FIRST_SIGNAL:
+        print(colour("\n  YELLOW  |  OPENING RANGE JUST CLOSED — FIRST BREAKOUT CHECK AT 09:35", YELLOW_BG))
+        print("  The 09:15-09:30 range is the breakout level, so a signal needs the 09:30 candle to close above it.")
+    else:
+        bias, sigs = scan(data, shortlist, now, args.support or None, args.ignore_market, args.top)
+        if target_day:
+            render(bias, sigs, now, f"HISTORICAL SNAPSHOT ({target_day.isoformat()}) — RESEARCH ONLY", args.max_loss, news_enabled=False)
+            print("\n  Historical 14:30 snapshot only; this is not a full intraday replay or a verified backtest.")
+        else:
+            render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY", args.max_loss)
+            log_new(sigs, now, seen)
+    if not target_day:
+        render_tracker(data, now)
+
+
+def run_demo(args) -> None:
+    data = fetch_demo(DEMO_UNIVERSE)
+    nifty = data.get("NIFTY")
+    now = nifty.index[-1] + CANDLE if nifty is not None else pd.Timestamp.now(tz=IST)
+    bias, sigs = scan(data, DEMO_UNIVERSE, now, None, args.ignore_market, args.top)
+    render(bias, sigs, now, "DEMO DATA, NOT REAL", args.max_loss, news_enabled=False)
+    print("\nDEMO TEST ONLY — sample prices, not real market data.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Broad-universe NSE intraday screener (Yahoo data; Groww manual execution only).")
+    parser.add_argument("--source", choices=["yahoo", "demo"], default="yahoo")
+    parser.add_argument("--watch", action="store_true", help="repeat scans after each 5-minute candle (may trigger Yahoo rate limits)")
+    parser.add_argument("--max-loss", type=float, default=0, help="hypothetical rupee risk per trade; displays approximate quantity")
+    parser.add_argument("--support", type=float, default=0, help="optional Nifty support; 0 disables the hardcoded level check")
+    parser.add_argument("--top", type=int, default=10, help="number of highest-ranked qualifying setups to display (default 10)")
+    parser.add_argument("--date", help="historical Yahoo snapshot date (YYYY-MM-DD), within the recent 28 days; research only")
+    parser.add_argument("--max-intraday-symbols", type=int, default=DEFAULT_INTRADAY_SHORTLIST,
+                        help=f"maximum liquid symbols to scan on 5-minute candles (default {DEFAULT_INTRADAY_SHORTLIST})")
+    parser.add_argument("--min-turnover-cr", type=float, default=MIN_AVG_TURNOVER_CRORE,
+                        help="minimum 20-session average daily traded value in crore rupees (default 2)")
+    parser.add_argument("--end", help="stop watching at this IST time (HH:MM), e.g. 15:15")
+    parser.add_argument("--cloud", action="store_true", help="unattended cloud run: --watch, stop at 15:15 IST")
+    parser.add_argument("--any-time", action="store_true", help="ignore the 09:30-14:30 entry-time rule; does not create out-of-hours data")
+    parser.add_argument("--ignore-market", action="store_true", help="allow both sides when Nifty bias is neutral/unknown")
+    parser.add_argument("--use-cached-universe", action="store_true", help="do not refresh the NSE EQ symbol list")
+    args = parser.parse_args()
+    if args.cloud:
+        args.watch = True
+        args.end = args.end or f"{SESSION_END:%H:%M}"
+    if args.end:
+        try:
+            args.end = datetime.strptime(args.end, "%H:%M").time()
+        except ValueError:
+            parser.error("--end must look like 15:15")
+
+    if args.date and args.source != "yahoo":
+        parser.error("--date is only supported with --source yahoo")
+    if args.top < 1 or args.top > 50:
+        parser.error("--top must be between 1 and 50")
+    if args.max_intraday_symbols < 20:
+        parser.error("--max-intraday-symbols must be at least 20")
+    if args.min_turnover_cr < 0:
+        parser.error("--min-turnover-cr cannot be negative")
+    if args.source == "demo":
+        if args.watch:
+            parser.error("--watch is not supported in demo mode")
+        run_demo(args)
+    else:
+        run_yahoo(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\nStopped by user. No orders were placed.")
