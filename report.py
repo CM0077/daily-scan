@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""End-of-day PDF: every BUY signal of the day with its price at signal time, at 12:00, 15:15 and the 15:30 continuous-session reference.
+"""End-of-day Intraday BUY snapshot: entry, noon, post-signal peak and 15:30 reference.
 
     python report.py                 # today's report -> reports/signals_report_YYYY-MM-DD.pdf
     python report.py --date 2026-12-14
 
-Prices are the close of the last completed 5-minute candle at or before each time (Yahoo data).
+PDF checkpoints use the exact completed five-minute candles from Yahoo data.
 Research only. No orders are placed.
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import time
@@ -139,6 +140,31 @@ def outcome_details(df, day, hhmm: str, stop: float, t1: float, t2: float,
             "missing_candles": 0, "false_breakout": false_breakout}
 
 
+def peak_after_signal(df: pd.DataFrame | None, day, sig_time: dtime, available_at: pd.Timestamp) -> float | None:
+    """Require every full post-signal candle before reporting a full-session peak."""
+    end = pd.Timestamp(datetime.combine(day, FINAL_CHECK), tz=scr.IST)
+    start = pd.Timestamp(datetime.combine(day, sig_time), tz=scr.IST).ceil("5min")
+    if df is None or available_at < end or start >= end:
+        return None
+    expected = pd.date_range(start, end, freq=scr.CANDLE, inclusive="left")
+    if not expected.isin(df.index).all():
+        return None
+    return float(df.loc[expected,"high"].max())
+
+
+def report_company_names(path: Path | None = None) -> dict[str, str]:
+    path = path or Path(__file__).resolve().with_name("nse_equity_universe.csv")
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            source = csv.reader(file)
+            keys = [x.strip().upper() for x in next(source, [])]
+            symbol, name = keys.index("SYMBOL"), keys.index("NAME OF COMPANY")
+            return {row[symbol].strip().upper():row[name].strip() for row in source
+                    if len(row)>max(symbol,name) and row[symbol].strip() and row[name].strip()}
+    except (OSError, ValueError, csv.Error):
+        return {}
+
+
 def build_rows(buys: pd.DataFrame, data: dict, day, *, signal_context=None, available_at=None) -> list[dict]:
     rows = []
     signal_context = signal_context or {}
@@ -181,6 +207,7 @@ def build_rows(buys: pd.DataFrame, data: dict, day, *, signal_context=None, avai
         rows.append({
             "sym": sym, "time": hhmm, "entry": entry, "stop": stop, "t1": t1, "t2": t2,
             "p12": point(NOON), "p315": point(CLOSE_CHECK), "p330": point(FINAL_CHECK),
+            "peak": peak_after_signal(df, day, sig_time, available_at),
             "technical": technical, "news_headline": headline if isinstance(headline, str) and headline.strip() else None,
             **outcome_details(df, day, hhmm, stop, t1, t2, available_at=available_at,
                               opening_range_high=technical.get("opening_range_high")),
@@ -189,98 +216,62 @@ def build_rows(buys: pd.DataFrame, data: dict, day, *, signal_context=None, avai
 
 def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> None:
     styles = getSampleStyleSheet()
-    cell = ParagraphStyle("cell", parent=styles["Normal"], fontSize=8.5, leading=10.5)
-    cellr = ParagraphStyle("cellr", parent=cell, alignment=2)
-    head = ParagraphStyle("head", parent=cell, textColor=colors.white, fontName="Helvetica-Bold", alignment=1)
-    small = ParagraphStyle("small", parent=styles["Normal"], fontSize=7.5, leading=9.5, textColor=colors.HexColor(GREY))
-    body = ParagraphStyle("body", parent=styles["Normal"], fontSize=9.5, leading=13)
-
-    doc = SimpleDocTemplate(str(out), pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm,
-                            topMargin=12 * mm, bottomMargin=12 * mm,
-                            title=f"NSE BUY signals {day.isoformat()}", author="NSE intraday screener")
-    story = [Paragraph(f"NSE Intraday Screener &mdash; BUY Signal Report", styles["Title"]),
-             Paragraph(f"{day:%A, %d %B %Y} &nbsp;|&nbsp; generated {pd.Timestamp.now(tz=scr.IST):%d %b %Y, %H:%M} IST "
-                       f"&nbsp;|&nbsp; Yahoo Finance 5-minute data", body), Spacer(1, 5 * mm)]
-
+    label = ParagraphStyle("SummaryTitle", parent=styles["Heading1"], fontName="Helvetica-Bold",
+                           fontSize=20, leading=24, textColor=colors.HexColor("#142848"))
+    body = ParagraphStyle("SummaryBody", parent=styles["Normal"], fontSize=10, leading=13)
+    right = ParagraphStyle("SummaryNumber", parent=body, alignment=2)
+    head = ParagraphStyle("SummaryHeader", parent=body, fontName="Helvetica-Bold",
+                          fontSize=9, leading=12, textColor=colors.white)
+    foot = ParagraphStyle("SummaryNote", parent=body, fontSize=8, leading=11,
+                          textColor=colors.HexColor("#53647a"))
+    doc = SimpleDocTemplate(str(out), pagesize=landscape(A4), leftMargin=17*mm, rightMargin=17*mm,
+                            topMargin=13*mm, bottomMargin=13*mm,
+                            title=f"Intraday BUY summary - {day}", author="NSE PRO Screener")
+    story = [Paragraph("Intraday BUY Summary", label),
+             Paragraph(f"{day:%A, %d %B %Y} · IST", foot), Spacer(1, 5*mm)]
     if not rows:
-        story.append(Paragraph("No BUY signals were recorded. An empty log does not show that the scan ran successfully.", body))
-        story.append(Paragraph(f"Recorded scanner state: {escape(run_status)}", body))
+        story.extend([Paragraph("No Intraday BUY signals were recorded.", body),
+                      Paragraph(f"Scanner state: {escape(run_status)}", foot)])
         doc.build(story)
         return
 
-    def colour_pct(p):
-        if p["kind"] != "ok":
-            return "&mdash;"
-        c = GREEN if p["chg"] >= 0 else RED
-        return f'<font color="{c}"><b>{p["chg"]:+.2f}%</b></font>'
+    names = report_company_names()
+    def exact(point):
+        return point.get("price") if point.get("kind") == "ok" and not point.get("asof") else None
+    def cash(value):
+        return money(value) if value is not None else "&mdash;"
 
-    def price_cell(p):
-        if p["kind"] == "after":
-            return Paragraph('&mdash;<br/><font size="6.5" color="%s">signal came later</font>' % GREY, cellr)
-        if p["kind"] == "none":
-            return Paragraph("n/a", cellr)
-        extra = f'<br/><font size="6.5" color="{GREY}">as of {p["asof"]}</font>' if p["asof"] else ""
-        return Paragraph(money(p["price"]) + extra, cellr)
-
-    final = [r["p330"] for r in rows if r["p330"]["kind"] == "ok" and not r["p330"].get("asof")]
-    noon = [r["p12"] for r in rows if r["p12"]["kind"] == "ok" and not r["p12"].get("asof")]
-    up = sum(p["chg"] > 0 for p in final)
-    down = sum(p["chg"] < 0 for p in final)
-    parts = [f"<b>{len(rows)}</b> BUY signal(s)"]
-    if final:
-        parts.append(f"at 3:30 PM continuous-session end: <b>{up}</b> up, <b>{down}</b> down, <b>{len(final) - up - down}</b> flat, average "
-                     f"<b>{sum(p['chg'] for p in final) / len(final):+.2f}%</b> vs signal price")
-    if noon:
-        parts.append(f"at 12:00 PM: average <b>{sum(p['chg'] for p in noon) / len(noon):+.2f}%</b> "
-                     f"({len(noon)} signal(s) given before noon)")
-    story += [Paragraph(" &nbsp;|&nbsp; ".join(parts), body), Spacer(1, 4 * mm)]
-
-    header = ["#", "Stock", "Signal time", "Initial buy (Rs)", "12:00 price (Rs)", "Change",
-              "3:15 price (Rs)", "Change", "3:30 ref. (Rs)", "Change", "Stop", "Target 1", "Target 2", "Result by 3:30"]
-    table = [[Paragraph(h, head) for h in header]]
-    for i, r in enumerate(rows, start=1):
-        table.append([
-            Paragraph(str(i), cell), Paragraph(f"<b>{escape(str(r['sym']))}</b>", cell), Paragraph(r["time"], cell),
-            Paragraph(money(r["entry"]), cellr),
-            price_cell(r["p12"]), Paragraph(colour_pct(r["p12"]), cellr),
-            price_cell(r["p315"]), Paragraph(colour_pct(r["p315"]), cellr),
-            price_cell(r["p330"]), Paragraph(colour_pct(r["p330"]), cellr),
-            Paragraph(money(r["stop"]), cellr), Paragraph(money(r["t1"]), cellr), Paragraph(money(r["t2"]), cellr),
-            Paragraph(r["result"], cell),
-        ])
-    widths = [7, 19, 13, 20, 20, 14, 20, 14, 20, 14, 17, 17, 17, 24]
-    scale = (landscape(A4)[0] - 28 * mm) / sum(w * mm for w in widths)
-    t = Table(table, colWidths=[w * mm * scale for w in widths], repeatRows=1)
-    t.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f3a5f")),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f2f5f9")]),
-        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#c9d1dc")),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-    ]))
-    story += [t, Spacer(1, 5 * mm)]
-    counts = {key: sum(r.get("status") == key for r in rows)
-              for key in ("resolved", "neither", "pending", "missing")}
-    story.append(Paragraph("Outcome coverage: " + ", ".join(f"{key} {value}" for key, value in counts.items()), body))
-    story.append(Spacer(1, 4 * mm))
+    headings = ("Stock name", "Signal time", "Initial buy<br/>(Rs)", "12 PM price<br/>(Rs)",
+                "Highest after<br/>signal (Rs)", "3:30 PM price<br/>(Rs)", "End result<br/>vs entry")
+    table_rows = [[Paragraph(h,head) for h in headings]]
     for r in rows:
-        tech = r.get("technical", {})
-        hn = r.get("news_headline")
-        if not tech and not hn:
-            continue
-        details = ", ".join(f"{key.upper()} {tech[key]:.2f}" for key in ("rvol", "adx", "rsi", "vwap") if key in tech)
-        story.append(Paragraph(f"<b>{escape(str(r['sym']))}</b>: {escape(details or 'Technical values unavailable')}. "
-                               f"{escape('Recorded news: ' + hn if hn else 'No contemporaneous headline recorded.')}", small))
-    story.append(Spacer(1, 3 * mm))
-    notes = [
-        "Signal price is the price the screener showed when the signal was logged. 12:00 PM, 3:15 PM and 3:30 PM prices are the close of "
-        "the last completed 5-minute candle at or before that time; where Yahoo's data lagged, the candle time used is shown as 'as of'.",
-        "The 3:30 PM value is a Yahoo end-of-continuous-session reference, not the official exchange closing price.",
-        "Result by 3:30 uses 5-minute highs and lows after the signal. If one candle touches both the stop and a target, the stop is assumed first.",
-        "Only BUY signals are listed; SELL setups, if any, are left out. Data is free, unofficial Yahoo Finance data and may be delayed or incomplete. "
-        "Research only, not investment advice; the screener never places orders.",
-    ]
-    story += [Paragraph(n, small) for n in notes]
+        sym = str(r["sym"])
+        name = names.get(sym.upper(),sym)
+        stock = f"<b>{escape(name)}</b>" + (f'<br/><font color="#53647a" size="8">{escape(sym)}</font>' if name != sym else "")
+        noon, end = exact(r["p12"]), exact(r["p330"])
+        move = (end / r["entry"] - 1) * 100 if end is not None else None
+        change = "&mdash;"
+        if move is not None:
+            ink = GREEN if move > 0 else RED if move < 0 else GREY
+            change = f'<font color="{ink}"><b>{move:+.2f}%</b></font>'
+        table_rows.append([Paragraph(stock,body), Paragraph(escape(r["time"]),body),
+                           Paragraph(cash(r["entry"]),right), Paragraph(cash(noon),right),
+                           Paragraph(cash(r.get("peak")),right), Paragraph(cash(end),right),
+                           Paragraph(change,right)])
+    widths = [29,10,11,12,13,13,12]
+    table = Table(table_rows, colWidths=[doc.width * w/100 for w in widths], repeatRows=1, hAlign="LEFT")
+    table.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#203a5d")),
+        ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f1f5fa")]),
+        ("LINEBELOW",(0,0),(-1,-1),.35,colors.HexColor("#d8e1eb")),
+        ("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+        ("LEFTPADDING",(0,0),(-1,-1),8),("RIGHTPADDING",(0,0),(-1,-1),8),
+        ("TOPPADDING",(0,0),(-1,-1),7),("BOTTOMPADDING",(0,0),(-1,-1),7),
+    ]))
+    story += [table, Spacer(1,4*mm), Paragraph(
+        "Peak uses full five-minute candles after the signal through 3:30 PM. "
+        "A dash means unavailable or before the signal. The 3:30 PM Yahoo reference is not the official NSE auction close.",
+        foot)]
     doc.build(story)
 
 

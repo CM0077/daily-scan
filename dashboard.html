@@ -433,7 +433,7 @@ async function openPdfPreview(name,trigger){
  dialog.showModal();
  const timer=setTimeout(()=>controller.abort(),18000);
  try{
-  const response=await fetch(url,{signal:controller.signal,credentials:'omit'});
+  const response=await fetch(url+'?preview='+Date.now(),{signal:controller.signal,credentials:'omit',cache:'no-store'});
   if(!response.ok)throw Error('PDF unavailable');
   const maxBytes=24*1024*1024;
   if(Number(response.headers.get('content-length'))>maxBytes)throw Error('PDF too large');
