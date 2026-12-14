@@ -1,10 +1,10 @@
 # Runs the NSE screener in GitHub's cloud every weekday. Your PC is not needed.
-# 09:25 IST start (03:55 UTC) -> scans from 09:30 -> stops 15:15 -> PDF report.
+# 09:15 IST start (03:45 UTC) gives the full-universe preparation a head start; first breakout check is after the 09:30 candle closes. Runs through 15:30 for the closing PDF.
 name: NSE intraday screener
 
 on:
   schedule:
-    - cron: "55 3 * * 1-5"
+    - cron: "45 3 * * 1-5"
   workflow_dispatch:          # lets you start it by hand from the Actions tab
 
 concurrency:
@@ -33,7 +33,7 @@ jobs:
       - name: Install packages
         run: pip install -r requirements.txt
 
-      - name: Live screener (09:30 to 15:15 IST)
+      - name: Live screener (09:30 first signal window to 15:30 IST close)
         run: python nse_live_screener.py --cloud
 
       - name: Build PDF report
