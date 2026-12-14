@@ -38,6 +38,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from screener_status import event, heartbeat, read_json, write_json
+from session_calendar import session_status
+
 IST = "Asia/Kolkata"
 NSE_EQUITY_CSV = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
 UNIVERSE_CACHE = Path("nse_equity_universe.csv")
@@ -148,6 +151,29 @@ def render_wait(reason: str, timestamp=None) -> None:
 
 NEWS_CACHE: dict[str, tuple[float, dict]] = {}
 NEWS_CACHE_SECONDS = 15 * 60
+
+
+SECTOR_KEYS = {"technology":"it","healthcare":"pharma","basic-materials":"metal",
+               "real-estate":"realty","energy":"energy","consumer-defensive":"fmcg"}
+SECTOR_CACHE = {}
+
+
+def get_stock_sector(symbol):
+    """Yahoo classification and closest tracked index, never inferred from price."""
+    if symbol not in SECTOR_CACHE:
+        try:
+            import yfinance as yf
+            info = yf.Ticker(f"{symbol}.NS").get_info()
+            key, industry = info.get("sectorKey"), info.get("industryKey", "")
+            index = SECTOR_KEYS.get(key)
+            if industry in {"auto-manufacturers", "auto-parts", "auto-truck-dealerships"}:
+                index = "auto"
+            elif industry in {"banks-regional", "banks-diversified"}:
+                index = "bank"
+            SECTOR_CACHE[symbol] = {"name":info.get("sector"), "index_key":index}
+        except Exception:
+            return None
+    return SECTOR_CACHE[symbol]
 
 
 def get_stock_news(symbol: str) -> dict:
@@ -718,9 +744,27 @@ def render_tracker(data: dict, now: pd.Timestamp) -> None:
 
 
 def sleep_to_next_candle() -> None:
-    now = datetime.now()
+    now = pd.Timestamp.now(tz=IST)
     nxt = (now + timedelta(minutes=5 - now.minute % 5)).replace(second=20, microsecond=0)
     time.sleep(max(1.0, (nxt - now).total_seconds()))
+
+
+def warm_next_session(args, now):
+    holidays = read_json("exchange_holidays.json", {}) or {}
+    next_days = [now.date() + timedelta(days=i) for i in range(1, 9)]
+    trading = next((day for day in next_days if session_status(day, holidays)[0]), None)
+    if trading is None:
+        print("No next session in the verified NSE calendar; no shortlist cached.")
+        return
+    symbols, _ = load_nse_equity_symbols(refresh=not args.use_cached_universe)
+    shortlist, received, total = build_liquid_shortlist(
+        symbols, args.max_intraday_symbols, args.min_turnover_cr, as_of_date=trading)
+    if shortlist and received / max(1, total) >= MIN_DAILY_COVERAGE:
+        write_json("session_shortlist.json", {"date":trading.isoformat(), "symbols":shortlist,
+                   "settings":[args.max_intraday_symbols, args.min_turnover_cr],
+                   "prepared_at_ist":str(now)})
+    else:
+        print("Next-session shortlist was not cached: coverage below configured minimum.")
 
 
 def run_yahoo(args) -> None:
@@ -742,18 +786,38 @@ def run_yahoo(args) -> None:
         print(f"Session end ({args.end:%H:%M} IST) has already passed. Nothing to scan.")
         return
 
+    if args.watch and not target_day:
+        stamp = pd.Timestamp.now(tz=IST)
+        heartbeat("STARTING", stamp, last_error=None)
+        event("START", stamp, "System online", "Preparing the NSE liquidity shortlist.")
     print("\nNSE INTRADAY SCREENER")
     print("Loading NSE stocks and checking liquidity. This may take a few minutes...\n")
-    all_symbols, list_source = load_nse_equity_symbols(refresh=not args.use_cached_universe)
-    shortlist, daily_ok, total = build_liquid_shortlist(
-        all_symbols, args.max_intraday_symbols, args.min_turnover_cr, as_of_date=target_day)
-    daily_coverage = daily_ok / max(1, total)
-    if daily_coverage < MIN_DAILY_COVERAGE:
-        render_wait(
-            f"Yahoo returned daily data for only {daily_coverage:.0%} of the NSE EQ list; broad-universe coverage is unreliable."
-        )
-        print("Try again later or use a data provider with broader NSE coverage. No orders were placed.")
-        return
+    shortlist = None
+    cache = Path("session_shortlist.json")
+    today = pd.Timestamp.now(tz=IST).date().isoformat()
+    settings = [args.max_intraday_symbols, args.min_turnover_cr]
+    if args.cloud and not target_day:
+        cached = read_json(cache, {}) or {}
+        if cached.get("date") == today and cached.get("settings") == settings:
+            shortlist = cached.get("symbols")
+    while not shortlist:
+        all_symbols, _ = load_nse_equity_symbols(refresh=not args.use_cached_universe)
+        shortlist, daily_ok, total = build_liquid_shortlist(
+            all_symbols, args.max_intraday_symbols, args.min_turnover_cr, as_of_date=target_day)
+        daily_coverage = daily_ok / max(1, total)
+        if shortlist and daily_coverage >= MIN_DAILY_COVERAGE:
+            if args.cloud and not target_day:
+                write_json(cache, {"date": today, "symbols": shortlist, "settings": settings})
+            break
+        reason = f"Yahoo daily data for {daily_ok}/{total} NSE EQ stocks; liquidity coverage is insufficient."
+        stamp = pd.Timestamp.now(tz=IST)
+        render_wait(reason, stamp)
+        if not target_day:
+            record_wait(stamp, reason)
+        if not args.watch or (args.end and stamp.time() >= args.end):
+            return
+        shortlist = None
+        sleep_to_next_candle()
     print("Universe: NSE main-board EQ shares. Five-minute checks: most liquid shortlist.")
 
     seen = set() if target_day else load_seen(pd.Timestamp.now(tz=IST).date())
@@ -762,6 +826,11 @@ def run_yahoo(args) -> None:
             run_pass(args, shortlist, target_day, seen)
         except Exception as exc:   # one bad pass must never end a whole trading day
             print(colour(f"\nScan pass failed, will retry next candle: {str(exc)[:200]}", YELLOW))
+            if not target_day:
+                stamp = pd.Timestamp.now(tz=IST)
+                heartbeat("ERROR", stamp, last_error="Scanner pass failed; retrying automatically.")
+                save_snapshot("WAIT", [], [], stamp, None, metrics={"reason": "Scanner pass failed."})
+                event("ERROR", stamp, "Scanner error", "Scan failed; retrying at the next candle.")
         if not args.watch:
             break
         if args.end and pd.Timestamp.now(tz=IST).time() >= args.end:
@@ -800,86 +869,166 @@ def watch_candidates(data, symbols, now, bias, signals, top):
 def save_snapshot(status, signals, watches, now, candle, breadth=None, charts=None, metrics=None):
     payload = {"status":status,"time_ist":str(now),"candle_end":str(candle) if candle is not None else None,
                "signals":signals,"watches":watches,"breadth":breadth,"charts":charts or {}, "metrics":metrics or {}}
-    tmp = Path("market_snapshot.tmp")
-    tmp.write_text(json.dumps(payload, default=float, allow_nan=False),encoding="utf-8")
-    tmp.replace("market_snapshot.json")
+    write_json("market_snapshot.json", payload)
 
 
-def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
+def record_wait(now, reason, candle=None, metrics=None):
+    metrics = {**(metrics or {}), "reason": reason}
+    save_snapshot("WAIT", [], [], now, candle, metrics=metrics)
+    heartbeat("WAIT", now, last_error=reason, **metrics_status(metrics))
+    event("DATA_WARNING", now, "Yahoo data warning", reason)
+
+
+def metrics_status(metrics):
+    return {k: metrics[k] for k in ("universe", "received", "missing", "delay_minutes") if k in metrics}
+
+
+def completed_session(raw, now):
+    done = completed(raw, now)
+    return done[done.index.date == now.date()].between_time("09:15", "15:25")
+
+
+def has_session_gaps(today):
+    if today.empty:
+        return True
+    start = today.index[0].normalize() + pd.Timedelta(hours=9, minutes=15)
+    expected = pd.date_range(start, today.index[-1], freq="5min")
+    return len(expected.difference(today.index)) > 0
+
+
+def persist_signal_context(sigs, now, seen):
+    path = Path("reports") / f"signal_context_{now.date()}.json"
+    items = read_json(path, {}) or {}
+    new_buys = [s for s in sigs if s["side"] == "BUY" and (now.date(), s["sym"], "BUY") not in seen]
+    for s in new_buys:
+        articles = s.get("news", {}).get("articles", [])
+        items[s["sym"]] = {"news_headline": articles[0].get("title") if articles else None,
+                           "news": articles,
+                           "technical": {"rvol":s["rvol"],"rsi":s["rsi"],"adx":s["adx"],"orb_high":s["breakout"]}}
+    if new_buys:
+        path.parent.mkdir(exist_ok=True)
+        write_json(path, items)
+
+
+def outcome_alerts(data, now):
+    for _, row in read_buys(now.date()).iterrows():
+        symbol = row["symbol"]
+        frame = data.get(symbol)
+        if frame is None:
+            continue
+        today = completed_session(frame, now)
+        if has_session_gaps(today) or now - today.index[-1] - CANDLE > pd.Timedelta(minutes=MAX_FEED_AGE_MINUTES):
+            continue
+        result = signal_outcome(frame, now.date(), str(row["time_ist"])[11:16], float(row["stop"]),
+                                float(row["target1"]), float(row["target2"]), min(now.time(), SESSION_END))
+        for include, kind, title in (
+            (result in {"Target 1 hit", "Target 2 hit", "T1 hit, then stop"}, "TARGET1", "Target 1 reached"),
+            (result == "Target 2 hit", "TARGET2", "Target 2 reached"),
+            (result in {"Stop hit", "T1 hit, then stop"}, "STOP", "Stop hit"),
+        ):
+            if include:
+                event(kind, now, title, f"{symbol}: {result} on completed Yahoo candles.", symbol)
+
+
+def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -> None:
+    now_ist = clock or (lambda: pd.Timestamp.now(tz=IST))
     if not target_day:
-        save_snapshot("WAIT", [], [], pd.Timestamp.now(tz=IST), None)
+        heartbeat("SCANNING", now_ist(), universe=len(shortlist))
     data, intraday_ok = fetch_intraday_yahoo(shortlist)
     now = (pd.Timestamp(datetime.combine(target_day, dtime(14, 30)), tz=IST)
-           if target_day else pd.Timestamp.now(tz=IST))
+           if target_day else now_ist())
     nifty = data.get("NIFTY")
-    print(f"Intraday data: {intraday_ok}/{len(shortlist)} stocks  |  Nifty: {'OK' if nifty is not None else 'MISSING'}")
-    coverage = intraday_ok / max(1, len(shortlist))
-    if coverage < MIN_DATA_COVERAGE or nifty is None:
-        reason = (f"Only {intraday_ok}/{len(shortlist)} shortlisted stocks returned 5-minute data; "
-                  f"Nifty feed {'is missing' if nifty is None else 'is available'}.")
-        render_wait(reason, pd.Timestamp.now(tz=IST))
+    if target_day:
+        if nifty is None or intraday_ok / max(1, len(shortlist)) < MIN_DATA_COVERAGE:
+            render_wait("Historical data coverage is insufficient.", now)
+            return
+        bias, sigs = scan(data, shortlist, now, args.support or None, args.ignore_market, args.top)
+        render(bias, sigs, now, f"HISTORICAL SNAPSHOT ({target_day.isoformat()}) — RESEARCH ONLY", news_enabled=False)
+        print("Historical 14:30 snapshot only; not a backtest.")
         return
-    completed_nifty = completed(nifty, now)
-    today_nifty = completed_nifty[completed_nifty.index.date == now.date()]
-    if today_nifty.empty:
-        day_label = "the selected historical date" if target_day else "today's session"
-        render_wait(
-            f"No completed Yahoo Nifty 5-minute candles were found for {day_label}. "
-            "The market may be pre-open/closed, it may be a holiday, or Yahoo may not have supplied the session data.",
-            now,
-        )
+
+    metrics = {"universe": len(shortlist), "received": 0, "downloaded": intraday_ok, "missing": len(shortlist)}
+    today_nifty = completed_session(nifty, now) if nifty is not None else None
+    if today_nifty is None or today_nifty.empty:
+        record_wait(now, "No completed Yahoo Nifty 5-minute candles for this session.", metrics=metrics)
         return
     last_end = today_nifty.index[-1] + CANDLE
-    age_minutes = max(0.0, (now - last_end).total_seconds() / 60)
-    print(f"Latest completed market candle: {last_end:%H:%M} IST")
-    if age_minutes > MAX_FEED_AGE_MINUTES:
-        render_wait(
-            f"The latest completed Nifty 5-minute candle appears {age_minutes:.1f} minutes old "
-            f"(allowed maximum: {MAX_FEED_AGE_MINUTES} minutes).",
-            now,
-        )
-    elif not target_day and not args.any_time and not (FIRST_ENTRY <= now.time() <= LAST_ENTRY):
-        print(colour("\n  YELLOW  |  WAIT — OUTSIDE THE ENTRY WINDOW", YELLOW_BG))
-        print(f"  New entries are allowed from {FIRST_ENTRY:%H:%M} to {LAST_ENTRY:%H:%M} IST.")
-    elif not target_day and not args.any_time and now.time() < FIRST_SIGNAL:
-        print(colour("\n  YELLOW  |  OPENING RANGE JUST CLOSED — FIRST BREAKOUT CHECK AT 09:35", YELLOW_BG))
-        print("  The 09:15-09:30 range is the breakout level, so a signal needs the 09:30 candle to close above it.")
-    else:
-        bias, sigs = scan(data, shortlist, now, args.support or None, args.ignore_market, args.top)
-        if target_day:
-            render(bias, sigs, now, f"HISTORICAL SNAPSHOT ({target_day.isoformat()}) — RESEARCH ONLY", news_enabled=False)
-            print("\n  Historical 14:30 snapshot only; this is not a full intraday replay or a verified backtest.")
-        else:
-            render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
-            log_new(sigs, now, seen)
-            watches = watch_candidates(data, shortlist, now, bias, sigs, args.top)
-            breadth = {"up":0,"down":0,"flat":0,"universe":len(shortlist)}
-            charts = {}
-            movers = []
-            selected = {x["sym"] for x in sigs} | set(read_buys(now.date()).get("symbol", []))
-            for sym in shortlist:
-                raw = data.get(sym)
-                if raw is None:
-                    continue
-                done = completed(raw, now)
-                today = done[done.index.date == now.date()]
-                prior = done[done.index.date < now.date()]
-                if today.empty or prior.empty or now - (today.index[-1] + CANDLE) > pd.Timedelta(minutes=MAX_FEED_AGE_MINUTES):
-                    continue
-                a, z = float(prior["close"].iloc[-1]), float(today["close"].iloc[-1])
-                if not np.isfinite(a) or not np.isfinite(z):
-                    continue
-                breadth["up" if z > a else "down" if z < a else "flat"] += 1
-                if a > 0:
-                    movers.append({"symbol":sym,"change":100*(z/a-1),"price":z,"turnover":float((today["close"]*today["volume"]).sum())})
-                if sym in selected:
-                    charts[sym] = [{"time":str(t),"price":float(v)} for t,v in today["close"].items() if np.isfinite(v)]
-            save_snapshot("BUY" if any(x["side"] == "BUY" for x in sigs) else "DO NOT BUY", sigs, watches, now, last_end, breadth, charts, {"bias":bias,"received":intraday_ok,"universe":len(shortlist),"delay_minutes":age_minutes,"gainers":sorted(movers,key=lambda x:x["change"],reverse=True)[:5],"losers":sorted(movers,key=lambda x:x["change"])[:5],"active":sorted(movers,key=lambda x:x["turnover"],reverse=True)[:5]})
-            for w in watches:
-                print(colour(f"  WATCH | {w['symbol']} | {w['price']:.2f} | Near opening-range high", YELLOW))
-    if not target_day:
-        render_tracker(data, now)
+    age = max(0., (now - last_end).total_seconds() / 60)
+    metrics["delay_minutes"] = round(age, 2)
+    if age > MAX_FEED_AGE_MINUTES or has_session_gaps(today_nifty):
+        record_wait(now, "Nifty candles are stale or missing inside the session.", last_end, metrics)
+        return
 
+    available, sessions, movers, charts = {"NIFTY": nifty}, {}, [], {}
+    breadth = dict(up=0, down=0, flat=0, universe=len(shortlist))
+    for sym in shortlist:
+        raw = data.get(sym)
+        if raw is None:
+            continue
+        today = completed_session(raw, now)
+        prior = raw[raw.index.date < now.date()]
+        if prior.empty or has_session_gaps(today) or today.index[-1] + CANDLE < last_end:
+            continue
+        a, z = float(prior["close"].iloc[-1]), float(today["close"].iloc[-1])
+        if not np.isfinite(a) or a <= 0 or not np.isfinite(z):
+            continue
+        available[sym], sessions[sym] = raw, today
+        breadth["up" if z > a else "down" if z < a else "flat"] += 1
+        movers.append(dict(symbol=sym, change=100*(z/a-1), price=z, turnover=float((today.close*today.volume).sum())))
+    metrics.update(received=len(sessions), missing=len(shortlist)-len(sessions), completion_pct=round(100*len(sessions)/max(1,len(shortlist)),1))
+    if len(sessions)/max(1,len(shortlist)) < MIN_DATA_COVERAGE:
+        record_wait(now, f"Only {len(sessions)}/{len(shortlist)} stocks had current, complete candles.", last_end, metrics)
+        outcome_alerts(data, now)
+        return
+
+    bias = market_bias(nifty, now, args.support or None)
+    in_entry = args.any_time or FIRST_ENTRY <= now.time().replace(tzinfo=None) <= LAST_ENTRY
+    # Never treat the 09:30 boundary itself as a confirmed 5-minute breakout.
+    can_signal = in_entry and last_end.time() >= FIRST_SIGNAL and (args.any_time or now.time() >= FIRST_SIGNAL)
+    sigs, all_sigs = [], []
+    if can_signal:
+        bias, all_sigs = scan(available, shortlist, now, args.support or None, args.ignore_market, len(shortlist))
+        sigs = all_sigs[:args.top]
+        render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
+        for sig in sigs:
+            sig["time_ist"] = str(now)
+            if sig["side"] == "BUY":
+                sig["checklist"] = {k: True for k in ("vwap", "ema", "orb", "rvol", "rsi", "macd", "adx", "nifty")}
+                sig["checklist"]["nifty"] = bias == "LONG"
+                frame = sessions[sig["sym"]]
+                last = add_indicators(completed(available[sig["sym"]], now)).iloc[-1]
+                sig["breakout"] = float(frame[frame.index.time < OR_END].high.max())
+                sig["rsi"] = float(last.rsi)
+                sig["current_price"] = float(last.close)
+                if (now.date(), sig["sym"], "BUY") not in seen:
+                    sig["sector"] = get_stock_sector(sig["sym"])
+                    event("BUY", now, "BUY setup – research only", f"{sig['sym']} entry ₹{sig['enter']:.2f}. Manual execution only.", sig["sym"])
+                elif sig["sym"] in SECTOR_CACHE:
+                    sig["sector"] = SECTOR_CACHE[sig["sym"]]
+        persist_signal_context(sigs, now, seen)
+        log_new(sigs, now, seen)
+    all_watches = watch_candidates(available, shortlist, now, bias, all_sigs, len(shortlist)) if in_entry else []
+    watches = all_watches[:args.top]
+    for watch in watches:
+        event("WATCH", now, "WATCH – near breakout", f"{watch['symbol']} is approaching its opening range. Not a BUY signal.", watch["symbol"])
+    selected = {x["sym"] for x in sigs} | {x["symbol"] for x in watches} | set(read_buys(now.date()).get("symbol", []))
+    for sym in selected.intersection(sessions):
+        charts[sym] = [{"time":str(t),"price":float(v)} for t,v in sessions[sym]["close"].items() if np.isfinite(v)]
+    classification = {s["sym"] for s in all_sigs} | {w["symbol"] for w in all_watches}
+    buys = sum(x["side"] == "BUY" for x in all_sigs)
+    status = ("BUY" if buys else "DO NOT BUY") if can_signal else "WAIT"
+    if status == "DO NOT BUY":
+        event("DO_NOT_BUY", now, "No BUY setup", "No stock qualified in the verified shortlist on this scan.")
+    metrics.update(bias=bias, buy_count=buys if can_signal else None, watch_count=len(all_watches),
+                   rejected_count=len(sessions)-len(classification) if can_signal else None,
+                   gainers=sorted(movers,key=lambda x:x["change"],reverse=True)[:5],
+                   losers=sorted(movers,key=lambda x:x["change"])[:5],
+                   active=sorted(movers,key=lambda x:x["turnover"],reverse=True)[:5],
+                   reason=("Awaiting 09:35 or fresh completed breakout candle." if in_entry else "Outside the entry window; tracking prior signals.") if not can_signal else "")
+    save_snapshot(status, sigs, watches, now, last_end, breadth, charts, metrics)
+    heartbeat("ONLINE", now, last_successful_scan_ist=str(now), last_error=None, **metrics_status(metrics))
+    render_tracker(available, now)
+    outcome_alerts(data, now)
 
 def run_demo(args) -> None:
     data = fetch_demo(DEMO_UNIVERSE)
@@ -906,6 +1055,7 @@ def main() -> None:
     parser.add_argument("--any-time", action="store_true", help="ignore the 09:30-14:30 entry-time rule; does not create out-of-hours data")
     parser.add_argument("--ignore-market", action="store_true", help="allow both sides when Nifty bias is neutral/unknown")
     parser.add_argument("--use-cached-universe", action="store_true", help="do not refresh the NSE EQ symbol list")
+    parser.add_argument("--prepare-next-session", action="store_true", help="after close, warm the next session's liquidity shortlist")
     args = parser.parse_args()
     if args.cloud:
         args.watch = True
@@ -924,7 +1074,12 @@ def main() -> None:
         parser.error("--max-intraday-symbols must be at least 20")
     if args.min_turnover_cr < 0:
         parser.error("--min-turnover-cr cannot be negative")
-    if args.source == "demo":
+    if args.prepare_next_session:
+        now = pd.Timestamp.now(tz=IST)
+        if args.source != "yahoo" or args.date or now.time() < dtime(15, 45):
+            parser.error("--prepare-next-session requires Yahoo, no historical date, and 15:45 IST or later")
+        warm_next_session(args, now)
+    elif args.source == "demo":
         if args.watch:
             parser.error("--watch is not supported in demo mode")
         run_demo(args)

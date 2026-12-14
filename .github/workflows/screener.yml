@@ -1,22 +1,31 @@
-# Runs the NSE screener in GitHub's cloud every weekday. Your PC is not needed.
-# 09:15 IST start (03:45 UTC) gives the full-universe preparation a head start; first breakout check is after the 09:30 candle closes. Runs through 15:30 for the closing PDF.
 name: NSE intraday screener
 
 on:
   schedule:
-    - cron: "45 3 * * 1-5"
-  workflow_dispatch:          # lets you start it by hand from the Actions tab
+    - cron: "45 3 * * 1-5" # 09:15 IST; GitHub runs cron only on the default branch
+  workflow_dispatch:
+    inputs:
+      replay_date:
+        description: "Optional separate historical replay date in IST (YYYY-MM-DD)"
+        type: string
+      replay_symbols:
+        description: "Optional preselected NSE universe for replay (comma-separated)"
+        type: string
+      replay_universe_as_of:
+        description: "Date when the replay symbols were originally selected (YYYY-MM-DD)"
+        type: string
 
 concurrency:
-  group: screener
+  group: nse-professional-screener
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   calendar:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       trading_day: ${{ steps.calendar.outputs.trading_day }}
     steps:
@@ -24,153 +33,205 @@ jobs:
         with:
           ref: professional-upgrade
       - id: calendar
-        run: |
-          python - <<'PY'
-          import json, os
-          from datetime import datetime
-          from zoneinfo import ZoneInfo
-          day = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-          holidays = json.load(open("exchange_holidays.json"))
-          trading = day.weekday() < 5 and day.isoformat() not in holidays
-          print(day, "scheduled trading day" if trading else "scheduled market off")
-          if day.year != 2026:
-              print("WARNING: holiday calendar not verified for this year")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write("trading_day=" + str(trading).lower() + "\n")
-          PY
+        run: python session_calendar.py
+
   screener:
     needs: calendar
-    if: needs.calendar.outputs.trading_day == 'true'
+    if: needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 358
+    timeout-minutes: 345
+    permissions:
+      contents: write
     env:
+      TZ: Asia/Kolkata
       PYTHONUNBUFFERED: "1"
       FORCE_COLOR: "1"
-      TZ: Asia/Kolkata
     steps:
       - uses: actions/checkout@v4
         with:
           ref: professional-upgrade
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-
-      - name: Install packages
-        run: pip install -r requirements.txt
-
-      - name: Morning and afternoon entry scans
-        timeout-minutes: 325
+      - run: pip install -r requirements.txt
+      - name: Scan and publish during market hours
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
         run: |
-          (for attempt in 1 2 3; do
-            python nse_live_screener.py --cloud --end 14:35 && exit 0
-            echo "Scanner failed on attempt $attempt"
-            sleep 30
-          done; exit 1) &
+          (
+            for attempt in 1 2 3; do
+              env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u SMTP_HOST -u SMTP_FROM -u SMTP_TO -u SMTP_USERNAME -u SMTP_PASSWORD python nse_live_screener.py --cloud --end 14:35 && exit 0
+              python -c 'from datetime import datetime; from zoneinfo import ZoneInfo; from screener_status import event,heartbeat; n=datetime.now(ZoneInfo("Asia/Kolkata")); heartbeat("ERROR",n,last_error="Scanner process exited."); event("ERROR",n,"Scanner error","Scanner process exited; automatic retry scheduled.")'
+              sleep 30
+            done
+            exit 1
+          ) &
           scanner=$!
           trap 'kill "$scanner" 2>/dev/null || true' EXIT
           while kill -0 "$scanner" 2>/dev/null; do
-            python market_overview.py
-            python dashboard.py --export
-            mkdir -p docs
-            cp site/snapshot.json docs/snapshot.json
-            git config user.name screener-bot
-            git config user.email screener-bot@users.noreply.github.com
-            git add -f docs/snapshot.json
-            if [ -f signals_log.csv ]; then git add -f signals_log.csv; fi
-            if ! git diff --cached --quiet; then
-              git commit -m "Intraday dashboard snapshot [skip ci]"
-              git push origin HEAD:professional-upgrade || { echo "Snapshot publication failed"; exit 1; }
-            fi
-            sleep 300
+            python dispatch_alerts.py
+            bash publish_dashboard.sh intraday || echo "::warning::Snapshot publication failed; retrying next cycle"
+            for i in $(seq 1 30); do
+              if ! kill -0 "$scanner" 2>/dev/null; then break; fi
+              sleep 10
+            done
           done
           wait "$scanner"
       - name: Publish final entry snapshot
         if: always()
-        run: |
-          python dashboard.py --export
-          mkdir -p docs
-          cp site/snapshot.json docs/snapshot.json
-          git config user.name screener-bot
-          git config user.email screener-bot@users.noreply.github.com
-          git add -f docs/snapshot.json
-          if [ -f signals_log.csv ]; then git add -f signals_log.csv; fi
-          if ! git diff --cached --quiet; then
-            git commit -m "Final entry snapshot [skip ci]"
-            git push origin HEAD:professional-upgrade
-          fi
-      - name: Preserve signal history
+        run: bash publish_dashboard.sh entry
+      - name: Preserve session state for closing job
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: signal-history
           path: |
             signals_log.csv
+            reports/signal_context_*.json
             backups/
             market_snapshot.json
+            system_status.json
+            events.json
+            alert_delivery.json
+            session_shortlist.json
           if-no-files-found: warn
+
   closing:
     needs: [calendar, screener]
-    if: always() && needs.calendar.outputs.trading_day == 'true'
+    if: always() && !cancelled() && needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == ''
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: write
     env:
       TZ: Asia/Kolkata
-      PYTHONUNBUFFERED: '1'
+      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           ref: professional-upgrade
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
+          cache: pip
       - run: pip install -r requirements.txt
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: signal-history
-      - name: Track through closing session
-        run: python nse_live_screener.py --cloud --end 15:30
-      - name: Wait for closing data
-        if: always()
+      - name: Track open signals and send optional alerts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
         run: |
-          python -c "import time; from datetime import datetime; from zoneinfo import ZoneInfo; n=datetime.now(ZoneInfo('Asia/Kolkata')); time.sleep(max(0,(n.replace(hour=15,minute=35,second=0,microsecond=0)-n).total_seconds()))"
-
-      - name: Build PDF report
-        if: always()
+          env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u SMTP_HOST -u SMTP_FROM -u SMTP_TO -u SMTP_USERNAME -u SMTP_PASSWORD python nse_live_screener.py --cloud --end 15:30 &
+          scanner=$!
+          trap 'kill "$scanner" 2>/dev/null || true' EXIT
+          while kill -0 "$scanner" 2>/dev/null; do
+            python dispatch_alerts.py
+            bash publish_dashboard.sh tracking || echo "::warning::Tracking snapshot publication failed"
+            for i in $(seq 1 30); do
+              if ! kill -0 "$scanner" 2>/dev/null; then break; fi
+              sleep 10
+            done
+          done
+          wait "$scanner"
+      - name: Wait for the 15:30 Yahoo candle
+        if: always() && !cancelled()
+        run: |
+          python -c "import time; from datetime import datetime; from zoneinfo import ZoneInfo; n=datetime.now(ZoneInfo('Asia/Kolkata')); time.sleep(max(0,(n.replace(hour=15,minute=37,second=0,microsecond=0)-n).total_seconds()))"
+      - name: Generate daily and performance PDFs
+        if: always() && !cancelled()
         run: |
           python report.py
           python performance.py
-
-      - name: Keep the PDF as a download
-        if: always()
+          python - <<'PY'
+          from datetime import datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          from screener_status import event, heartbeat
+          now = datetime.now(ZoneInfo("Asia/Kolkata"))
+          path = Path("reports") / f"signals_report_{now.date()}.pdf"
+          if path.is_file() and path.stat().st_size:
+              event("REPORT_READY", now, "Daily PDF ready", f"{now.date()} PDF is available in Reports.")
+          heartbeat("SESSION_COMPLETE", now)
+          PY
+      - name: Automated replay with a separately configured preselected universe
+        if: always() && !cancelled() && vars.REPLAY_SYMBOLS != '' && vars.REPLAY_UNIVERSE_AS_OF != ''
+        continue-on-error: true
+        env:
+          REPLAY_SYMBOLS: ${{ vars.REPLAY_SYMBOLS }}
+          REPLAY_AS_OF: ${{ vars.REPLAY_UNIVERSE_AS_OF }}
+        run: python backtest.py --date "$(date +%F)" --symbols "$REPLAY_SYMBOLS" --universe-as-of "$REPLAY_AS_OF" --csv "reports/backtest_$(date +%F).csv"
+      - name: Deliver closing alerts
+        if: always() && !cancelled()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+        run: python dispatch_alerts.py
+      - name: Publish daily report promptly
+        if: always() && !cancelled()
+        run: bash publish_dashboard.sh report
+      - name: Prepare the next opening shortlist
+        if: success()
+        run: |
+          python -c "import time; from datetime import datetime; from zoneinfo import ZoneInfo; n=datetime.now(ZoneInfo('Asia/Kolkata')); time.sleep(max(0,(n.replace(hour=15,minute=48,second=0,microsecond=0)-n).total_seconds()))"
+          python nse_live_screener.py --prepare-next-session
+        timeout-minutes: 25
+        continue-on-error: true
+      - name: Publish closing snapshot and reports
+        if: always() && !cancelled()
+        run: bash publish_dashboard.sh close
+      - name: Download reports and dashboard
+        if: always() && !cancelled()
         uses: actions/upload-artifact@v4
         with:
-          name: report-pdf
-          path: reports/*.pdf
-          if-no-files-found: warn
+          name: dashboard-and-reports
+          path: |
+            docs/
+            reports/
+          if-no-files-found: error
 
-      - name: Export browser dashboard
-        if: always()
-        run: |
-          python market_overview.py
-          python dashboard.py --export
-          mkdir -p docs
-          cp site/index.html site/snapshot.json docs/
-      - name: Downloadable dashboard
-        if: always()
-        uses: actions/upload-artifact@v4
+  historical-replay:
+    if: github.event_name == 'workflow_dispatch' && inputs.replay_date != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      REPLAY_DATE: ${{ inputs.replay_date }}
+      REPLAY_SYMBOLS: ${{ inputs.replay_symbols }}
+      REPLAY_AS_OF: ${{ inputs.replay_universe_as_of }}
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: dashboard-site
-          path: site/
-      - name: Save signals and report in the repo
-        if: always()
-        run: |
-          git config user.name "screener-bot"
-          git config user.email "screener-bot@users.noreply.github.com"
-          git add -A -- signals_log.csv reports
-          for p in backups market_snapshot.json site docs; do if [ -e "$p" ]; then git add -f "$p"; fi; done
-          git commit -m "Signals and report $(date +%F)" || echo "Nothing to commit"
-          git pull --rebase origin professional-upgrade
-          git push origin HEAD:professional-upgrade
+          ref: professional-upgrade
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python backtest.py --date "$REPLAY_DATE" --symbols "$REPLAY_SYMBOLS" --universe-as-of "$REPLAY_AS_OF" --csv "reports/backtest_${REPLAY_DATE}.csv"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-replay
+          path: reports/backtest_*
+          if-no-files-found: error
