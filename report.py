@@ -23,7 +23,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 import nse_live_screener as scr
 
-NOON, CLOSE_CHECK = dtime(12, 0), dtime(15, 15)
+NOON, CLOSE_CHECK, FINAL_CHECK = dtime(12, 0), dtime(15, 15), dtime(15, 30)
 GREEN, RED, GREY = "#1a7f37", "#c62828", "#777777"
 
 
@@ -41,8 +41,8 @@ def fetch_5m(symbols: list[str], day) -> dict[str, pd.DataFrame]:
         if day != today:
             break
         now = pd.Timestamp.now(tz=scr.IST)
-        late = [s for s in symbols if (scr.price_at(data.get(s), day, CLOSE_CHECK) is None
-                or (datetime.combine(day, CLOSE_CHECK) - scr.price_at(data.get(s), day, CLOSE_CHECK)[1]
+        late = [s for s in symbols if (scr.price_at(data.get(s), day, FINAL_CHECK) is None
+                or (datetime.combine(day, FINAL_CHECK) - scr.price_at(data.get(s), day, FINAL_CHECK)[1]
                     .tz_localize(None)).total_seconds() > 360)]
         if not late or now.time() >= dtime(15, 40) or now.time() < CLOSE_CHECK:
             break
@@ -77,7 +77,7 @@ def build_rows(buys: pd.DataFrame, data: dict, day) -> list[dict]:
         rows.append({
             "sym": sym, "time": hhmm, "entry": entry, "stop": float(r["stop"]),
             "t1": float(r["target1"]), "t2": float(r["target2"]),
-            "p12": point(NOON), "p315": point(CLOSE_CHECK),
+            "p12": point(NOON), "p315": point(CLOSE_CHECK), "p330": point(FINAL_CHECK),
             "result": scr.signal_outcome(df, day, hhmm, float(r["stop"]), float(r["target1"]),
                                          float(r["target2"]), CLOSE_CHECK),
         })
@@ -118,20 +118,20 @@ def build_pdf(rows: list[dict], day, out: Path) -> None:
         extra = f'<br/><font size="6.5" color="{GREY}">as of {p["asof"]}</font>' if p["asof"] else ""
         return Paragraph(money(p["price"]) + extra, cellr)
 
-    final = [r["p315"] for r in rows if r["p315"]["kind"] == "ok"]
+    final = [r["p330"] for r in rows if r["p330"]["kind"] == "ok"]
     noon = [r["p12"] for r in rows if r["p12"]["kind"] == "ok"]
     up = sum(1 for p in final if p["chg"] > 0)
     parts = [f"<b>{len(rows)}</b> BUY signal(s)"]
     if final:
-        parts.append(f"at 3:15 PM: <b>{up}</b> up, <b>{len(final) - up}</b> down, average "
+        parts.append(f"at 3:30 PM close: <b>{up}</b> up, <b>{len(final) - up}</b> down, average "
                      f"<b>{sum(p['chg'] for p in final) / len(final):+.2f}%</b> vs signal price")
     if noon:
         parts.append(f"at 12:00 PM: average <b>{sum(p['chg'] for p in noon) / len(noon):+.2f}%</b> "
                      f"({len(noon)} signal(s) given before noon)")
     story += [Paragraph(" &nbsp;|&nbsp; ".join(parts), body), Spacer(1, 4 * mm)]
 
-    header = ["#", "Stock", "Signal time", "Signal price (Rs)", "12:00 PM price (Rs)", "Change",
-              "3:15 PM price (Rs)", "Change", "Stop", "Target 1", "Target 2", "Result by 3:15"]
+    header = ["#", "Stock", "Signal time", "Initial buy (Rs)", "12:00 price (Rs)", "Change",
+              "3:15 price (Rs)", "Change", "3:30 close (Rs)", "Change", "Stop", "Target 1", "Target 2", "Result by close"]
     table = [[Paragraph(h, head) for h in header]]
     for i, r in enumerate(rows, start=1):
         table.append([
@@ -139,10 +139,11 @@ def build_pdf(rows: list[dict], day, out: Path) -> None:
             Paragraph(money(r["entry"]), cellr),
             price_cell(r["p12"]), Paragraph(colour_pct(r["p12"]), cellr),
             price_cell(r["p315"]), Paragraph(colour_pct(r["p315"]), cellr),
+            price_cell(r["p330"]), Paragraph(colour_pct(r["p330"]), cellr),
             Paragraph(money(r["stop"]), cellr), Paragraph(money(r["t1"]), cellr), Paragraph(money(r["t2"]), cellr),
             Paragraph(r["result"], cell),
         ])
-    widths = [8, 24, 16, 24, 26, 17, 26, 17, 20, 20, 20, 28]
+    widths = [7, 19, 13, 20, 20, 14, 20, 14, 20, 14, 17, 17, 17, 24]
     scale = (landscape(A4)[0] - 28 * mm) / sum(w * mm for w in widths)
     t = Table(table, colWidths=[w * mm * scale for w in widths], repeatRows=1)
     t.setStyle(TableStyle([
@@ -154,9 +155,9 @@ def build_pdf(rows: list[dict], day, out: Path) -> None:
     ]))
     story += [t, Spacer(1, 5 * mm)]
     notes = [
-        "Signal price is the price the screener showed when the signal was logged. 12:00 PM and 3:15 PM prices are the close of "
+        "Signal price is the price the screener showed when the signal was logged. 12:00 PM, 3:15 PM and 3:30 PM prices are the close of "
         "the last completed 5-minute candle at or before that time; where Yahoo's data lagged, the candle time used is shown as 'as of'.",
-        "Result by 3:15 uses 5-minute highs and lows after the signal. If one candle touches both the stop and a target, the stop is assumed first.",
+        "Result by close uses 5-minute highs and lows after the signal. If one candle touches both the stop and a target, the stop is assumed first.",
         "Only BUY signals are listed; SELL setups, if any, are left out. Data is free, unofficial Yahoo Finance data and may be delayed or incomplete. "
         "Research only, not investment advice; the screener never places orders.",
     ]
