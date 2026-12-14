@@ -24,6 +24,8 @@ jobs:
       TZ: Asia/Kolkata
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: professional-upgrade
 
       - uses: actions/setup-python@v5
         with:
@@ -40,6 +42,7 @@ jobs:
           scanner=$!
           trap 'kill "$scanner" 2>/dev/null || true' EXIT
           while kill -0 "$scanner" 2>/dev/null; do
+            python market_overview.py
             python dashboard.py --export
             mkdir -p docs
             cp site/snapshot.json docs/snapshot.json
@@ -48,7 +51,7 @@ jobs:
             git add -f docs/snapshot.json
             if ! git diff --cached --quiet; then
               git commit -m "Intraday dashboard snapshot [skip ci]"
-              git push origin HEAD:professional-upgrade || { echo "Snapshot publication failed"; break; }
+              git push origin HEAD:professional-upgrade || { echo "Snapshot publication failed"; exit 1; }
             fi
             sleep 300
           done
@@ -73,6 +76,8 @@ jobs:
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: professional-upgrade
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -103,6 +108,7 @@ jobs:
       - name: Export browser dashboard
         if: always()
         run: |
+          python market_overview.py
           python dashboard.py --export
           mkdir -p docs
           cp site/index.html site/snapshot.json docs/
