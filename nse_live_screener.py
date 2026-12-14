@@ -794,9 +794,9 @@ def watch_candidates(data, symbols, now, bias, signals, top):
     return sorted(rows,key=lambda x:x["score"],reverse=True)[:top]
 
 
-def save_snapshot(status, signals, watches, now, candle):
+def save_snapshot(status, signals, watches, now, candle, breadth=None, charts=None):
     payload = {"status":status,"time_ist":str(now),"candle_end":str(candle) if candle is not None else None,
-               "signals":signals,"watches":watches}
+               "signals":signals,"watches":watches,"breadth":breadth,"charts":charts or {}}
     tmp = Path("market_snapshot.tmp")
     tmp.write_text(json.dumps(payload, default=float, allow_nan=False),encoding="utf-8")
     tmp.replace("market_snapshot.json")
@@ -850,7 +850,25 @@ def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
             render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
             log_new(sigs, now, seen)
             watches = watch_candidates(data, shortlist, now, bias, sigs, args.top)
-            save_snapshot("BUY" if any(x["side"] == "BUY" for x in sigs) else "DO NOT BUY", sigs, watches, now, last_end)
+            breadth = {"up":0,"down":0,"flat":0,"universe":len(shortlist)}
+            charts = {}
+            selected = {x["sym"] for x in sigs}
+            for sym in shortlist:
+                raw = data.get(sym)
+                if raw is None:
+                    continue
+                done = completed(raw, now)
+                today = done[done.index.date == now.date()]
+                prior = done[done.index.date < now.date()]
+                if today.empty or prior.empty or now - (today.index[-1] + CANDLE) > pd.Timedelta(minutes=MAX_FEED_AGE_MINUTES):
+                    continue
+                a, z = float(prior["close"].iloc[-1]), float(today["close"].iloc[-1])
+                if not np.isfinite(a) or not np.isfinite(z):
+                    continue
+                breadth["up" if z > a else "down" if z < a else "flat"] += 1
+                if sym in selected:
+                    charts[sym] = [{"time":str(t),"price":float(v)} for t,v in today["close"].items() if np.isfinite(v)]
+            save_snapshot("BUY" if any(x["side"] == "BUY" for x in sigs) else "DO NOT BUY", sigs, watches, now, last_end, breadth, charts)
             for w in watches:
                 print(colour(f"  WATCH | {w['symbol']} | {w['price']:.2f} | Near opening-range high", YELLOW))
     if not target_day:
