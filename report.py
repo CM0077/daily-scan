@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-of-day PDF: every BUY signal of the day with its price at signal time, at 12:00 and at 15:15.
+"""End-of-day PDF: every BUY signal of the day with its price at signal time, at 12:00, 15:15 and the 15:30 close.
 
     python report.py                 # today's report -> reports/signals_report_YYYY-MM-DD.pdf
     python report.py --date 2026-12-14
@@ -46,7 +46,7 @@ def fetch_5m(symbols: list[str], day) -> dict[str, pd.DataFrame]:
                     .tz_localize(None)).total_seconds() > 360)]
         if not late or now.time() >= dtime(15, 40) or now.time() < CLOSE_CHECK:
             break
-        print(f"Attempt {attempt}: 15:15 candle not yet available for {len(late)} stock(s); waiting 45 s...")
+        print(f"Attempt {attempt}: 15:30 closing price not yet available for {len(late)} stock(s); waiting 45 s...")
         time.sleep(45)
     return data
 
