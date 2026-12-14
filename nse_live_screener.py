@@ -52,7 +52,7 @@ MAX_EXTENSION_ATR = 1.0
 OR_END = dtime(9, 30)
 FIRST_ENTRY, LAST_ENTRY = dtime(9, 30), dtime(14, 30)
 FIRST_SIGNAL = dtime(9, 35)   # earliest scan that can fire: the 9:15-9:30 range must close first, then a candle must break it
-SESSION_END = dtime(15, 15)   # cloud run stops here; the PDF report is built right after
+SESSION_END = dtime(15, 30)   # cloud run stops here; the PDF report is built right after
 SKIP_SYMBOLS = {"GUJVICTORY", "TANFACIND"}   # Yahoo has no data for these (see yahoo_download.log)
 CANDLE = pd.Timedelta(minutes=5)
 
