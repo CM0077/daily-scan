@@ -38,7 +38,11 @@ jobs:
       - name: Morning and afternoon entry scans
         timeout-minutes: 325
         run: |
-          python nse_live_screener.py --cloud --end 14:35 &
+          (for attempt in 1 2 3; do
+            python nse_live_screener.py --cloud --end 14:35 && exit 0
+            echo "Scanner failed on attempt $attempt"
+            sleep 30
+          done; exit 1) &
           scanner=$!
           trap 'kill "$scanner" 2>/dev/null || true' EXIT
           while kill -0 "$scanner" 2>/dev/null; do
@@ -95,7 +99,9 @@ jobs:
 
       - name: Build PDF report
         if: always()
-        run: python report.py
+        run: |
+          python report.py
+          python performance.py
 
       - name: Keep the PDF as a download
         if: always()
