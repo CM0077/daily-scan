@@ -593,6 +593,7 @@ def render(bias: str, sigs: list[dict], now: pd.Timestamp, label: str,
                 print(colour(f"  {sym}: historical news not checked", YELLOW))
                 continue
             news = get_stock_news(sym)
+            signal["news"] = news
             if news["status"] == "available" and news["articles"]:
                 article = news["articles"][0]
                 headline = " ".join(article["title"].split())
@@ -677,9 +678,11 @@ def signal_outcome(df, day, hhmm: str, stop: float, t1: float, t2: float, upto: 
     the stop is assumed to have come first (conservative)."""
     if df is None or df.empty:
         return "No data"
-    start = pd.Timestamp(f"{day.isoformat()} {hhmm}", tz=IST).floor("5min")
+    start = pd.Timestamp(f"{day.isoformat()} {hhmm}", tz=IST).ceil("5min")
     end = pd.Timestamp(datetime.combine(day, upto), tz=IST)
     part = df[(df.index >= start) & (df.index + CANDLE <= end)]
+    if part.empty:
+        return "No data"
     hit1 = False
     for _, c in part.iterrows():
         if c["low"] <= stop:
@@ -794,9 +797,9 @@ def watch_candidates(data, symbols, now, bias, signals, top):
     return sorted(rows,key=lambda x:x["score"],reverse=True)[:top]
 
 
-def save_snapshot(status, signals, watches, now, candle, breadth=None, charts=None):
+def save_snapshot(status, signals, watches, now, candle, breadth=None, charts=None, metrics=None):
     payload = {"status":status,"time_ist":str(now),"candle_end":str(candle) if candle is not None else None,
-               "signals":signals,"watches":watches,"breadth":breadth,"charts":charts or {}}
+               "signals":signals,"watches":watches,"breadth":breadth,"charts":charts or {}, "metrics":metrics or {}}
     tmp = Path("market_snapshot.tmp")
     tmp.write_text(json.dumps(payload, default=float, allow_nan=False),encoding="utf-8")
     tmp.replace("market_snapshot.json")
@@ -852,7 +855,8 @@ def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
             watches = watch_candidates(data, shortlist, now, bias, sigs, args.top)
             breadth = {"up":0,"down":0,"flat":0,"universe":len(shortlist)}
             charts = {}
-            selected = {x["sym"] for x in sigs}
+            movers = []
+            selected = {x["sym"] for x in sigs} | set(read_buys(now.date()).get("symbol", []))
             for sym in shortlist:
                 raw = data.get(sym)
                 if raw is None:
@@ -866,9 +870,11 @@ def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
                 if not np.isfinite(a) or not np.isfinite(z):
                     continue
                 breadth["up" if z > a else "down" if z < a else "flat"] += 1
+                if a > 0:
+                    movers.append({"symbol":sym,"change":100*(z/a-1),"price":z,"turnover":float((today["close"]*today["volume"]).sum())})
                 if sym in selected:
                     charts[sym] = [{"time":str(t),"price":float(v)} for t,v in today["close"].items() if np.isfinite(v)]
-            save_snapshot("BUY" if any(x["side"] == "BUY" for x in sigs) else "DO NOT BUY", sigs, watches, now, last_end, breadth, charts)
+            save_snapshot("BUY" if any(x["side"] == "BUY" for x in sigs) else "DO NOT BUY", sigs, watches, now, last_end, breadth, charts, {"bias":bias,"received":intraday_ok,"universe":len(shortlist),"delay_minutes":age_minutes,"gainers":sorted(movers,key=lambda x:x["change"],reverse=True)[:5],"losers":sorted(movers,key=lambda x:x["change"])[:5],"active":sorted(movers,key=lambda x:x["turnover"],reverse=True)[:5]})
             for w in watches:
                 print(colour(f"  WATCH | {w['symbol']} | {w['price']:.2f} | Near opening-range high", YELLOW))
     if not target_day:
