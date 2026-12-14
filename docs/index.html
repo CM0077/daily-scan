@@ -258,7 +258,7 @@ main{padding-top:8px;padding-bottom:14px}
     <span id="entryHitSample">Waiting for completed results</span>
     <span id="entryHitDay"></span>
     <span id="entryHitDelta" class="badge neutral" hidden></span>
-    <span id="entryHitNote" title="Uses verified, completed 5-minute candles after the signal through 3:30 PM IST. A price equal to entry is not a hit.">Price crossed above entry · Not a profit rate</span>
+    <span id="entryHitNote" title="Uses verified, completed 5-minute candles after the signal through 3:30 PM IST. The high must exceed 102% of the entry price. Exactly 2% does not count.">Price rose more than 2% above entry · Not a profit rate</span>
   </aside>
   <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
   <div class="grid" id="indexTiles" aria-label="Market overview"></div>
@@ -828,7 +828,7 @@ function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
  set('calendarRows',[table(['Date (IST)','Scheduled market holiday'],Object.entries(obj(d.holidays)).sort((a,b)=>a[0].localeCompare(b[0])),'No holiday records are available.')]);
 }
 function drawEntryHitRate(){
- const stats=obj(model.entry_hit_rate),latest=obj(stats.latest);
+ const incoming=obj(model.entry_hit_rate),stats=incoming.threshold_pct===2?incoming:{},latest=obj(stats.latest);
  const ratio=(hits,total)=>num(hits)+'/'+num(total);
  const formatRate=value=>isNum(value)?num(value,1)+'%':'—';
  plain('entryHitValue',formatRate(stats.rate));

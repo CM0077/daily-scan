@@ -28,24 +28,25 @@ class EntryHitRateTests(unittest.TestCase):
     def write(self, filename, data):
         (self.reports / filename).write_text(json.dumps(data), encoding="utf-8")
 
-    def test_crossing_is_not_profit_and_requires_strictly_higher_verified_price(self):
+    def test_more_than_two_percent_not_profit_and_exact_boundary_is_not_a_hit(self):
         day = "2026-12-14"
         rows = [buy(day, symbol) for symbol in ("HIT", "EQUAL", "ARTIFACT", "MISSING", "WRONGTIME", "BELOW")]
         rows += [buy(day, "HIT", time="10:10"), buy(day, "SELL", side="SELL")]
         self.write(f"outcomes_{day}.json", [
-            outcome("HIT", 103), outcome("EQUAL", 100), outcome("ARTIFACT", 100.000001),
+            outcome("HIT", 102.01), outcome("EQUAL", 102), outcome("ARTIFACT", 102.000001),
             outcome("MISSING", None), outcome("WRONGTIME", 170, time="09:40"),
             outcome("BELOW", 98), outcome("SELL", 170), outcome("ORPHAN", 140),
         ])
         s = dashboard.intraday_entry_hit_rate(self.reports, rows, datetime(2026, 12, 15, 9))
         self.assertEqual((s["hits"], s["measured"], s["unmeasured"]), (1, 4, 2))
         self.assertEqual(s["rate"], 25)
+        self.assertEqual(s["threshold_pct"], 2)
 
     def test_completed_dates_only_and_cumulative_rate_can_fall_or_rise(self):
         a, b, c = "2026-12-14", "2026-12-15", "2026-12-16"
         self.write("entry_hit_baseline.json", {"sessions": {a: [outcome("A", 103)]}})
         self.write(f"outcomes_{b}.json", [outcome("B", 99)])
-        self.write(f"outcomes_{c}.json", [outcome("C", 101), outcome("D", 102)])
+        self.write(f"outcomes_{c}.json", [outcome("C", 103), outcome("D", 104)])
         rows = [buy(a, "A"), buy(b, "B"), buy(c, "C"), buy(c, "D")]
         before = dashboard.intraday_entry_hit_rate(self.reports, rows, datetime(2026, 12, 15, 15, 29))
         after = dashboard.intraday_entry_hit_rate(self.reports, rows, datetime(2026, 12, 15, 15, 31))

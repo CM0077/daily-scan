@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent
 PAGE = (ROOT / "dashboard.html").read_text(encoding="utf-8")
 IST = ZoneInfo("Asia/Kolkata")
+INTRADAY_HIT_THRESHOLD_PCT = 2
 
 
 def read_json(path, default):
@@ -31,7 +32,7 @@ def signal_rows(path):
 
 
 def intraday_entry_hit_rate(reports, buys, now):
-    """Count BUY signals whose verified post-signal five-minute high exceeded entry."""
+    """Count BUY signals that rose strictly more than 2% after entry."""
     seed = read_json(reports / "entry_hit_baseline.json", {}).get("sessions", {})
     sessions = {day: rows for day, rows in seed.items() if isinstance(rows, list)} if isinstance(seed, dict) else {}
     for path in reports.glob("outcomes_*.json"):
@@ -44,12 +45,13 @@ def intraday_entry_hit_rate(reports, buys, now):
         stamp = row["time_ist"]
         logged.setdefault(stamp[:10], {}).setdefault(row["symbol"].strip().upper(), row)
 
-    def quoted_price(value):
+    def paise_price(value):
         try:
             x = float(value)
         except (ValueError, TypeError, OverflowError):
             return None
-        return round(x, 2) if math.isfinite(x) and x > 0 else None
+        paise = x * 100
+        return round(paise) if math.isfinite(paise) and paise >= 1 else None
 
     def signal_time(value):
         try:
@@ -79,11 +81,12 @@ def intraday_entry_hit_rate(reports, buys, now):
         for symbol, signal in logged.get(day, {}).items():
             when = signal_time(signal["time_ist"][11:19])
             row = lookup.get((symbol, when), {})
-            peak, entry = quoted_price(row.get("peak")), quoted_price(signal.get("entry"))
-            if when is None or peak is None or entry is None or quoted_price(row.get("entry")) != entry:
+            peak, entry = paise_price(row.get("peak")), paise_price(signal.get("entry"))
+            if when is None or peak is None or entry is None or paise_price(row.get("entry")) != entry:
                 continue
             day_measured += 1
-            day_hits += peak > entry
+            # Integer paise avoids floating-point noise at the exact 2% boundary.
+            day_hits += peak * 100 > entry * (100 + INTRADAY_HIT_THRESHOLD_PCT)
         day_unknown = len(logged.get(day, {})) - day_measured
         before = rate(hits, measured)
         hits += day_hits
@@ -94,7 +97,7 @@ def intraday_entry_hit_rate(reports, buys, now):
         latest = {"session": day, "hits": day_hits, "measured": day_measured, "unmeasured": day_unknown,
                   "rate": rate(day_hits, day_measured),
                   "change_pp": round(after - before, 6) if after is not None and before is not None else None}
-    return {"hits": hits, "measured": measured, "unmeasured": unmeasured,
+    return {"threshold_pct": INTRADAY_HIT_THRESHOLD_PCT, "hits": hits, "measured": measured, "unmeasured": unmeasured,
             "sessions": session_count, "rate": rate(hits, measured), "latest": latest}
 
 
