@@ -41,7 +41,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: signal-history
-          path: signals_log.csv
+          path: |
+            signals_log.csv
+            backups/
+            market_snapshot.json
           if-no-files-found: warn
   closing:
     needs: screener
@@ -80,11 +83,21 @@ jobs:
           path: reports/*.pdf
           if-no-files-found: warn
 
+      - name: Export browser dashboard
+        if: always()
+        run: python dashboard.py --export
+      - name: Downloadable dashboard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-site
+          path: site/
       - name: Save signals and report in the repo
         if: always()
         run: |
           git config user.name "screener-bot"
           git config user.email "screener-bot@users.noreply.github.com"
-          git add signals_log.csv reports
+          git add -A -- signals_log.csv reports
+          for p in backups market_snapshot.json site; do if [ -e "$p" ]; then git add -f "$p"; fi; done
           git commit -m "Signals and report $(date +%F)" || echo "Nothing to commit"
           git push || echo "Push skipped"
