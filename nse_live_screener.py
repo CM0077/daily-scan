@@ -11,7 +11,7 @@ Default workflow:
   4) Apply Nifty + stock filters and show up to 10 highest-scoring setups.
   5) Fetch one concise Yahoo news headline for each BUY candidate.
 
-Cloud mode (--cloud): scans every 5 minutes from 09:30 and stops at 15:15 IST; report.py then builds the PDF.
+Cloud mode (--cloud): scans every 5 minutes from the 09:30 entry window and stops at 15:30 IST; report.py then builds the PDF.
 
 Console output is intentionally kept simple: GREEN = BUY, RED = NO TRADE,
 YELLOW = WAIT because market data is unavailable or incomplete.
@@ -830,8 +830,8 @@ def main() -> None:
                         help=f"maximum liquid symbols to scan on 5-minute candles (default {DEFAULT_INTRADAY_SHORTLIST})")
     parser.add_argument("--min-turnover-cr", type=float, default=MIN_AVG_TURNOVER_CRORE,
                         help="minimum 20-session average daily traded value in crore rupees (default 2)")
-    parser.add_argument("--end", help="stop watching at this IST time (HH:MM), e.g. 15:15")
-    parser.add_argument("--cloud", action="store_true", help="unattended cloud run: --watch, stop at 15:15 IST")
+    parser.add_argument("--end", help="stop watching at this IST time (HH:MM), e.g. 15:30")
+    parser.add_argument("--cloud", action="store_true", help="unattended cloud run: --watch, stop at 15:30 IST")
     parser.add_argument("--any-time", action="store_true", help="ignore the 09:30-14:30 entry-time rule; does not create out-of-hours data")
     parser.add_argument("--ignore-market", action="store_true", help="allow both sides when Nifty bias is neutral/unknown")
     parser.add_argument("--use-cached-universe", action="store_true", help="do not refresh the NSE EQ symbol list")
