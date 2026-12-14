@@ -14,5 +14,5 @@ After close run `python report.py`.
 Use Actions > NSE intraday screener > Run workflow > professional-upgrade for a trial.
 Scheduled execution applies to the default branch only. GitHub scheduling can be delayed and hosted jobs have time limits.
 
-## Risk
-Risk sizing is hypothetical; actual fills, exposure and losses require user input. No broker connection.
+## Execution
+No broker connection. Entry, stop and targets are research signals only.
