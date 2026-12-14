@@ -36,3 +36,20 @@ return or probability of profit. **WAIT** is shown for missing or stale data.
 A previous score, when available, is marked historical; BUY levels are only
 shown for a current verified BUY. Stocks outside the universe do not have a
 Delivery score on this site.
+
+## Technical validation
+
+RSI, ATR, and ADX use Wilder smoothing with a reference-tested seed. A fully
+rising RSI window can show 100; that still fails the BUY RSI band. Relative
+volume compares matching intraday time windows and ignores incomplete historical
+ones. At least ten complete prior windows are needed (up to twenty are averaged).
+The stock and Nifty filters are evaluated through the same completed bar.
+
+For new intraday records, outcomes start with the first full candle following
+the recorded signal timestamp. Older logs without seconds keep their recorded
+minute precision. Ambiguous stop/target touches still resolve stop-first.
+
+Charts show completed closing prices, not live prices or OHLC candlesticks.
+Delivery lookup provides up to 60 recent sessions where data is usable. Missing
+observations are not joined by a line. The scoring rules and research-only
+nature of all signals are unchanged.

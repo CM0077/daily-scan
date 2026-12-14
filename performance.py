@@ -99,7 +99,7 @@ def include_logged_without_report(history: dict, log: Path) -> None:
                 stamp = datetime.fromisoformat(row["time_ist"])
             except ValueError:
                 continue
-            day, sym, at = stamp.date(), row["symbol"], stamp.strftime("%H:%M")
+            day, sym, at = stamp.date(), row["symbol"], stamp.strftime("%H:%M:%S") if len(row["time_ist"]) > 16 else stamp.strftime("%H:%M")
             key = day, sym, at
             if key in seen:
                 continue

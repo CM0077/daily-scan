@@ -75,6 +75,9 @@ def quality_frame(df: pd.DataFrame | None, *, for_replay=False) -> pd.DataFrame 
     df[columns] = df[columns].apply(pd.to_numeric, errors="coerce")
     valid = df[columns].apply(lambda c: c.map(math.isfinite)).all(axis=1)
     prices = [key for key in columns if key != "volume"]
+    valid &= df["high"].ge(df[["low", "close"]].max(axis=1)) & df["low"].le(df["close"])
+    if for_replay:
+        valid &= df["open"].between(df["low"], df["high"]) & df["volume"].ge(0)
     return df.loc[valid & df[prices].gt(0).all(axis=1)]
 
 
@@ -141,8 +144,8 @@ def build_rows(buys: pd.DataFrame, data: dict, day, *, signal_context=None, avai
     signal_context = signal_context or {}
     available_at = available_at if available_at is not None else pd.Timestamp.now(tz=scr.IST)
     for _, r in buys.iterrows():
-        sym, hhmm = r["symbol"], str(r["time_ist"])[11:16]
-        sig_time = datetime.strptime(hhmm, "%H:%M").time()
+        sym, hhmm = r["symbol"], str(r["time_ist"])[11:19]
+        sig_time = dtime.fromisoformat(hhmm)
         df = quality_frame(data.get(sym))
         entry, stop, t1, t2 = (float(r[k]) for k in ("entry", "stop", "target1", "target2"))
         if not all(math.isfinite(v) for v in (entry, stop, t1, t2)) or not 0 < stop <= entry < t1 <= t2:
@@ -167,7 +170,7 @@ def build_rows(buys: pd.DataFrame, data: dict, day, *, signal_context=None, avai
             stored = {}
         supplied = stored.get("technical", {})
         if isinstance(supplied, dict):
-            for field in ("rvol", "adx", "rsi", "vwap"):
+            for field in ("rvol", "adx", "rsi", "vwap", "opening_range_high"):
                 value = supplied.get(field)
                 if isinstance(value, (int, float)) and math.isfinite(value):
                     technical[field] = value

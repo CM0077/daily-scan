@@ -453,6 +453,17 @@ def completed(df: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
     return df[df.index + CANDLE <= now]
 
 
+def _wilder(values: pd.Series, period: int, start: int = 1) -> pd.Series:
+    """Wilder smoothing with an arithmetic seed, not a first-value EMA seed."""
+    out = pd.Series(np.nan, index=values.index, dtype=float)
+    end = start + period
+    if len(values) >= end and np.isfinite(values.iloc[start:end]).all():
+        seeded = values.iloc[end-1:].copy()
+        seeded.iloc[0] = values.iloc[start:end].mean()
+        out.iloc[end-1:] = seeded.ewm(alpha=1 / period, adjust=False).mean().to_numpy()
+    return out
+
+
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     d = df.copy()
     c, h, l, v = d["close"], d["high"], d["low"], d["volume"]
@@ -461,38 +472,54 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     d["vwap"] = pv / v.groupby(d["day"]).cumsum().replace(0, np.nan)
     for n in (9, 20, 50):
         d[f"ema{n}"] = c.ewm(span=n, adjust=False).mean()
+    period = 14
     delta = c.diff()
-    up, dn = delta.clip(lower=0), -delta.clip(upper=0)
-    rs = (up.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
-          / dn.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean().replace(0, np.nan))
-    d["rsi"] = 100 - 100 / (1 + rs)
+    gains = _wilder(delta.clip(lower=0), period)
+    losses = _wilder(-delta.clip(upper=0), period)
+    movement = gains + losses
+    d["rsi"] = (100 * gains / movement.where(movement.gt(0))).mask(movement.eq(0), 0)
     macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
     d["macd_hist"] = macd - macd.ewm(span=9, adjust=False).mean()
     pc = c.shift()
     tr = pd.concat([h - l, (h - pc).abs(), (l - pc).abs()], axis=1).max(axis=1)
-    atr = tr.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    d["atr"] = _wilder(tr, period)
     up_move, dn_move = h.diff(), -l.diff()
     plus_dm = pd.Series(np.where((up_move > dn_move) & (up_move > 0), up_move, 0.0), index=d.index)
     minus_dm = pd.Series(np.where((dn_move > up_move) & (dn_move > 0), dn_move, 0.0), index=d.index)
-    plus_di = 100 * plus_dm.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean() / atr
-    minus_di = 100 * minus_dm.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean() / atr
-    dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
-    d["adx"] = dx.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
-    d["atr"] = atr
+    def directional_sum(values):
+        if len(values) < period:
+            return pd.Series(np.nan, index=d.index, dtype=float)
+        seeded = values.iloc[period-1:].copy()
+        seeded.iloc[0] = values.iloc[1:period].sum() / period
+        return seeded.ewm(alpha=1 / period, adjust=False).mean().reindex(d.index)
+    plus, minus = directional_sum(plus_dm), directional_sum(minus_dm)
+    total = plus + minus
+    dx = (100 * (plus - minus).abs() / total.where(total.gt(0))).mask(total.eq(0), 0)
+    d["adx"] = _wilder(dx, period, start=period)
     return d
 
 
 def rel_volume(d: pd.DataFrame, today, upto: dtime) -> float | None:
-    cum = {}
-    for day, g in d.groupby("day"):
-        if g.index[0].time() != dtime(9, 15) and day != today:
-            continue
-        cum[day] = g.loc[np.array(g.index.time) <= upto, "volume"].sum()
-    base = [cum[k] for k in sorted(cum) if k < today][-20:]
-    base = [b for b in base if b > 0]
-    if not base or today not in cum:
+    """Compare only sessions with all 5-minute volumes through the identical IST bar."""
+    start = dtime(9, 15)
+    if upto < start or upto > dtime(15, 25) or upto.second or upto.minute % 5:
         return None
-    return float(cum[today] / (sum(base) / len(base)))
+    if d.empty or d.index.tz is None:
+        return None
+    zone = d.index.tz
+    totals = {}
+    for day, g in d.loc[d["day"] <= today].groupby("day"):
+        if not g.index.is_unique:
+            continue
+        expected = pd.date_range(pd.Timestamp(datetime.combine(day, start), tz=zone),
+                                 pd.Timestamp(datetime.combine(day, upto), tz=zone), freq=CANDLE)
+        v = g["volume"].reindex(expected)
+        if np.isfinite(v).all() and v.ge(0).all() and v.sum() > 0:
+            totals[day] = float(v.sum())
+    base = [totals[k] for k in sorted(totals) if k < today][-20:]
+    if len(base) < 10 or today not in totals:
+        return None
+    return float(totals[today] / (sum(base) / len(base)))
 
 
 def tick(x: float) -> float:
@@ -526,7 +553,7 @@ def evaluate(sym: str, raw: pd.DataFrame, now: pd.Timestamp, sides: set[str]) ->
         return None
     last = t.iloc[-1]
     required = ["vwap", "rsi", "macd_hist", "ema9", "ema20", "ema50", "adx", "atr"]
-    if last[required].isna().any():
+    if not np.isfinite(last[required].to_numpy(dtype=float)).all() or last["atr"] <= 0:
         return None
     orb = t[t.index.time < OR_END]
     if len(orb) < 3:
@@ -656,7 +683,7 @@ def log_new(sigs: list[dict], now: pd.Timestamp, seen: set) -> None:
         if write_header:
             writer.writerow(["time_ist", "symbol", "side", "entry", "stop", "target1", "target2", "score"])
         for s in new:
-            writer.writerow([f"{now:%Y-%m-%d %H:%M}", s["sym"], s["side"], s["enter"], s["stop"],
+            writer.writerow([f"{now:%Y-%m-%d %H:%M:%S}", s["sym"], s["side"], s["enter"], s["stop"],
                              s["t1"], s["t2"], s["score"]])
             seen.add((now.date(), s["sym"], s["side"]))
 
@@ -706,8 +733,9 @@ def signal_outcome(df, day, hhmm: str, stop: float, t1: float, t2: float, upto: 
         return "No data"
     start = pd.Timestamp(f"{day.isoformat()} {hhmm}", tz=IST).ceil("5min")
     end = pd.Timestamp(datetime.combine(day, upto), tz=IST)
-    part = df[(df.index >= start) & (df.index + CANDLE <= end)]
-    if part.empty:
+    part = df[(df.index >= start) & (df.index + CANDLE <= end)].sort_index()
+    # Do not infer order across a missing bar. It could have contained a stop.
+    if part.empty or not part.index.is_unique or not pd.date_range(start, part.index[-1], freq=CANDLE).isin(part.index).all():
         return "No data"
     hit1 = False
     for _, c in part.iterrows():
@@ -729,9 +757,9 @@ def render_tracker(data: dict, now: pd.Timestamp) -> None:
     print(f"  {'STOCK':<14} {'TIME':<6} {'ENTRY':>10} {'NOW':>10} {'CHANGE':>8}  STATUS")
     print("  " + "-" * 70)
     for _, r in buys.iterrows():
-        sym, hhmm = r["symbol"], str(r["time_ist"])[11:16]
+        sym, hhmm = r["symbol"], str(r["time_ist"])[11:19]
         frame = data.get(sym)
-        done = completed(frame, now) if frame is not None else None
+        done = completed_session(frame, now) if frame is not None else None
         if done is None or done.empty:
             print(f"  {sym:<14} {hhmm:<6} {r['entry']:>10.2f} {'n/a':>10}")
             continue
@@ -867,7 +895,7 @@ def watch_candidates(data, symbols, now, bias, signals, top):
 
 
 def save_snapshot(status, signals, watches, now, candle, breadth=None, charts=None, metrics=None):
-    payload = {"status":status,"time_ist":str(now),"candle_end":str(candle) if candle is not None else None,
+    payload = {"status":status,"time_ist":str(now),"candle_end":str(candle) if candle is not None else None,"chart_time_basis":"candle_end",
                "signals":signals,"watches":watches,"breadth":breadth,"charts":charts or {}, "metrics":metrics or {}}
     write_json("market_snapshot.json", payload)
 
@@ -904,7 +932,7 @@ def persist_signal_context(sigs, now, seen):
         articles = s.get("news", {}).get("articles", [])
         items[s["sym"]] = {"news_headline": articles[0].get("title") if articles else None,
                            "news": articles,
-                           "technical": {"rvol":s["rvol"],"rsi":s["rsi"],"adx":s["adx"],"orb_high":s["breakout"]}}
+                           "technical": {"rvol":s["rvol"],"rsi":s["rsi"],"adx":s["adx"],"opening_range_high":s["breakout"]}}
     if new_buys:
         path.parent.mkdir(exist_ok=True)
         write_json(path, items)
@@ -919,7 +947,7 @@ def outcome_alerts(data, now):
         today = completed_session(frame, now)
         if has_session_gaps(today) or now - today.index[-1] - CANDLE > pd.Timedelta(minutes=MAX_FEED_AGE_MINUTES):
             continue
-        result = signal_outcome(frame, now.date(), str(row["time_ist"])[11:16], float(row["stop"]),
+        result = signal_outcome(frame, now.date(), str(row["time_ist"])[11:19], float(row["stop"]),
                                 float(row["target1"]), float(row["target2"]), min(now.time(), SESSION_END))
         for include, kind, title in (
             (result in {"Target 1 hit", "Target 2 hit", "T1 hit, then stop"}, "TARGET1", "Target 1 reached"),
@@ -968,34 +996,43 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
         return
 
     available, sessions, movers, charts = {"NIFTY": nifty}, {}, [], {}
+    in_entry = args.any_time or FIRST_ENTRY <= now.floor("min").time() <= LAST_ENTRY
+    needs_volume_baseline = in_entry and last_end.time() >= FIRST_ENTRY
+    missing_baseline = 0
     breadth = dict(up=0, down=0, flat=0, universe=len(shortlist))
     for sym in shortlist:
         raw = data.get(sym)
         if raw is None:
             continue
-        today = completed_session(raw, now)
+        # Keep every stock on the same verified Nifty closing-bar boundary.
+        today = completed_session(raw, last_end)
         prior = raw[raw.index.date < now.date()]
         if prior.empty or has_session_gaps(today) or today.index[-1] + CANDLE < last_end:
             continue
+        if needs_volume_baseline:
+            price_volume = raw.loc[raw.index + CANDLE <= last_end, ["volume"]].copy()
+            price_volume["day"] = price_volume.index.date
+            if rel_volume(price_volume, now.date(), today.index[-1].time()) is None:
+                missing_baseline += 1
+                continue
         a, z = float(prior["close"].iloc[-1]), float(today["close"].iloc[-1])
         if not np.isfinite(a) or a <= 0 or not np.isfinite(z):
             continue
         available[sym], sessions[sym] = raw, today
         breadth["up" if z > a else "down" if z < a else "flat"] += 1
         movers.append(dict(symbol=sym, change=100*(z/a-1), price=z, turnover=float((today.close*today.volume).sum())))
-    metrics.update(received=len(sessions), missing=len(shortlist)-len(sessions), completion_pct=round(100*len(sessions)/max(1,len(shortlist)),1))
+    metrics.update(received=len(sessions), missing=len(shortlist)-len(sessions), relative_volume_missing=missing_baseline, completion_pct=round(100*len(sessions)/max(1,len(shortlist)),1))
     if len(sessions)/max(1,len(shortlist)) < MIN_DATA_COVERAGE:
-        record_wait(now, f"Only {len(sessions)}/{len(shortlist)} stocks had current, complete candles.", last_end, metrics)
+        record_wait(now, f"Only {len(sessions)}/{len(shortlist)} stocks had eligible candles and volume history.", last_end, metrics)
         outcome_alerts(data, now)
         return
 
-    bias = market_bias(nifty, now, args.support or None)
-    in_entry = args.any_time or FIRST_ENTRY <= now.time().replace(tzinfo=None) <= LAST_ENTRY
+    bias = market_bias(nifty, last_end, args.support or None)
     # Never treat the 09:30 boundary itself as a confirmed 5-minute breakout.
     can_signal = in_entry and last_end.time() >= FIRST_SIGNAL and (args.any_time or now.time() >= FIRST_SIGNAL)
     sigs, all_sigs = [], []
     if can_signal:
-        bias, all_sigs = scan(available, shortlist, now, args.support or None, args.ignore_market, len(shortlist))
+        bias, all_sigs = scan(available, shortlist, last_end, args.support or None, args.ignore_market, len(shortlist))
         ranked = rank_for_publication(all_sigs, args.top)
         sigs = ranked["published"]
         featured_buys = {s["sym"] for s in ranked["featured"] if s["side"] == "BUY"}
@@ -1006,7 +1043,7 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
                 sig["checklist"] = {k: True for k in ("vwap", "ema", "orb", "rvol", "rsi", "macd", "adx", "nifty")}
                 sig["checklist"]["nifty"] = bias == "LONG"
                 frame = sessions[sig["sym"]]
-                last = add_indicators(completed(available[sig["sym"]], now)).iloc[-1]
+                last = add_indicators(completed(available[sig["sym"]], last_end)).iloc[-1]
                 sig["breakout"] = float(frame[frame.index.time < OR_END].high.max())
                 sig["rsi"] = float(last.rsi)
                 sig["current_price"] = float(last.close)
@@ -1018,13 +1055,13 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
                     sig["sector"] = SECTOR_CACHE[sig["sym"]]
         persist_signal_context(sigs, now, seen)
         log_new(sigs, now, seen)
-    all_watches = watch_candidates(available, shortlist, now, bias, all_sigs, len(shortlist)) if in_entry else []
+    all_watches = watch_candidates(available, shortlist, last_end, bias, all_sigs, len(shortlist)) if in_entry else []
     watches = all_watches
     for watch in watches[:args.top]:
         event("WATCH", now, "WATCH – near breakout", f"{watch['symbol']} is approaching its opening range. Not a BUY signal.", watch["symbol"])
     selected = {x["sym"] for x in sigs} | {x["symbol"] for x in watches} | set(read_buys(now.date()).get("symbol", []))
     for sym in selected.intersection(sessions):
-        charts[sym] = [{"time":str(t),"price":float(v)} for t,v in sessions[sym]["close"].items() if np.isfinite(v)]
+        charts[sym] = [{"time":str(t + CANDLE),"price":float(v)} for t,v in sessions[sym]["close"].items() if np.isfinite(v)]
     classification = {s["sym"] for s in all_sigs} | {w["symbol"] for w in all_watches}
     buys = sum(x["side"] == "BUY" for x in all_sigs)
     status = ("BUY" if buys else "DO NOT BUY") if can_signal else "WAIT"

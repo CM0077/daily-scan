@@ -124,8 +124,7 @@ def evaluate(symbol: str, frame: pd.DataFrame, day: date, holidays: set[str], bi
     rvol = float(row["volume"] / prev["volume"].mean())
     ema20, ema50, ema200 = [float(frame["close"].ewm(span=n, adjust=False).mean().iloc[-1])
                              for n in (20, 50, 200)]
-    # Wilder RSI is undefined in the source helper when there were no losses at all.
-    # Such bars are overbought/unconfirmed, never silently promoted to BUY.
+    # Zero-loss sequences report RSI 100 and still fail the BUY range.
     if not all(map(math.isfinite, (atr, adx, macd, hist_before, rvol))) or atr <= 0:
         return "missing", {}
     valid_rsi = math.isfinite(rsi)
@@ -238,6 +237,8 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
     benchmark = validate(benchmark_ohlcv, day, benchmark=True)
     bias = market_bias(benchmark, day, holidays)
     signals, watches, charts, daily_moves = [], [], {}, []
+    chart_days = trading_days(day - timedelta(days=120), day, holidays)[-60:]
+    price_history = {"sessions":[d.isoformat() for d in chart_days],"close":{}}
     rejected = 0
     missing, scored = [], {}
     for sym in shortlist:
@@ -254,6 +255,11 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
         else:
             rejected += 1
         close = frame["close"]
+        indexed = {stamp.date():float(value) for stamp,value in close.items()}
+        price_history["close"][sym] = [
+            round(indexed[d], 2) if d in indexed and math.isfinite(indexed[d]) else None
+            for d in chart_days
+        ]
         daily_moves.append((sym, float((close.iloc[-1] / close.iloc[-2] - 1) * 100)))
         if state in ("buy", "watch"):
             charts[sym] = [{"time": i.date().isoformat(), "price": round(float(v), 2)}
@@ -270,6 +276,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
     gate_reason = reason
     if reason:
         signals, watches, charts = [], [], {}
+        price_history["close"] = {}
         status = "WAIT"
     else:
         status = "BUY" if signals else "WATCH" if watches else "DO NOT BUY"
@@ -286,6 +293,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
         "status": status, "data_source": "Yahoo Finance daily OHLCV; weekly values aggregate completed daily bars.",
         "universe_source": source, "signals": signals, "watches": watches, "charts": charts,
         "lookup": delivery_lookup(universe, scored, turnover_by_symbol or {}, company_names or {}, gate_reason),
+        "price_history": price_history,
         "breadth": {"advances": adv, "declines": dec, "unchanged": flat, "sample": len(daily_moves),
                     "scope": "Evaluated delivery shortlist", "advance": adv, "decline": dec, "flat": flat},
         "metrics": {"bias": bias, "buy_count": len(signals), "watch_count": len(watches),
@@ -297,15 +305,34 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
     }
 
 
+def headline_mentions_company(title: str, symbol: str, name: str) -> bool:
+    """Do not list generic Yahoo feed stories under an unrelated stock."""
+    words = re.findall(r"[A-Z0-9]+", title.upper())
+    symbol = symbol.upper()
+    if len(symbol) >= 3 and re.search(rf"(?<![A-Z0-9]){re.escape(symbol)}(?![A-Z0-9])", title.upper()):
+        return True
+    brand = [w for w in re.findall(r"[A-Z0-9]+", name.upper())
+             if w not in {"LTD", "LIMITED", "INDIA", "COMPANY", "CORPORATION", "INC"}][:2]
+    if len(brand) == 1:
+        return len(brand[0]) >= 5 and brand[0] in words
+    if len(brand) != 2:
+        return False
+    for x, y in zip(words, words[1:]):
+        if x == brand[0] and (y == brand[1] or (len(y) >= 4 and brand[1].startswith(y))):
+            return True
+    return False
+
+
 def add_news(snapshot: dict, now: pd.Timestamp) -> None:
     """Decorate up to five live BUY rows; headlines are never a signal input."""
     if snapshot.get("replay") or snapshot.get("status") != "BUY":
         return
+    names = {row["symbol"]:row.get("name","") for row in snapshot.get("lookup",[])}
     for signal in snapshot["signals"][:NEWS_LIMIT]:
         try:
             supplied = scr.get_stock_news(signal["sym"])
             articles = []
-            for item in supplied.get("articles", [])[:2]:
+            for item in supplied.get("articles", [])[:5]:
                 try:
                     stamp = pd.Timestamp(datetime.strptime(item["published"], "%d %b %Y, %H:%M IST"), tz=scr.IST)
                 except (TypeError, KeyError, ValueError):
@@ -313,11 +340,13 @@ def add_news(snapshot: dict, now: pd.Timestamp) -> None:
                 if not now - timedelta(days=7) <= stamp <= now:
                     continue
                 title = str(item.get("title", "")).strip()[:250]
-                if title:
+                if title and headline_mentions_company(title, signal["sym"], names.get(signal["sym"], "")):
                     href = str(item.get("link", ""))
                     articles.append({"title": title, "published": item["published"],
                                      "publisher": str(item.get("publisher") or "Yahoo Finance source")[:80],
                                      "link": href if href.startswith("https://") else ""})
+                    if len(articles) == 2:
+                        break
             status = "available" if articles else "error" if supplied.get("status") == "error" else "none"
             signal["news"] = {"status": status, "articles": articles}
             if articles:

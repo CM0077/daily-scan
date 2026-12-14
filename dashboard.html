@@ -109,7 +109,13 @@ summary{font-size:.9rem;font-weight:650}summary .badge{margin-left:6px}
 .checklist{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.3rem 1rem;padding:0;list-style:none}
 .checklist li{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--border);padding:.4rem 0}
 .checks-heading{margin-top:.5rem}
-.chart{width:100%;max-width:680px;height:124px;display:block}
+.price-figure{margin:.65rem 0;max-width:680px;min-width:0}
+.price-figure figcaption{font-size:.77rem;color:var(--muted);margin:0 0 .15rem}
+.chart{width:100%;max-width:680px;height:auto;aspect-ratio:600/112;display:block}
+.chart-point{fill:var(--green)}
+.chart-grid{stroke:var(--border);stroke-width:1;vector-effect:non-scaling-stroke}
+.chart-axis{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:.7rem}
+
 .chart polyline{fill:none;stroke:var(--green);stroke-width:2;vector-effect:non-scaling-stroke}
 .stack{display:grid;gap:.5rem}
 .rowline{padding:.36rem 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
@@ -399,7 +405,49 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
 }
 const checkLabels={vwap:'VWAP confirmation',ema:'EMA 9/20/50 alignment',orb:'Opening-range breakout',rvol:'Relative volume threshold',rsi:'RSI within required range',macd:'MACD momentum',adx:'ADX strength threshold',nifty:'Nifty trend confirmation'};
 const dailyChecks={liquidity:'Average daily traded value',ema_trend:'Daily EMA 20 / 50 / 200 trend',weekly_trend:'Weekly trend confirmation',benchmark:'Nifty daily trend',rsi:'Daily RSI in range',macd:'Daily MACD momentum',adx:'Daily ADX strength',rvol:'Daily relative volume',breakout:'20-session resistance breakout',atr_extension:'Breakout extension within ATR'};
-function chart(points){const valid=list(points).filter(p=>isNum(p.price));if(valid.length<2)return null;const width=600,height=112,prices=valid.map(p=>Number(p.price)),lo=Math.min(...prices),hi=Math.max(...prices);const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 600 112');svg.setAttribute('class','chart');svg.setAttribute('role','img');svg.setAttribute('aria-label',isDelivery()?'Completed daily candle closing prices':'Completed 5-minute candle closing prices');const line=document.createElementNS(svg.namespaceURI,'polyline');line.setAttribute('points',prices.map((p,i)=>[5+i*(width-10)/(prices.length-1),hi===lo?height/2:height-5-(height-10)*(p-lo)/(hi-lo)].join(',')).join(' '));svg.append(line);return svg}
+function closingChart(snapshot,symbol,strategy){
+ const daily=strategy==='delivery',store=obj(snapshot.price_history);
+ const data=list(obj(store.close)[symbol]),sessions=list(store.sessions);
+ const compact=daily&&data.length>0&&data.length===sessions.length;
+ const inputs=compact?sessions.map((time,i)=>({time,price:data[i]})):list(obj(snapshot.charts)[symbol]);
+ const labels=new Map();
+ for(const point of inputs){
+  let t=daily?Date.parse(String(point.time||'').slice(0,10)+'T00:00:00Z'):timestamp(point.time);
+  if(!daily&&snapshot.chart_time_basis!=='candle_end')t+=300000;
+  if(Number.isFinite(t))labels.set(t,isNum(point.price)&&Number(point.price)>0?Number(point.price):null);
+ }
+ const observations=[...labels.entries()].sort((a,b)=>a[0]-b[0]),valid=observations.filter(x=>x[1]!==null);
+ if(valid.length<2)return null;
+ const [first]=valid[0],[last,lastPrice]=valid.at(-1),values=valid.map(x=>x[1]);
+ const lo=Math.min(...values),hi=Math.max(...values),width=600,height=112;
+ const format=new Intl.DateTimeFormat('en-GB',daily?{day:'numeric',month:'short',timeZone:'UTC'}:{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Kolkata'});
+ const axis=t=>format.format(new Date(t));
+ const figure=el('figure',null,'price-figure');
+ figure.append(el('figcaption',(daily?'Completed daily closes':'Completed 5-minute closes')+' · Last '+money(lastPrice)+' · Range '+money(lo)+'–'+money(hi)));
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 600 112');svg.setAttribute('class','chart');svg.setAttribute('role','img');
+ svg.setAttribute('aria-label',daily?'Completed daily candle closing prices':'Completed 5-minute candle closing prices');
+ const description=document.createElementNS(ns,'desc');description.textContent='From '+axis(first)+' to '+axis(last)+'. Last completed close '+money(lastPrice)+'.';svg.append(description);
+ for(const y of [7,56,105]){const g=document.createElementNS(ns,'line');g.setAttribute('x1','5');g.setAttribute('x2','595');g.setAttribute('y1',y);g.setAttribute('y2',y);g.setAttribute('class','chart-grid');svg.append(g)}
+ let segment=[],previous=null;
+ const flush=()=>{
+  if(segment.length>1){const line=document.createElementNS(ns,'polyline');line.setAttribute('points',segment.join(' '));svg.append(line)}
+  else if(segment.length===1){const [x,y]=segment[0].split(',');const dot=document.createElementNS(ns,'circle');dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r','2.5');dot.setAttribute('class','chart-point');svg.append(dot)}
+  segment=[];
+ };
+ const ordinal=new Map(observations.map(([t],i)=>[t,i]));
+ for(const [t,v] of observations){
+  if(v===null){flush();previous=null;continue}
+  if(!daily&&previous!==null&&t-previous!==300000)flush();
+  const fraction=daily?(ordinal.get(t)-ordinal.get(first))/(ordinal.get(last)-ordinal.get(first)):(t-first)/(last-first);
+  segment.push((5+fraction*(width-10))+','+(hi===lo?height/2:height-7-(v-lo)*(height-14)/(hi-lo)));
+  previous=t;
+ }
+ flush();
+ const headings=el('div',null,'chart-axis');headings.append(el('span',axis(first)+(daily?'':' IST')),el('span',axis(last)+(daily?'':' IST')));
+ figure.append(svg,headings);
+ return figure;
+}
 function articleNode(a,symbol){const n=el('p',null,'rowline');if(symbol)n.append(el('strong',symbol+' · '));n.append(safeLink(a.title||'Headline',a.link),el('small',' · '+(a.publisher||'Source not supplied')+(a.published?' · '+a.published:'')));return n}
 let lookupChoice='';
 const lookupParts=s=>String(s||'').normalize('NFKD').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
@@ -469,7 +517,7 @@ function drawDeliveryLookup(d,c){
   }
   card.append(details);
  }
- const plotted=chart(obj(c.snap.charts)[row.symbol]);if(plotted)card.append(plotted);
+ const plotted=closingChart(c.snap,row.symbol,"delivery");if(plotted)card.append(plotted);
  card.append(growwLink(row));
  set('deliveryLookupResult',[card]);
 }
@@ -492,7 +540,7 @@ function drawStock(d,c){
  const checks=obj(sig.checklist), ul=el('ul',null,'checklist');for(const [k,label] of Object.entries(isDelivery()?dailyChecks:checkLabels)){const state=checks[k], item=el('li');item.append(el('span',label),b(state===true||state==='PASS'?'PASS':state===false||state==='FAIL'?'FAIL':'Not recorded',state===true||state==='PASS'?'good':state===false||state==='FAIL'?'bad':'neutral'));ul.append(item)}
  const sec=obj(sig.sector), sector=sec.name??(typeof sig.sector==='string'?sig.sector:'Not recorded'), sectorChange=obj(obj(d.indices)[sec.index_key]).session_change??sig.sector_change;
  det.append(el('h3','Technical conditions at the scan'),ul,el('p','Relative volume: '+num(sig.rvol??(watch&&!isDelivery()?sig.score:null),2)+' · ADX: '+num(sig.adx,1)+' · RSI: '+num(sig.rsi,1)+' · Sector: '+sector+' · Sector index proxy: '+pct(sectorChange),'muted'));
- const cv=chart(points);if(cv)det.append(cv,el('small','Completed candles · '+(isDelivery()?String(points.at(-1)?.time??points.at(-1)?.date??'').slice(0,10):timestr(points.at(-1)?.time))));
+ const cv=closingChart(c.snap,r.symbol,'intraday');if(cv)det.append(cv);
  if(articles.length)det.append(...articles.slice(0,5).map(a=>articleNode(a)));else if(isDelivery()&&sig.news_headline)det.append(el('p',sig.news_headline,'muted'));
  det.append(growwLink({...r,groww_url:sig.groww_url??r.groww_url}));
  cards.push(det)}

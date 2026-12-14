@@ -15,7 +15,8 @@ from dispatch_alerts import deliver
 
 
 def frame(missing=None):
-    times = list(pd.date_range("2026-12-11 09:15", periods=5, freq="5min", tz=scanner.IST))
+    times = [stamp for day in pd.bdate_range(end="2026-12-11", periods=12)
+             for stamp in pd.date_range(day.strftime("%Y-%m-%d")+" 09:15", periods=5, freq="5min", tz=scanner.IST)]
     times += list(pd.date_range("2026-12-14 09:15", periods=5, freq="5min", tz=scanner.IST))
     if missing:
         times = [x for x in times if str(x.time()) != missing]
@@ -63,6 +64,19 @@ class OperationsTests(TestCase):
         self.assertEqual(snap["status"], "DO NOT BUY")
         self.assertEqual(snap["metrics"]["rejected_count"], 2)
         self.assertEqual(snap["metrics"]["completion_pct"], 100.0)
+
+    def test_scan_uses_common_verified_benchmark_end(self):
+        benchmark = frame().iloc[:-1]  # Last Nifty close 09:35; ABC also has the 09:40 close.
+        snap, scan = self.run_scan("09:41:00", {"NIFTY":benchmark,"ABC":frame()})
+        self.assertEqual(scan.call_args.args[2], pd.Timestamp("2026-12-14 09:35", tz=scanner.IST))
+        self.assertEqual(snap["candle_end"], "2026-12-14 09:35:00+05:30")
+
+    def test_inadequate_matched_volume_is_wait(self):
+        stocks = frame().iloc[-10:]  # Just one prior session.
+        snap, scan = self.run_scan("09:35:00", {"NIFTY":frame(),"ABC":stocks})
+        scan.assert_not_called()
+        self.assertEqual(snap["status"],"WAIT")
+        self.assertEqual(snap["metrics"]["relative_volume_missing"],1)
 
     def test_alerts_retries_and_dedupes_per_channel(self):
         n = pd.Timestamp("2026-12-14 09:30:00", tz=scanner.IST)
