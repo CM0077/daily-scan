@@ -1,10 +1,10 @@
 # Runs the NSE screener in GitHub's cloud every weekday. Your PC is not needed.
-# 09:25 IST start (03:55 UTC) -> scans from 09:30 -> stops 15:15 -> PDF report.
+# 09:15 IST start (03:45 UTC) gives the full-universe preparation a head start; first breakout check is after the 09:30 candle closes. Runs through 15:30 for the closing PDF.
 name: NSE intraday screener
 
 on:
   schedule:
-    - cron: "55 3 * * 1-5"
+    - cron: "45 3 * * 1-5"
   workflow_dispatch:          # lets you start it by hand from the Actions tab
 
 concurrency:
@@ -33,8 +33,43 @@ jobs:
       - name: Install packages
         run: pip install -r requirements.txt
 
-      - name: Live screener (09:30 to 15:15 IST)
-        run: python nse_live_screener.py --cloud
+      - name: Morning and afternoon entry scans
+        timeout-minutes: 325
+        run: python nse_live_screener.py --cloud --end 14:35
+      - name: Preserve signal history
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: signal-history
+          path: |
+            signals_log.csv
+            backups/
+            market_snapshot.json
+          if-no-files-found: warn
+  closing:
+    needs: screener
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TZ: Asia/Kolkata
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: signal-history
+      - name: Track through closing session
+        run: python nse_live_screener.py --cloud --end 15:30
+      - name: Wait for closing data
+        if: always()
+        run: |
+          python -c "import time; from datetime import datetime; from zoneinfo import ZoneInfo; n=datetime.now(ZoneInfo('Asia/Kolkata')); time.sleep(max(0,(n.replace(hour=15,minute=35,second=0,microsecond=0)-n).total_seconds()))"
 
       - name: Build PDF report
         if: always()
@@ -48,11 +83,21 @@ jobs:
           path: reports/*.pdf
           if-no-files-found: warn
 
+      - name: Export browser dashboard
+        if: always()
+        run: python dashboard.py --export
+      - name: Downloadable dashboard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-site
+          path: site/
       - name: Save signals and report in the repo
         if: always()
         run: |
           git config user.name "screener-bot"
           git config user.email "screener-bot@users.noreply.github.com"
-          git add signals_log.csv reports
+          git add -A -- signals_log.csv reports
+          for p in backups market_snapshot.json site; do if [ -e "$p" ]; then git add -f "$p"; fi; done
           git commit -m "Signals and report $(date +%F)" || echo "Nothing to commit"
           git push || echo "Push skipped"

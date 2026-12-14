@@ -11,7 +11,7 @@ Default workflow:
   4) Apply Nifty + stock filters and show up to 10 highest-scoring setups.
   5) Fetch one concise Yahoo news headline for each BUY candidate.
 
-Cloud mode (--cloud): scans every 5 minutes from 09:30 and stops at 15:15 IST; report.py then builds the PDF.
+Cloud mode (--cloud): scans every 5 minutes from the 09:30 entry window and stops at 15:30 IST; report.py then builds the PDF.
 
 Console output is intentionally kept simple: GREEN = BUY, RED = NO TRADE,
 YELLOW = WAIT because market data is unavailable or incomplete.
@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
+import shutil
 import io
 import logging
 import os
@@ -52,7 +54,7 @@ MAX_EXTENSION_ATR = 1.0
 OR_END = dtime(9, 30)
 FIRST_ENTRY, LAST_ENTRY = dtime(9, 30), dtime(14, 30)
 FIRST_SIGNAL = dtime(9, 35)   # earliest scan that can fire: the 9:15-9:30 range must close first, then a candle must break it
-SESSION_END = dtime(15, 15)   # cloud run stops here; the PDF report is built right after
+SESSION_END = dtime(15, 30)   # cloud run stops here; the PDF report is built right after
 SKIP_SYMBOLS = {"GUJVICTORY", "TANFACIND"}   # Yahoo has no data for these (see yahoo_download.log)
 CANDLE = pd.Timedelta(minutes=5)
 
@@ -550,7 +552,7 @@ def scan(data: dict[str, pd.DataFrame], symbols: list[str], now: pd.Timestamp,
 
 
 def render(bias: str, sigs: list[dict], now: pd.Timestamp, label: str,
-           max_loss: float, news_enabled: bool = True) -> None:
+           news_enabled: bool = True) -> None:
     """Render a compact dashboard that is easy to read in Windows Command Prompt."""
     print("\n" + "=" * 88)
     print(f"NSE INTRADAY SCREENER  |  {now:%a %d %b %Y, %H:%M} IST")
@@ -570,16 +572,16 @@ def render(bias: str, sigs: list[dict], now: pd.Timestamp, label: str,
     elif sell_sigs:
         print(colour("  RED  |  NO BUY SETUP — SHORT SETUPS ONLY", RED))
     print("\n  TOP OPPORTUNITIES  (ranked by volume and trend strength)")
-    header = f"  {'#':<3} {'STOCK':<14} {'SIDE':<6} {'ENTRY':>11} {'STOP':>11} {'TARGET 1':>11} {'TARGET 2':>11} {'QTY':>6}"
+    header = f"  {'#':<3} {'STOCK':<14} {'SIDE':<6} {'ENTRY':>11} {'STOP':>11} {'TARGET 1':>11} {'TARGET 2':>11}"
     print(header)
     print("  " + "-" * 84)
 
     for rank, signal in enumerate(sigs, start=1):
         side = signal["side"]
-        qty = int(max_loss // abs(signal["enter"] - signal["stop"])) if max_loss and signal["enter"] != signal["stop"] else "-"
+
         row = (f"  {rank:<3} {signal['sym']:<14} {side:<6} "
                f"{signal['enter']:>11.2f} {signal['stop']:>11.2f} "
-               f"{signal['t1']:>11.2f} {signal['t2']:>11.2f} {str(qty):>6}")
+               f"{signal['t1']:>11.2f} {signal['t2']:>11.2f}")
         print(colour(row, GREEN if side == "BUY" else RED))
 
     # Keep news brief: at most one headline per BUY candidate.
@@ -617,6 +619,11 @@ def log_new(sigs: list[dict], now: pd.Timestamp, seen: set) -> None:
     if not new:
         return
     write_header = not os.path.exists(LOG_FILE)
+    if not write_header:
+        backup = Path("backups") / f"signals_{now:%Y-%m-%d}.csv"
+        backup.parent.mkdir(exist_ok=True)
+        if not backup.exists():
+            shutil.copy2(LOG_FILE, backup)
     with open(LOG_FILE, "a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         if write_header:
@@ -760,7 +767,44 @@ def run_yahoo(args) -> None:
         sleep_to_next_candle()
 
 
+def watch_candidates(data, symbols, now, bias, signals, top):
+    """Near-breakout candidates, never actionable BUY signals."""
+    if bias != "LONG":
+        return []
+    excluded = {s["sym"] for s in signals}
+    rows = []
+    for sym in symbols:
+        if sym in excluded or sym not in data:
+            continue
+        try:
+            d = add_indicators(completed(data[sym], now))
+            t = d[d["day"] == now.date()]
+            if len(t) < 3 or now - (t.index[-1] + CANDLE) > pd.Timedelta(minutes=MAX_FEED_AGE_MINUTES):
+                continue
+            orb = t[t.index.time < OR_END]
+            if len(orb) < 3:
+                continue
+            last = t.iloc[-1]
+            px, high = float(last["close"]), float(orb["high"].max())
+            rv = rel_volume(d, now.date(), last.name.time())
+            if rv is not None and rv >= MIN_RVOL and px > last["vwap"] and last["ema9"] > last["ema20"] > last["ema50"] and 0 <= high-px <= last["atr"]:
+                rows.append({"symbol":sym,"price":px,"breakout":high,"score":float(rv)})
+        except Exception:
+            continue
+    return sorted(rows,key=lambda x:x["score"],reverse=True)[:top]
+
+
+def save_snapshot(status, signals, watches, now, candle):
+    payload = {"status":status,"time_ist":str(now),"candle_end":str(candle) if candle is not None else None,
+               "signals":signals,"watches":watches}
+    tmp = Path("market_snapshot.tmp")
+    tmp.write_text(json.dumps(payload, default=float, allow_nan=False),encoding="utf-8")
+    tmp.replace("market_snapshot.json")
+
+
 def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
+    if not target_day:
+        save_snapshot("WAIT", [], [], pd.Timestamp.now(tz=IST), None)
     data, intraday_ok = fetch_intraday_yahoo(shortlist)
     now = (pd.Timestamp(datetime.combine(target_day, dtime(14, 30)), tz=IST)
            if target_day else pd.Timestamp.now(tz=IST))
@@ -800,11 +844,15 @@ def run_pass(args, shortlist: list[str], target_day, seen: set) -> None:
     else:
         bias, sigs = scan(data, shortlist, now, args.support or None, args.ignore_market, args.top)
         if target_day:
-            render(bias, sigs, now, f"HISTORICAL SNAPSHOT ({target_day.isoformat()}) — RESEARCH ONLY", args.max_loss, news_enabled=False)
+            render(bias, sigs, now, f"HISTORICAL SNAPSHOT ({target_day.isoformat()}) — RESEARCH ONLY", news_enabled=False)
             print("\n  Historical 14:30 snapshot only; this is not a full intraday replay or a verified backtest.")
         else:
-            render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY", args.max_loss)
+            render(bias, sigs, now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
             log_new(sigs, now, seen)
+            watches = watch_candidates(data, shortlist, now, bias, sigs, args.top)
+            save_snapshot("BUY" if any(x["side"] == "BUY" for x in sigs) else "DO NOT BUY", sigs, watches, now, last_end)
+            for w in watches:
+                print(colour(f"  WATCH | {w['symbol']} | {w['price']:.2f} | Near opening-range high", YELLOW))
     if not target_day:
         render_tracker(data, now)
 
@@ -814,7 +862,7 @@ def run_demo(args) -> None:
     nifty = data.get("NIFTY")
     now = nifty.index[-1] + CANDLE if nifty is not None else pd.Timestamp.now(tz=IST)
     bias, sigs = scan(data, DEMO_UNIVERSE, now, None, args.ignore_market, args.top)
-    render(bias, sigs, now, "DEMO DATA, NOT REAL", args.max_loss, news_enabled=False)
+    render(bias, sigs, now, "DEMO DATA, NOT REAL", news_enabled=False)
     print("\nDEMO TEST ONLY — sample prices, not real market data.")
 
 
@@ -822,7 +870,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Broad-universe NSE intraday screener (Yahoo data; Groww manual execution only).")
     parser.add_argument("--source", choices=["yahoo", "demo"], default="yahoo")
     parser.add_argument("--watch", action="store_true", help="repeat scans after each 5-minute candle (may trigger Yahoo rate limits)")
-    parser.add_argument("--max-loss", type=float, default=0, help="hypothetical rupee risk per trade; displays approximate quantity")
     parser.add_argument("--support", type=float, default=0, help="optional Nifty support; 0 disables the hardcoded level check")
     parser.add_argument("--top", type=int, default=10, help="number of highest-ranked qualifying setups to display (default 10)")
     parser.add_argument("--date", help="historical Yahoo snapshot date (YYYY-MM-DD), within the recent 28 days; research only")
@@ -830,8 +877,8 @@ def main() -> None:
                         help=f"maximum liquid symbols to scan on 5-minute candles (default {DEFAULT_INTRADAY_SHORTLIST})")
     parser.add_argument("--min-turnover-cr", type=float, default=MIN_AVG_TURNOVER_CRORE,
                         help="minimum 20-session average daily traded value in crore rupees (default 2)")
-    parser.add_argument("--end", help="stop watching at this IST time (HH:MM), e.g. 15:15")
-    parser.add_argument("--cloud", action="store_true", help="unattended cloud run: --watch, stop at 15:15 IST")
+    parser.add_argument("--end", help="stop watching at this IST time (HH:MM), e.g. 15:30")
+    parser.add_argument("--cloud", action="store_true", help="unattended cloud run: --watch, stop at 15:30 IST")
     parser.add_argument("--any-time", action="store_true", help="ignore the 09:30-14:30 entry-time rule; does not create out-of-hours data")
     parser.add_argument("--ignore-market", action="store_true", help="allow both sides when Nifty bias is neutral/unknown")
     parser.add_argument("--use-cached-universe", action="store_true", help="do not refresh the NSE EQ symbol list")
