@@ -86,7 +86,7 @@ test('owner issues a random single-use PIN only for an existing username',async(
  const f=fixture();
  const owner=Buffer.alloc(32,99).toString('base64url');
  const env={...f.env,ACCESS_KEY:undefined,ENABLE_PIN_ACCOUNTS:'yes',OWNER_TOKEN:owner,ACCESS_DB:{
-  prepare(sql){return {bind(...params){return {first:async()=>db.prepare(sql.replace(/\?\d+/g,'?')).get(...params)??null};}};}
+  prepare(sql){return {bind(...params){return {first:async()=>db.prepare(sql.replace(/\?\d+/g,'?')).get(...params)??null,run:async()=>db.prepare(sql.replace(/\?\d+/g,'?')).run(...params)};}};}
  }};
  const app=createApp({limit:async()=>true});
  const req=(p,opts={})=>app.fetch(new Request(origin+p,opts),env);
@@ -103,15 +103,37 @@ test('owner issues a random single-use PIN only for an existing username',async(
  assert.notEqual(row.pin_digest,pin);
  assert.equal((await enter('viewer_one','1000001')).status,403);
  const login=await enter('viewer_one',pin); assert.equal(login.status,303);
+ assert.match(login.headers.get('Set-Cookie'),/Max-Age=2592000/);
  const cookie=login.headers.get('Set-Cookie').split(';')[0];
  assert.equal((await enter('viewer_one',pin)).status,403);
  assert.equal((await req('/snapshot.json',{headers:{Cookie:cookie}})).status,200);
- assert.equal((await issue('viewer_one')).status,200);
+ assert.equal((await req('/logout',{method:'POST',headers:{Origin:'https://other.example.test',Cookie:cookie}})).status,403);
+ const loggedOut=await req('/logout',{method:'POST',headers:{Origin:origin,Cookie:cookie}});
+ assert.equal(loggedOut.status,303);
+ assert.match(loggedOut.headers.get('Set-Cookie'),/Max-Age=0/);
  assert.equal((await req('/snapshot.json',{headers:{Cookie:cookie}})).status,401);
+ assert.equal((await issue('viewer_one')).status,200);
  const next=await (await issue('viewer_one')).json(), wrong=next.pin==='0000'?'0001':'0000';
  for(let i=0;i<5;i++)assert.equal((await enter('viewer_one',wrong)).status,403);
  assert.equal((await enter('viewer_one',next.pin)).status,403);
  const fresh=await (await issue('viewer_one')).json();
  db.exec("UPDATE access_users SET pin_expires=0");
  assert.equal((await enter('viewer_one',fresh.pin)).status,403);
+});
+
+test('the signed-in news route follows the existing public editorial feed, with a private cached copy as fallback',async()=>{
+ const f=fixture();
+ let count=0, broken=false;
+ const app=createApp({newsFetch:async (url,opts)=>{
+   count++;
+   assert.equal(url,'https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/market-impact-feed/docs/market-impact.json');
+   assert.equal(opts.redirect,'error');assert.equal(opts.headers,undefined);
+   return broken?new Response(null,{status:503}):Response.json({version:1,checked_at:'2026-12-16T01:30:00+05:30',items:[]});
+ }});
+ const hit=cookie=>app.fetch(new Request(origin+'/market-impact.json',{headers:cookie?{Cookie:cookie}:{}}),f.env);
+ assert.equal((await hit()).status,401);assert.equal(count,0);
+ const cookie=(await f.enter()).split(';')[0];
+ assert.equal((await (await hit(cookie)).json()).version,1);
+ broken=true;
+ assert.equal(await (await hit(cookie)).text(),'NEWS');
 });
