@@ -4,7 +4,7 @@ const REF = "professional-upgrade";
 const API = "https://api.github.com/repos/" + REPO + "/actions";
 const WORKFLOW = "/workflows/screener.yml";
 const HOLIDAYS = "https://raw.githubusercontent.com/" + REPO + "/refs/heads/" + REF + "/exchange_holidays.json";
-const CRON = "42 3 * * 1-5"; // 09:12 IST; primary remains 09:05.
+const CRON = "42 3 * * MON-FRI"; // 09:12 IST; primary remains 09:05.
 const offset = 330 * 60 * 1000;
 const failed = new Set(["failure", "startup_failure", "timed_out", "cancelled", "action_required", "stale"]);
 
@@ -25,7 +25,7 @@ async function request(fetcher, url, label, init = {}) {
 }
 
 export async function decide(event, env, fetcher = fetch, clock = () => new Date()) {
-  if (event.cron !== CRON) return { result: "unexpected_trigger" };
+  if (![CRON, "42 3 * * 2-6"].includes(event.cron?.trim().toUpperCase())) return { result: "unexpected_trigger" };
   const scheduled = session(new Date(event.scheduledTime));
   const current = session(clock());
   const goodWindow = () => {

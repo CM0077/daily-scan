@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { decide } from "./worker.mjs";
 
 const time = Date.parse("2026-12-16T09:12:00+05:30");
-const event = { cron: "42 3 * * 1-5", scheduledTime: time };
+const event = { cron: "42 3 * * MON-FRI", scheduledTime: time };
 const env = { NSE_GITHUB_TOKEN: "not-a-real-token" };
 const run = (extra = {}) => ({
   id: 12, head_branch: "professional-upgrade", event: "schedule",
