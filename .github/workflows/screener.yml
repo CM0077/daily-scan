@@ -56,7 +56,7 @@ jobs:
     permissions:
       contents: read
     env:
-      DAILY_SCAN_PRIVATE_ORIGIN: https://daily-scan-private-portal.christojohnmathew01.workers.dev
+      DAILY_SCAN_PRIVATE_ORIGIN: https://scan-k7m4q9.pages.dev
       DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
       TZ: Asia/Kolkata
       PYTHONUNBUFFERED: "1"
@@ -130,7 +130,7 @@ jobs:
     permissions:
       contents: read
     env:
-      DAILY_SCAN_PRIVATE_ORIGIN: https://daily-scan-private-portal.christojohnmathew01.workers.dev
+      DAILY_SCAN_PRIVATE_ORIGIN: https://scan-k7m4q9.pages.dev
       DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
       TZ: Asia/Kolkata
       PYTHONUNBUFFERED: "1"
@@ -250,7 +250,7 @@ jobs:
     permissions:
       contents: read
     env:
-      DAILY_SCAN_PRIVATE_ORIGIN: https://daily-scan-private-portal.christojohnmathew01.workers.dev
+      DAILY_SCAN_PRIVATE_ORIGIN: https://scan-k7m4q9.pages.dev
       DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
       TZ: Asia/Kolkata
       PYTHONUNBUFFERED: "1"
