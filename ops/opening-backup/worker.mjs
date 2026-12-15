@@ -19,7 +19,7 @@ function session(date) {
 
 async function request(fetcher, url, label, init = {}) {
   // Never follow a redirect while sending a credential.
-  const res = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(7500) });
+  const res = await fetcher(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(7500) });
   if (!res.ok) throw new Error(label + " returned HTTP " + res.status);
   return res;
 }
@@ -41,7 +41,7 @@ export async function decide(event, env, fetcher = fetch, clock = () => new Date
   if (Object.hasOwn(holidays, day)) return { result: "market_holiday", day };
   if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
 
-  const headers = { Accept: "application/vnd.github+json", Authorization: "Bearer " + env.NSE_GITHUB_TOKEN };
+  const headers = { "User-Agent": "nse-opening-backup/1.0", Accept: "application/vnd.github+json", Authorization: "Bearer " + env.NSE_GITHUB_TOKEN };
   const since = new Date(day + "T08:45:00+05:30").toISOString();
   const query = new URLSearchParams({ branch: REF, created: ">=" + since, per_page: "50" });
   const options = { headers, cache: "no-store" };
