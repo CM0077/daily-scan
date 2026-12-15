@@ -298,9 +298,9 @@ main{padding-top:8px;padding-bottom:14px}
   </div>
   <aside id="marketImpact" class="impact-panel" aria-labelledby="marketImpactTitle">
     <h2 id="marketImpactTitle">Market-moving news</h2>
-    <p id="impactChecked" class="muted">Loading the daily brief…</p>
+    <p id="impactChecked" class="muted">Checking for major news…</p>
     <div id="impactStories"></div>
-    <p id="impactNote" class="muted">Major events only. Possible sector effects, not trading signals.</p>
+    <p id="impactNote" class="muted">Major events only. Checks are scheduled; breaking news may be delayed.</p>
     <details id="sessionGuide">
       <summary>Session guide · IST</summary>
       <ol>
@@ -942,7 +942,7 @@ function drawDeliveryHitRate(){
   delta.textContent=(change>0?'+':'')+num(change,1)+' pp overall';
  }
 }
-const impactCategories={CRUDE:'Crude oil',TRADE:'Trade & tariffs',INDIA_TAX:'India tax',RBI:'RBI rates',FED:'US Fed rates',INFLATION:'Inflation'};
+const impactCategories={CRUDE:'Crude oil',TRADE:'Trade & tariffs',INDIA_TAX:'India tax',RBI:'RBI rates',FED:'US Fed rates',INFLATION:'Inflation',FX:'Rupee & currencies',GLOBAL:'Global risks',INDIA_POLICY:'India policy & markets'};
 const impactStatuses={confirmed:'Confirmed',announced:'Announced',proposed:'Proposal',in_force:'In force',market_move:'Market move'};
 const impactFeed='https://raw.githubusercontent.com/CM0077/nse-screener/refs/heads/market-impact-feed/docs/market-impact.json';
 const impactTime=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -952,7 +952,7 @@ function impactStamp(x){if(typeof x!=='string')return null;const ms=Date.parse(x
 function impactDate(ms){return impactTime.format(new Date(ms))+' IST'}
 function drawImpact(){
  if(!impactEdition){
-  plain('impactChecked',impactFailed?'Daily brief unavailable':'Loading the daily brief…');
+  plain('impactChecked',impactFailed?'News feed unavailable':'Checking for major news…');
   return;
  }
  const now=Date.now(),stamp=impactStamp(impactEdition.checked_at),stale=now-stamp>32*3600000;
