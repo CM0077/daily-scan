@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign in | NSE PRO Screener</title>
+<style>
+:root{color-scheme:dark;--ink:#f2f5fa;--muted:#afbbce;--line:#2c394d;--panel:#151e2c;--accent:#80b7ff}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;grid-template-rows:auto 1fr auto;background:#0e141f;color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+header,footer{width:min(100% - 2.25rem,72rem);margin:auto}
+header{display:flex;align-items:center;gap:.65rem;padding-block:1.15rem;font-size:.96rem;font-weight:750;letter-spacing:.025em}
+.logo{display:grid;place-items:center;width:2.15rem;height:2.15rem;border:1px solid #36506a;border-radius:9px;background:#19293c;color:#66dfac}
+main{display:grid;place-items:center;padding:1.5rem 1.1rem 3rem}
+.layout{width:min(100%,58rem);display:grid;grid-template-columns:1fr minmax(0,25rem);align-items:center;gap:clamp(2rem,6vw,5.25rem)}
+.kicker{font-size:.73rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin:0 0 .8rem}
+h1,h2,p{margin:0}
+h1{font-size:clamp(2.1rem,5vw,3.5rem);letter-spacing:-.045em;line-height:1.07;max-width:11ch}
+.intro{color:var(--muted);margin-top:1rem;max-width:29ch}
+.card{padding:clamp(1.25rem,4vw,2rem);border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:0 22px 54px #04071159}
+.card h2{font-size:1.28rem;letter-spacing:-.02em}
+.card p{color:var(--muted);margin-top:.4rem;font-size:.92rem}
+.actions{display:grid;gap:.67rem;margin-top:1.35rem}
+.action{display:flex;align-items:center;justify-content:center;min-height:2.9rem;padding:.58rem 1rem;border-radius:8px;font-weight:700;text-decoration:none;text-align:center;overflow-wrap:anywhere}
+.primary{background:#f1f5fb;color:#172235;border:1px solid #f1f5fb}
+.primary:hover{background:#dceaff}
+.secondary{background:transparent;color:#deebfa;border:1px solid #475a74}
+.secondary:hover{background:#1d2b3d}
+.action:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+.card .footnote{margin-top:1rem;font-size:.81rem}
+.preview-note{border-top:1px solid var(--line);padding-top:.85rem}
+footer{color:var(--muted);font-size:.77rem;padding-block:1rem;border-top:1px solid var(--line)}
+@media(max-width:670px){main{place-items:start center;padding-top:1rem}.layout{max-width:27rem;grid-template-columns:minmax(0,1fr);gap:1.55rem}h1{max-width:none}.intro{max-width:38ch}}
+</style>
+</head>
+<body>
+<header><span class="logo" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16 5-5 4 3 6-7m-5 0h5v5"/></svg></span><span>NSE PRO SCREENER</span></header>
+<main>
+<div class="layout">
+  <div>
+    <p class="kicker">Indian equities</p>
+    <h1>Intraday &amp; Delivery, in one place.</h1>
+    <p class="intro">Follow screener signals, market-moving news and end-of-day reports.</p>
+  </div>
+  <section class="card" aria-labelledby="signin-heading">
+    <h2 id="signin-heading">Sign in to continue</h2>
+    <p>Sign in with Google or request a one-time code by email.</p>
+    <div class="actions">
+      <a class="action primary" href="/auth/google">Continue with Google</a>
+      <a class="action secondary" href="/auth/email">Use an email code</a>
+    </div>
+    <p class="footnote">No phone number needed.</p>
+    <p class="footnote preview-note" id="preview-note" hidden>Design preview only. Sign-in is not connected here.</p>
+  </section>
+</div>
+</main>
+<footer>For research only. Market data may be delayed.</footer>
+<script>
+if(location.protocol==='file:' || new URLSearchParams(location.search).has('preview')){
+  const label=document.querySelector('#preview-note');
+  label.hidden=false;
+  for(const link of document.querySelectorAll('.actions a')){
+    link.removeAttribute('href');
+    link.setAttribute('aria-disabled','true');
+  }
+}
+</script>
+</body>
+</html>
