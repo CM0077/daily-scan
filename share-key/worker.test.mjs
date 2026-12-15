@@ -16,7 +16,7 @@ function fixture({allow=true}={}){
 }
 test('unauthenticated dashboard, JSON, news and PDFs cannot read storage',async()=>{
  const f=fixture();
- assert.match(await (await f.hit('/')).text(),/Enter the six-character access key/);
+ assert.match(await (await f.hit('/')).text(),/Enter the access key or PIN/);
  assert.doesNotMatch(await (await f.hit('/')).text(),/A1b2Cd|PRIVATE DASHBOARD/);
  for(const p of ['/snapshot.json','/reports/snapshot.pdf','/market-impact.json','/delivery-directory.json','/favicon.svg'])assert.equal((await f.hit(p)).status,401);
  assert.deepEqual(f.reads,[]);
@@ -45,4 +45,13 @@ test('tampered, duplicate and rotated-key cookies do not work',async()=>{
  assert.equal((await f.hit('/snapshot.json',{cookie:s.slice(0,pos)+(s[pos]==='A'?'B':'A')+s.slice(pos+1)})).status,401);
  assert.equal((await f.hit('/snapshot.json',{cookie:s+'; '+s})).status,401);
  f.env.ACCESS_KEY='C8d3P9';assert.equal((await f.hit('/snapshot.json',{cookie:s})).status,401);
+});
+test('seven-digit PIN uses its last digit and rotates active sessions',async()=>{
+ const f=fixture(); f.env.ACCESS_KEY='1000001';
+ assert.equal((await f.hit('/access',{post:{key:'1000002'}})).status,403);
+ const cookie=(await f.enter('1000001')).split(';')[0];
+ assert.equal((await f.hit('/snapshot.json',{cookie})).status,200);
+ f.env.ACCESS_KEY='1000002';
+ assert.equal((await f.hit('/snapshot.json',{cookie})).status,401);
+ assert.equal((await f.hit('/reports/snapshot.pdf')).status,401);
 });
