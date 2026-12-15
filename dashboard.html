@@ -104,8 +104,7 @@ main>section{background:var(--panel);border:1px solid var(--border);border-radiu
 .badge{display:inline-block;border-radius:5px;font-size:.7rem;line-height:1.25;font-weight:700;padding:3px 6px;vertical-align:baseline}
 .badge.good{background:var(--green-fill)}.badge.bad{background:var(--red-fill)}.badge.wait{background:var(--yellow-fill)}.badge.neutral{background:var(--accent-fill)}
 .good{color:var(--green)}.bad{color:var(--red)}.wait{color:var(--yellow)}.neutral{color:var(--accent)}
-#scanDetails{background:var(--panel);margin:0;padding:.5rem .7rem}
-#scanDetails>summary{font-size:.8rem}
+#scanDetails{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:0;padding:.5rem .7rem}
 .statusbar{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:.45rem}
 .statusbar h3{font-size:.9rem}
 .statusbar p{font-size:.76rem;text-align:right;margin:0}
@@ -227,10 +226,7 @@ main{padding-top:8px;padding-bottom:14px}
 .front-table th{position:sticky;top:0;z-index:1;font-size:.7rem}
 .front-table a{font-weight:700}
 #scanDetails{margin:0 0 8px;padding:.38rem .6rem}
-#scanDetails>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .62rem;list-style:none}
-#scanDetails>summary::-webkit-details-marker{display:none}
-#scanDetails>summary::before{content:"▸";color:var(--muted)}
-#scanDetails[open]>summary::before{content:"▾"}
+#scanDetails>.scan-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .62rem;font-size:.8rem;font-weight:650}
 #scanOverview{font-size:.75rem;font-weight:400;color:var(--muted)}
 #scanOverview .badge{margin-left:0;margin-right:.3rem}
 @media(max-width:1050px) and (min-width:660px){
@@ -290,14 +286,14 @@ main{padding-top:8px;padding-bottom:14px}
   </div>
   <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a href="#sessionGuide">Session guide</a><a class="impact-jump" href="#marketImpact">Market news</a><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
   <div class="grid" id="indexTiles" aria-label="Market overview"></div>
-  <details id="scanDetails">
-    <summary><span>Scan status and details</span><span id="scanOverview"></span></summary>
+  <div id="scanDetails" role="region" aria-labelledby="scanDetailsLabel">
+    <div class="scan-heading"><span id="scanDetailsLabel">Scan status and details</span><span id="scanOverview"></span></div>
     <div class="statusbar"><h3 id="dashboardTitle">Intraday scanner</h3><p id="decision"></p></div>
     <p id="dashboardHealth" class="muted"></p><p id="countdown" class="muted"></p>
     <div class="grid" id="signalTiles"></div>
     <div class="dashboard-links"><a href="#watchlist">Watchlist</a><a href="#system">System status</a></div>
     <details class="events-details"><summary>Recent scanner events</summary><div id="dashboardEvents"></div></details>
-  </details>
+  </div>
   <div id="frontBuys" class="buy-front" aria-label="Intraday and Delivery BUY signals"></div>
   </div>
   <aside id="marketImpact" class="impact-panel" aria-labelledby="marketImpactTitle">
