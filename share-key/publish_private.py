@@ -2,8 +2,8 @@
 from __future__ import annotations
 import argparse
 import base64
-from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+import subprocess
+import tempfile
 import json
 import os
 import re
@@ -33,23 +33,27 @@ def transfer(origin: str, token: str, method: str, key: str, body: bytes | None 
         raise ValueError("Invalid private publisher credential configuration")
     if body is not None and not 0 < len(body) <= LIMIT:
         raise ValueError("The upload exceeds the private publisher size limit")
-    class NoRedirect(HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
-    headers = {"Authorization": "Bearer " + token}
-    if body is not None:
-        headers.update({"Content-Type": "application/octet-stream", "Content-Length": str(len(body))})
-    req = Request(origin + "/_publish/" + quote(key, safe="/"), data=body, headers=headers, method=method)
-    try:
-        with build_opener(NoRedirect()).open(req, timeout=40) as r:
-            if r.status != (204 if method == "PUT" else 200):
-                raise RuntimeError(f"Private transfer failed (HTTP {r.status}); no public fallback")
-            out = r.read(LIMIT + 1)
-    except HTTPError as e:
-        raise RuntimeError(f"Private transfer failed (HTTP {e.code}); no public fallback") from None
-    if len(out) > LIMIT:
-        raise ValueError("Private response exceeded the size limit")
-    return out
+    with tempfile.TemporaryDirectory(prefix="daily-scan-transfer-") as work:
+        cfg, output = Path(work) / "auth", Path(work) / "payload"
+        cfg.write_text('header = "Authorization: Bearer ' + token + '"\n', encoding="ascii")
+        command = ["curl", "-q", "-K", str(cfg), "--proto", "=https", "--silent", "--show-error",
+                   "--max-time", "40", "--max-filesize", str(LIMIT), "--output", str(output),
+                   "--write-out", "%{http_code}", "--request", method]
+        if body is not None:
+            command += ["--header", "Content-Type: application/octet-stream", "--data-binary", "@-"]
+        command.append(origin + "/_publish/" + quote(key, safe="/"))
+        result = subprocess.run(command, input=body, capture_output=True, check=False)
+        if result.returncode:
+            raise RuntimeError(f"Private transfer failed (transport exit {result.returncode}); no public fallback")
+        expected = b"204" if method == "PUT" else b"200"
+        if result.stdout != expected:
+            label = result.stdout.decode("ascii") if re.fullmatch(rb"[0-9]{3}",result.stdout) else "unknown"
+            raise RuntimeError(f"Private transfer failed (HTTP {label}); no public fallback")
+        if not output.is_file():
+            return b""
+        if output.stat().st_size > LIMIT:
+            raise ValueError("Private response exceeded the size limit")
+        return output.read_bytes()
 
 
 def state(root: Path) -> bytes:
