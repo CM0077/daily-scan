@@ -17,14 +17,14 @@ function reply(body,status=200,type='text/plain; charset=utf-8',more={}){
 }
 function gate(error='',status=200,more={},numeric=false){
  const accounts=numeric==='accounts';
- const input=accounts?' inputmode="numeric" minlength="4" maxlength="4" pattern="[0-9]{4}"':numeric
+ const input=accounts?' minlength="4" maxlength="22"':numeric
    ? ' inputmode="numeric" minlength="7" maxlength="7" pattern="[0-9]{7}"'
    : ' minlength="6" maxlength="6" pattern="[A-Za-z0-9]{6}"';
- const label=numeric?'Access PIN':'Access key';
- const prompt=accounts?'Enter your username and the four-digit PIN you were given.':numeric?'Enter your seven-digit PIN to open the dashboard.':'Enter your six-character access key to open the dashboard.';
+ const label=accounts?'Password':numeric?'Access PIN':'Access key';
+ const prompt=accounts?'Enter your username and password.':numeric?'Enter your seven-digit PIN to open the dashboard.':'Enter your six-character access key to open the dashboard.';
  const body=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Daily Scan | Sign in</title><style>
  :root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#eef5fc;background:#0a1019;line-height:1.5;color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 0%,#172d3e 0%,#0a1019 55%)}main{width:min(100%,440px)}.card{padding:clamp(24px,7vw,42px);background:#111d2b;border:1px solid #35475a;border-radius:20px;box-shadow:0 24px 64px #0007}.brand{display:flex;gap:13px;align-items:center;margin-bottom:28px}.icon{width:44px;height:44px;color:#7be4c1;display:grid;place-items:center;background:#143631;border:1px solid #285950;border-radius:12px}.name{font-weight:750;letter-spacing:.02em}.tag{font-size:.76rem;color:#bbc9d8}.card h1{margin:0 0 8px;font-size:clamp(1.65rem,6vw,2rem);letter-spacing:-.035em;line-height:1.15}.card p{margin:0 0 20px;color:#bfccda;font-size:.95rem}label{font-size:.88rem;font-weight:650;display:block;margin-bottom:6px}input,button{width:100%;min-height:48px;border-radius:9px;font:inherit}input{padding:10px 13px;color:inherit;border:1px solid #617285;background:#0a1421;letter-spacing:.12em}button{border:1px solid transparent;background:#8ee9cc;color:#0a241e;font-weight:750;margin-top:14px;cursor:pointer}button:hover{background:#b0f6e2}button:focus-visible,input:focus-visible{outline:3px solid #a8d8ff;outline-offset:3px}.card .error{border:1px solid #a45c60;border-radius:8px;padding:8px 10px;margin:0 0 16px;background:#3d202c;color:#ffe0e2}.footer{text-align:center;color:#aebed0;margin-top:15px;font-size:.78rem}@media(max-width:360px){body{padding:14px}}
- </style></head><body><main><section class="card" aria-labelledby="title"><div class="brand"><span class="icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6 4 4 6-7m-5 0h5v5"/></svg></span><div><div class="name">Daily Scan</div><div class="tag">NSE · Intraday &amp; Delivery</div></div></div><h1 id="title">Sign in to Daily Scan</h1><p>${prompt}</p>${error?'<p class="error" role="alert">'+error+'</p>':''}<form method="post" action="/access">${accounts?'<label for="username">Username</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="32" required style="margin-bottom:12px;letter-spacing:normal">':''}<label for="access-key">${label}</label><input id="access-key" name="key" type="password" autocomplete="${accounts?'one-time-code':'current-password'}"${input} required><button type="submit">Open dashboard</button></form></section><div class="footer">Access is by invitation. Ask the site owner for a PIN.</div></main></body></html>`;
+ </style></head><body><main><section class="card" aria-labelledby="title"><div class="brand"><span class="icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6 4 4 6-7m-5 0h5v5"/></svg></span><div><div class="name">Daily Scan</div><div class="tag">NSE · Intraday &amp; Delivery</div></div></div><h1 id="title">Sign in to Daily Scan</h1><p>${prompt}</p>${error?'<p class="error" role="alert">'+error+'</p>':''}<form method="post" action="/access">${accounts?'<label for="username">Username</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="32" required style="margin-bottom:12px;letter-spacing:normal">':''}<label for="access-key">${label}</label><input id="access-key" name="key" type="password" autocomplete="current-password"${input} required><button type="submit">Open dashboard</button></form></section><div class="footer">Access is by invitation. Ask the site owner for a password.</div></main></body></html>`;
  return reply(body,status,'text/html; charset=utf-8',{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...more});
 }
 const cookie=(value,maxAge)=>cookieName+'='+value+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Strict';
@@ -56,6 +56,7 @@ async function validate(req,key,origin){
  try{return await crypto.subtle.verify('HMAC',key,bytes(signature),enc.encode('session|'+origin+'|'+exp+'.'+nonce));}catch{return false;}
 }
 const namePattern=/^[a-z][a-z0-9_-]{2,31}$/;
+const strongPassword=/^[A-Za-z0-9_-]{22}$/;
 const issueWindow=20*60, accountPeriod=30*24*60*60;
 function randomPin() {
  const n=new Uint32Array(1);
@@ -70,24 +71,43 @@ async function ownerIssue(req,env,key) {
  const f=await boundedForm(req);
  const username=f?.getAll('username');
  if(!username||username.length!==1||!namePattern.test(username[0]))return reply('Invalid username.',400);
+ const requested=f.getAll('kind');
+ if(requested.length>1||(requested.length===1&&requested[0]!=='password'))return reply('Invalid credential kind.',400);
+ if(requested[0]==='password'){
+  const n=username[0], password=b64(crypto.getRandomValues(new Uint8Array(16))), salt=b64(crypto.getRandomValues(new Uint8Array(16))), version=b64(crypto.getRandomValues(new Uint8Array(16)));
+  const tag=await macFor(key,'reusable-password|'+n+'|'+salt+'|'+password);
+  const row=await env.ACCESS_DB.prepare('UPDATE access_users SET password_tag=?1,password_salt=?2,session_version=?3,pin_digest=NULL,pin_expires=0,pin_tries=0 WHERE username=?4 AND disabled=0 RETURNING username')
+   .bind(tag,salt,version,n).first();
+  if(!row)return reply('Enabled username not found.',404);
+  return reply(JSON.stringify({username:n,password}),200,'application/json; charset=utf-8');
+ }
  const pin=randomPin(), version=b64(crypto.getRandomValues(new Uint8Array(16))), until=expires()+issueWindow;
  const digest=await macFor(key,'account-pin|'+username[0]+'|'+version+'|'+pin);
- const row=await env.ACCESS_DB.prepare('UPDATE access_users SET pin_digest=?1, pin_expires=?2, pin_tries=0, session_version=?3 WHERE username=?4 AND disabled=0 RETURNING username')
+ const row=await env.ACCESS_DB.prepare('UPDATE access_users SET pin_digest=?1, pin_expires=?2, pin_tries=0, session_version=?3 WHERE username=?4 AND disabled=0 AND password_tag IS NULL RETURNING username')
   .bind(digest,until,version,username[0]).first();
  if(!row)return reply('Enabled username not found.',404);
  return reply(JSON.stringify({username:username[0],pin,expires_at:new Date(until*1000).toISOString()}),200,'application/json; charset=utf-8');
 }
-async function accountSignIn(req,env,key,origin) {
+async function accountSignIn(req,env,key,origin,limit) {
  const f=await boundedForm(req);
  const ns=f?.getAll('username'), ps=f?.getAll('key');
- if(ns?.length!==1||ps?.length!==1||!namePattern.test(ns[0])||!/^\d{4}$/.test(ps[0]))return null;
- const n=ns[0];
- const row=await env.ACCESS_DB.prepare('UPDATE access_users SET pin_tries=pin_tries+1 WHERE username=?1 AND disabled=0 AND pin_digest IS NOT NULL AND pin_expires>?2 AND pin_tries<5 RETURNING pin_digest,session_version')
+ if(ns?.length!==1||ps?.length!==1||!namePattern.test(ns[0]))return null;
+ const n=ns[0], provided=ps[0];
+ if(strongPassword.test(provided)){
+  if(!await limit(env.ACCESS_DB,key,'username',n,5))return null;
+  const row=await env.ACCESS_DB.prepare('SELECT password_tag,password_salt,session_version FROM access_users WHERE username=?1 AND disabled=0 AND password_tag IS NOT NULL').bind(n).first();
+  if(!row||!strongPassword.test(row.password_salt??'')||!strongPassword.test(row.session_version??'')||!/^[A-Za-z0-9_-]{43}$/.test(row.password_tag??''))return null;
+  const expected=await macFor(key,'reusable-password|'+n+'|'+row.password_salt+'|'+provided);
+  if(!await matchKey(expected,row.password_tag))return null;
+  return createAccountToken(key,origin,n,row.session_version);
+ }
+ if(!/^\d{4}$/.test(provided))return null;
+ const row=await env.ACCESS_DB.prepare('UPDATE access_users SET pin_tries=pin_tries+1 WHERE username=?1 AND disabled=0 AND password_tag IS NULL AND pin_digest IS NOT NULL AND pin_expires>?2 AND pin_tries<5 RETURNING pin_digest,session_version')
   .bind(n,expires()).first();
  if(!row||!/^[A-Za-z0-9_-]{22}$/.test(row.session_version??''))return null;
  const expected=await macFor(key,'account-pin|'+n+'|'+row.session_version+'|'+ps[0]);
  if(!await matchKey(expected,row.pin_digest))return null;
- const used=await env.ACCESS_DB.prepare('UPDATE access_users SET pin_digest=NULL,pin_expires=0 WHERE username=?1 AND pin_digest=?2 AND session_version=?3 AND disabled=0 AND pin_expires>?4 RETURNING username')
+ const used=await env.ACCESS_DB.prepare('UPDATE access_users SET pin_digest=NULL,pin_expires=0 WHERE username=?1 AND pin_digest=?2 AND session_version=?3 AND disabled=0 AND password_tag IS NULL AND pin_expires>?4 RETURNING username')
   .bind(n,row.pin_digest,row.session_version,expires()).first();
  if(!used)return null;
  return createAccountToken(key,origin,n,row.session_version);
@@ -185,8 +205,8 @@ export function createApp({limit=limiter,newsFetch=fetch}={}){return {async fetc
   if(!ip||!(await limit(env.ACCESS_DB,key,'client',ip,5))||!(await limit(env.ACCESS_DB,key,'global','site',60)))
    return gate('Too many attempts. Wait a minute and try again.',429,{'Retry-After':'60'},mode);
   if(accounts){
-   const token=await accountSignIn(req,env,key,u.origin);
-   return token?redir(token,accountPeriod):gate('Sign-in failed. Check your username or request a new PIN.',403,{},mode);
+   const token=await accountSignIn(req,env,key,u.origin,limit);
+   return token?redir(token,accountPeriod):gate('Sign-in failed. Check your username and password.',403,{},mode);
   }
   const values=(await boundedForm(req))?.getAll('key');const value=values?.length===1&&guard.test(values[0])?values[0]:null;
   if(!value||!await matchKey(value,env.ACCESS_KEY))return gate('That code didn’t match. Try again.',403,{},mode);
