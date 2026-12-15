@@ -15,7 +15,7 @@ async function limiter(db,key,scope,value,limit){
 function reply(body,status=200,type='text/plain; charset=utf-8',more={}){
  return new Response(body,{status,headers:{'Content-Type':type,'Cache-Control':'private, no-store, max-age=0','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'same-origin','X-Frame-Options':'DENY',...more}});
 }
-function gate(error='',status=200,more={},numeric=false){
+function gate(error='',status=200,more={},numeric=false,activity=false){
  const accounts=numeric==='accounts';
  const input=accounts?' minlength="4" maxlength="22"':numeric
    ? ' inputmode="numeric" minlength="7" maxlength="7" pattern="[0-9]{7}"'
@@ -24,7 +24,7 @@ function gate(error='',status=200,more={},numeric=false){
  const prompt=accounts?'Enter your username and password.':numeric?'Enter your seven-digit PIN to open the dashboard.':'Enter your six-character access key to open the dashboard.';
  const body=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Daily Scan | Sign in</title><style>
  :root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#eef5fc;background:#0a1019;line-height:1.5;color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 0%,#172d3e 0%,#0a1019 55%)}main{width:min(100%,440px)}.card{padding:clamp(24px,7vw,42px);background:#111d2b;border:1px solid #35475a;border-radius:20px;box-shadow:0 24px 64px #0007}.brand{display:flex;gap:13px;align-items:center;margin-bottom:28px}.icon{width:44px;height:44px;color:#7be4c1;display:grid;place-items:center;background:#143631;border:1px solid #285950;border-radius:12px}.name{font-weight:750;letter-spacing:.02em}.tag{font-size:.76rem;color:#bbc9d8}.card h1{margin:0 0 8px;font-size:clamp(1.65rem,6vw,2rem);letter-spacing:-.035em;line-height:1.15}.card p{margin:0 0 20px;color:#bfccda;font-size:.95rem}label{font-size:.88rem;font-weight:650;display:block;margin-bottom:6px}input,button{width:100%;min-height:48px;border-radius:9px;font:inherit}input{padding:10px 13px;color:inherit;border:1px solid #617285;background:#0a1421;letter-spacing:.12em}button{border:1px solid transparent;background:#8ee9cc;color:#0a241e;font-weight:750;margin-top:14px;cursor:pointer}button:hover{background:#b0f6e2}button:focus-visible,input:focus-visible{outline:3px solid #a8d8ff;outline-offset:3px}.card .error{border:1px solid #a45c60;border-radius:8px;padding:8px 10px;margin:0 0 16px;background:#3d202c;color:#ffe0e2}.footer{text-align:center;color:#aebed0;margin-top:15px;font-size:.78rem}@media(max-width:360px){body{padding:14px}}
- </style></head><body><main><section class="card" aria-labelledby="title"><div class="brand"><span class="icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6 4 4 6-7m-5 0h5v5"/></svg></span><div><div class="name">Daily Scan</div><div class="tag">NSE · Intraday &amp; Delivery</div></div></div><h1 id="title">Sign in to Daily Scan</h1><p>${prompt}</p>${error?'<p class="error" role="alert">'+error+'</p>':''}<form method="post" action="/access">${accounts?'<label for="username">Username</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="32" required style="margin-bottom:12px;letter-spacing:normal">':''}<label for="access-key">${label}</label><input id="access-key" name="key" type="password" autocomplete="current-password"${input} required><button type="submit">Open dashboard</button></form></section><div class="footer">Access is by invitation. Ask the site owner for a password.</div></main></body></html>`;
+ </style></head><body><main><section class="card" aria-labelledby="title"><div class="brand"><span class="icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6 4 4 6-7m-5 0h5v5"/></svg></span><div><div class="name">Daily Scan</div><div class="tag">NSE · Intraday &amp; Delivery</div></div></div><h1 id="title">Sign in to Daily Scan</h1><p>${prompt}</p>${error?'<p class="error" role="alert">'+error+'</p>':''}<form method="post" action="/access">${accounts?'<label for="username">Username</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="32" required style="margin-bottom:12px;letter-spacing:normal">':''}<label for="access-key">${label}</label><input id="access-key" name="key" type="password" autocomplete="current-password"${input} required><button type="submit">Open dashboard</button></form></section><div class="footer">Access is by invitation. Ask the site owner for a password.${activity?'<br>We record successful sign-ins, approximate country and signed-in dashboard views for site administration.':''}</div></main></body></html>`;
  return reply(body,status,'text/html; charset=utf-8',{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...more});
 }
 const cookie=(value,maxAge)=>cookieName+'='+value+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Strict';
@@ -179,12 +179,57 @@ async function currentMarketNews(newsFetch) {
   return buf;
  }catch{return null;}
 }
-export function createApp({limit=limiter,newsFetch=fetch}={}){return {async fetch(req,env){
+
+const analyticsEnabled=env=>namePattern.test(env.ACTIVITY_OWNER_USERNAME??'');
+const keepSeconds=30*24*60*60;
+const dayFor=n=>Math.floor((n+19800)/86400);
+const locationCode=req=>{
+ const country=req.cf?.country;
+ return typeof country==='string'&&/^[A-Z]{2}$/.test(country)&&country!=='XX'&&country!=='T1'?country:null;
+};
+function recordActivity(ctx,task){
+ // Profile reads and publishing never depend on analytics.
+ const safe=task.catch(()=>console.warn('Daily Scan activity write failed.'));
+ if(ctx?.waitUntil){ctx.waitUntil(safe);return;}
+ return safe;
+}
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const amount=value=>Number(value??0).toLocaleString('en-IN');
+const fmtTime=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
+const when=n=>n?esc(fmtTime.format(n*1000)):'Not recorded';
+const countryNames=new Intl.DisplayNames(['en'],{type:'region',fallback:'none'});
+const countryLabel=c=>c&&/^[A-Z]{2}$/.test(c)?esc(countryNames.of(c)??c):'Unavailable';
+async function activityPage(db,method){
+ const now=expires(), day=dayFor(now), cutoff=now-keepSeconds, firstDay=day-29;
+ const results=await db.batch([
+  db.prepare('DELETE FROM owner_signins WHERE at<?1').bind(cutoff),
+  db.prepare('DELETE FROM owner_visits WHERE day<?1').bind(firstDay),
+  db.prepare('SELECT COUNT(*) AS signins, COUNT(DISTINCT username) AS unique_signins FROM owner_signins WHERE at>=?1').bind(cutoff),
+  db.prepare('SELECT COALESCE(SUM(views),0) AS total, COUNT(DISTINCT username) AS users, COALESCE(SUM(CASE WHEN day=?1 THEN views ELSE 0 END),0) AS today FROM owner_visits WHERE day>=?2').bind(day,firstDay),
+  db.prepare('SELECT username,at,country FROM owner_signins WHERE at>=?1 ORDER BY at DESC,id DESC LIMIT 50').bind(cutoff),
+  db.prepare('SELECT username,SUM(views) AS views,MAX(last_at) AS last_at FROM owner_visits WHERE day>=?1 GROUP BY username ORDER BY last_at DESC LIMIT 100').bind(firstDay)
+ ]);
+ const [,,signinStats,viewStats,log,visitors]=results;
+ const totals=viewStats.results[0], signins=signinStats.results[0];
+ const logRows=log.results.map(r=>'<tr><td>'+esc(r.username)+'</td><td>'+when(r.at)+'</td><td>'+countryLabel(r.country)+'</td></tr>').join('')||'<tr><td colspan="3">No sign-ins recorded yet.</td></tr>';
+ const visitRows=visitors.results.map(r=>'<tr><td>'+esc(r.username)+'</td><td>'+when(r.last_at)+'</td><td>'+amount(r.views)+'</td></tr>').join('')||'<tr><td colspan="3">No dashboard visits recorded yet.</td></tr>';
+ const card=(title,number)=>'<div class="card"><span>'+title+'</span><strong>'+amount(number)+'</strong></div>';
+ const body='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Owner activity | Daily Scan</title><style>'+
+ ':root{color-scheme:dark;font:16px/1.5 system-ui;color:#e9f1f9;background:#0a1019}*{box-sizing:border-box}body{margin:0;padding:clamp(16px,4vw,42px)}main{max-width:1060px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}a{color:#a8d8ff}h1{margin:.55rem 0 0;font-size:clamp(1.8rem,5vw,2.5rem);line-height:1.12}h2{margin:0 0 .45rem;font-size:1.1rem}p,span{color:#b8c8d9}p{margin:.45rem 0 1rem}.eyebrow{font-size:.76rem;font-weight:800;letter-spacing:.1em;color:#8ee9cc}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:.65rem;margin:1.25rem 0}.card,section{padding:1rem;background:#111d2b;border:1px solid #35475a;border-radius:14px}.card span{font-size:.83rem}.card strong{display:block;font-size:1.65rem;color:#8ee9cc}section+section{margin-top:.75rem}table{width:100%;border-collapse:collapse;font-size:.88rem}td,th{padding:.55rem .35rem;text-align:left;border-bottom:1px solid #35475a;overflow-wrap:anywhere}td:first-child{font-weight:700}th{color:#b8c8d9}footer{margin-top:.75rem;color:#b8c8d9;font-size:.8rem}</style><body><main>'+
+ '<header><span class="eyebrow">DAILY SCAN · OWNER ONLY</span><a href="/">Back to dashboard</a></header><h1>Site activity</h1><p>Last 30 days · times shown in IST</p>'+
+ '<div class="cards">'+card('Dashboard views today',totals.today)+card('Dashboard views',totals.total)+card('Accounts that visited',totals.users)+card('Successful sign-ins',signins.signins)+card('Accounts that signed in',signins.unique_signins)+'</div>'+
+ '<section><h2>Recent successful sign-ins</h2><p>Up to 50 entries. Country is approximate and may reflect a VPN.</p><table><thead><tr><th scope="col">Username</th><th scope="col">Signed in (IST)</th><th scope="col">Country</th></tr></thead><tbody>'+logRows+'</tbody></table></section>'+
+ '<section><h2>Dashboard visits by account</h2><p>Up to 100 accounts, ordered by last visit. Reloads count as views; background updates do not.</p><table><thead><tr><th scope="col">Username</th><th scope="col">Last visit (IST)</th><th scope="col">Views</th></tr></thead><tbody>'+visitRows+'</tbody></table></section><footer>Tracking starts when the panel is enabled. No raw IP addresses, GPS locations or passwords are stored in these activity records.</footer></main></body></html>';
+ return reply(method==='HEAD'?null:body,200,'text/html; charset=utf-8',{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Referrer-Policy':'no-referrer'});
+}
+
+export function createApp({limit=limiter,newsFetch=fetch}={}){return {async fetch(req,env,ctx){
  try{
  const u=new URL(req.url),p=u.pathname;
  if(env.ENABLE_ACCESS!=='yes'||u.origin!==env.SITE_ORIGIN||u.protocol!=='https:'||!cfg(env)||!env.ACCESS_DB?.prepare)return reply('Access is not configured.',503);
  if(p.startsWith('/_publish/'))return await transfer(req,env,p);
  const accounts=env.ENABLE_PIN_ACCOUNTS==='yes';
+ const activity=accounts&&analyticsEnabled(env);
  const mode=accounts?'accounts':env.ACCESS_KEY.length===7;
  const key=await signing(env);
  if(p==='/_owner/pin')return accounts?await ownerIssue(req,env,key):reply('Not found.',404);
@@ -203,10 +248,11 @@ export function createApp({limit=limiter,newsFetch=fetch}={}){return {async fetc
   if(p!=='/access')return reply('Not found.',404);
   const ip=req.headers.get('CF-Connecting-IP');
   if(!ip||!(await limit(env.ACCESS_DB,key,'client',ip,5))||!(await limit(env.ACCESS_DB,key,'global','site',60)))
-   return gate('Too many attempts. Wait a minute and try again.',429,{'Retry-After':'60'},mode);
+   return gate('Too many attempts. Wait a minute and try again.',429,{'Retry-After':'60'},mode,activity);
   if(accounts){
    const token=await accountSignIn(req,env,key,u.origin,limit);
-   return token?redir(token,accountPeriod):gate('Sign-in failed. Check your username and password.',403,{},mode);
+   if(token&&activity)await recordActivity(ctx,Promise.resolve().then(()=>env.ACCESS_DB.prepare('INSERT INTO owner_signins(username,at,country) VALUES(?1,?2,?3)').bind(token.split('.')[1],expires(),locationCode(req)).run()));
+   return token?redir(token,accountPeriod):gate('Sign-in failed. Check your username and password.',403,{},mode,activity);
   }
   const values=(await boundedForm(req))?.getAll('key');const value=values?.length===1&&guard.test(values[0])?values[0]:null;
   if(!value||!await matchKey(value,env.ACCESS_KEY))return gate('That code didn’t match. Try again.',403,{},mode);
@@ -216,15 +262,26 @@ export function createApp({limit=limiter,newsFetch=fetch}={}){return {async fetc
  }
  if(req.method!=='GET'&&req.method!=='HEAD')return reply('Method not allowed.',405);
  const pdf=safeAsset.test(p);
- if(!Object.hasOwn(files,p)&&!pdf)return reply('Not found.',404);
+ const ownerPath=p==='/owner';
+ if(!Object.hasOwn(files,p)&&!pdf&&!ownerPath)return reply('Not found.',404);
  const signedIn=await (accounts?validateAccount(req,env,key,u.origin):validate(req,key,u.origin));
  if(!signedIn){
-  if(p==='/'||p==='/index.html')return req.method==='HEAD'?reply(null,200,'text/html; charset=utf-8'):gate('',200,{},mode);
+  if(ownerPath)return reply('Sign in to Daily Scan at the dashboard first.',401);
+  if(p==='/'||p==='/index.html')return req.method==='HEAD'?reply(null,200,'text/html; charset=utf-8'):gate('',200,{},mode,activity);
   return reply('Access key required.',401);
+ }
+ const landing=p==='/'||p==='/index.html';
+ if(ownerPath){
+  if(!activity||signedIn.username!==env.ACTIVITY_OWNER_USERNAME)return reply('Not found.',404);
+  return await activityPage(env.ACCESS_DB,req.method);
  }
  const news=p==='/market-impact.json'?await currentMarketNews(newsFetch):null;
  const v=news??await env.PRIVATE.get(p==='/'?'index.html':p.slice(1),'arrayBuffer');
  if(!v)return reply('Not found.',404);
+ if(activity&&landing&&req.method==='GET'){
+  const now=expires(),today=dayFor(now);
+  await recordActivity(ctx,Promise.resolve().then(()=>env.ACCESS_DB.prepare('INSERT INTO owner_visits (day,username,views,last_at) VALUES(?1,?2,1,?3) ON CONFLICT(day,username) DO UPDATE SET views=views+1,last_at=MAX(last_at,excluded.last_at)').bind(today,signedIn.username,now).run()));
+ }
  const headers=pdf?{'Content-Disposition':'inline; filename="'+p.split('/').at(-1)+'"'}:{};
  if(accounts&&req.method==='GET'&&(p==='/'||p==='/index.html')&&signedIn.remaining<=lifetime){
   headers['Set-Cookie']=cookie(await createAccountToken(key,u.origin,signedIn.username,signedIn.version),accountPeriod);
