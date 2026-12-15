@@ -687,7 +687,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
  const completeStats=shown&&(!isDelivery()||ov.ready);
  const scanLabel=ov.live?'Latest complete scan':shown?'Logged today · not current':'No scan today';
- plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
+ plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
  plain('watchIntro',isDelivery()?'Daily-chart setups near 20-session resistance. A watch is not a BUY. Updates use completed daily candles.':'Watchlist candidates are not BUY signals. Early momentum checks start at 9:20 AM IST; confirmed opening-range checks start at 9:35 AM IST. Both require completed candles.');
  plain('marketModeNote','Shared NSE index feed · '+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
  set('indexTiles',compactQuotes(d,idx,c.local.day));
@@ -798,12 +798,14 @@ function drawDeliveryLookup(d,c){
  const field=$('deliverySearch'),raw=field.value.trim();
  deliveryLookupView=[d,c];
  loadDeliveryDirectory();
- const records=deliveryLookupRecords(c.snap.lookup,deliveryDirectory),matches=lookupMatches(records,raw),visible=matches.slice(0,12);
+ const publishedWide=c.snap.metrics?.index_constituents===500&&list(c.snap.lookup).length===500;
+ const wideAvailable=publishedWide||Boolean(deliveryDirectory);
+ const records=publishedWide?list(c.snap.lookup):deliveryLookupRecords(c.snap.lookup,deliveryDirectory),matches=lookupMatches(records,raw),visible=matches.slice(0,12);
  const picked=matches.find(x=>x.r.symbol===lookupChoice)||matches.find(x=>x.exact)||(matches.length===1?matches[0]:null);
  let message='';
  if(!records.length)message='Scores will appear after a Delivery scan is published.';
- else if(!raw)message='Search '+records.length+(deliveryDirectory?' Nifty 500 listings.':' evaluated names; the broader directory is unavailable or loading.')+' Try Sun Pharma or TCS.';
- else if(!matches.length)message='No match in '+(deliveryDirectory?'the Nifty 500 directory':'the published Delivery scan')+'. Try the NSE ticker.';
+ else if(!raw)message='Search '+records.length+(wideAvailable?' Nifty 500 listings.':' evaluated names; the broader directory is unavailable or loading.')+' Try Sun Pharma or TCS.';
+ else if(!matches.length)message='No match in '+(wideAvailable?'the Nifty 500 directory':'the published Delivery scan')+'. Try the NSE ticker.';
  else message=matches.length+(matches.length===1?' match':' matches')+(matches.length>visible.length?' · refine your search to see more':'');
  if($('deliveryLookupStatus').textContent!==message)plain('deliveryLookupStatus',message);
  const previous=document.activeElement?.dataset?.lookupSymbol;
