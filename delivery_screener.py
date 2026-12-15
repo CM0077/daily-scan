@@ -24,6 +24,7 @@ HORIZON = 20
 PRICE_HIT_PCT = 5
 NEWS_LIMIT = 5
 NIFTY100_URL = "https://archives.nseindia.com/content/indices/ind_nifty100list.csv"
+NIFTY500_URL = "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
 MIN_TURNOVER = 10.0  # crore INR of mean daily close × volume, preceding 20 sessions
 MIN_RVOL = 1.5
 MIN_COVERAGE = 0.75
@@ -645,15 +646,58 @@ def nifty100_universe(refresh=False):
         return [], "NSE Nifty 100 constituent list unavailable"
 
 
+def parse_nifty500(csv_text):
+    """Validate the official list and preserve all series for the lookup."""
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    if not {"Symbol", "Series", "Company Name"}.issubset(reader.fieldnames or []):
+        raise ValueError("Invalid Nifty 500 constituent CSV columns.")
+    members = {}
+    for row in reader:
+        symbol = (row.get("Symbol") or "").strip().upper()
+        series = (row.get("Series") or "").strip().upper()
+        name = (row.get("Company Name") or "").strip()
+        if (not re.fullmatch(r"[A-Z0-9&._-]+", symbol) or symbol in members
+                or not re.fullmatch(r"[A-Z0-9]+", series) or not name):
+            raise ValueError("Invalid or duplicate Nifty 500 constituent.")
+        members[symbol] = {"name": name, "series": series}
+    if len(members) != 500 or sum(row["series"] == "EQ" for row in members.values()) < 450:
+        raise ValueError("Expected 500 Nifty 500 constituents and at least 450 EQ entries.")
+    return members
+
+
+def fetch_nifty500():
+    import requests
+    response = requests.get(NIFTY500_URL, timeout=20)
+    response.raise_for_status()
+    return parse_nifty500(response.text)
+
+
+def add_nifty500_lookup_entries(snapshot, members):
+    """List non-EQ members without generating a score or a BUY for them."""
+    entries = snapshot["lookup"]
+    for symbol, row in members.items():
+        if row["series"] != "EQ":
+            entries.append(dict(symbol=symbol, name=row["name"], status="WAIT",
+                                reason=f"NSE series {row['series']} is not evaluated by this EQ-only scanner."))
+    entries.sort(key=lambda row: row["symbol"])
+    snapshot["metrics"]["index_constituents"] = len(members)
+    snapshot["metrics"]["outside_eq"] = sum(row["series"] != "EQ" for row in members.values())
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--date", type=date.fromisoformat, help="Isolated historical scan at completed session close")
     p.add_argument("--out", type=Path, default=Path("."), help="Output root; replay nests under delivery_replay/DATE")
     p.add_argument("--symbols", help="Explicit fixed universe; comma separated NSE cash-equity tickers")
-    p.add_argument("--max-symbols", type=int, default=300, help="Maximum deep-analysis shortlist")
+    p.add_argument("--max-symbols", type=int, help="Maximum deep-analysis shortlist (default 300; Nifty 500: 500)")
+    p.add_argument("--nifty500", action="store_true", help="Isolated Nifty 500 Delivery validation; never writes the live output")
     p.add_argument("--refresh-universe", action="store_true", help="Fetch the official universe list instead of only the bundled fallback")
     p.add_argument("--all-eq", action="store_true", help="Research the broader NSE cash-equity list instead of Nifty 100 (much slower)")
     a = p.parse_args()
+    if a.nifty500 and (a.symbols or a.all_eq):
+        p.error("--nifty500 cannot be combined with --symbols or --all-eq")
+    if a.max_symbols is None:
+        a.max_symbols = 500 if a.nifty500 else 300
     if not 1 <= a.max_symbols <= 1000:
         p.error("--max-symbols must be from 1 to 1000")
     now = pd.Timestamp.now(tz=scr.IST)
@@ -665,7 +709,15 @@ def main():
         p.error("Choose a completed NSE session")
     if day < recent - timedelta(days=380):
         p.error("Older sessions lack enough warm-up in the free two-year source window")
-    if a.symbols:
+    index_members = {}
+    if a.nifty500:
+        try:
+            index_members = fetch_nifty500()
+        except (OSError, ValueError) as exc:
+            p.error(f"Nifty 500 constituent list unavailable: {exc}")
+        universe = sorted(symbol for symbol, row in index_members.items() if row["series"] == "EQ")
+        source = "NSE Indices Nifty 500 (current official constituent list; EQ scoring only)"
+    elif a.symbols:
         universe = list(dict.fromkeys(x.strip().upper() for x in a.symbols.split(",") if x.strip()))
         if not universe or any(not re.fullmatch(r"[A-Z0-9&._-]+", symbol) for symbol in universe):
             p.error("Supply valid NSE stock symbols")
@@ -678,7 +730,9 @@ def main():
             universe, source = [], "NSE universe unavailable"
     else:
         universe, source = nifty100_universe(refresh=a.refresh_universe and not a.date)
-    if a.date:
+    if a.nifty500:
+        out = a.out / "delivery_nifty500_validation" / day.isoformat()
+    elif a.date:
         out = a.out / "delivery_replay" / day.isoformat()
     elif a.symbols:
         scoped_snapshot = read_json(a.out / FILES[0], {})
@@ -725,11 +779,15 @@ def main():
         data = {sym:quotes[sym] for sym in targets if sym in quotes}
         data.update(fetch(sorted(targets - set(universe)), "2y"))
     benchmark = fetch_benchmark() if scan_enabled else None
+    company_names = nse_company_names()
+    company_names.update({symbol: row["name"] for symbol, row in index_members.items()})
     snapshot = scan(universe, shortlist, data, benchmark, day, holidays, now,
                     liquidity_received=len(coverage), source=source,
-                    turnover_by_symbol=coverage, company_names=nse_company_names())
+                    turnover_by_symbol=coverage, company_names=company_names)
+    if index_members:
+        add_nifty500_lookup_entries(snapshot, index_members)
     snapshot["replay"] = bool(a.date)
-    snapshot["scoped"] = bool(a.symbols)
+    snapshot["scoped"] = bool(a.symbols or a.nifty500)
     if a.date:
         snapshot["replay_scope"] = "Point-in-time price inputs; not point-in-time NSE membership."
     if not calendar_verified:
