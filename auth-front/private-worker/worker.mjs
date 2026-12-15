@@ -53,7 +53,7 @@ function authForm(email,proof,siteKey){
  return reply('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Email verification | NSE PRO Screener</title>'+
  '<style>body{margin:auto;max-width:30rem;padding:2rem 1rem;background:#0e141f;color:#f2f5fa;font:16px/1.5 system-ui}main{padding:1.4rem;border:1px solid #2c394d;border-radius:12px;background:#151e2c}form{display:grid;gap:.65rem}input,button{padding:.7rem;border-radius:7px;font:inherit}a{color:#a5c8ff}button{cursor:pointer}</style>'+
  (proof?'':'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>')+'</head><body><main><h1>'+(proof?'Check your Gmail':'Verify your email')+'</h1>'+
- (proof?'<p>Enter the code sent to '+esc(email)+'.</p>':'')+'<form method="post" action="/auth/otp/'+(proof?'verify':'start')+'">'+form+'</form></main></body></html>',200,'text/html; charset=utf-8',[],{'Content-Security-Policy':"default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
+ (proof?'<p>Enter the code sent to '+esc(email)+'.</p>':'')+'<form method="post" action="/auth/otp/'+(proof?'verify':'start')+'">'+form+'</form></main></body></html>',200,'text/html; charset=utf-8',[],{'Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
 }
 async function smallForm(req){
  if(!(req.headers.get('Content-Type')??'').toLowerCase().startsWith('application/x-www-form-urlencoded')||Number(req.headers.get('Content-Length')||0)>SIZE||!req.body)return null;
@@ -64,7 +64,10 @@ async function smallForm(req){
 export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}){
  async function descope(env,path,body){
   try{
-   const r=await outbound(DESCOPE+path,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.DESCOPE_PROJECT_ID,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(9000)});
+   const otp=path.startsWith('/v1/auth/otp/');
+   if(otp&&!env.DESCOPE_AUTH_MANAGEMENT_KEY)return {ok:false,status:503};
+   const bearer=env.DESCOPE_PROJECT_ID+(otp?':'+env.DESCOPE_AUTH_MANAGEMENT_KEY:'');
+   const r=await outbound(DESCOPE+path,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(9000)});
    if(!r.ok)return {ok:false,status:r.status};
    return {ok:true,data:await r.json()};
   }catch(e){
@@ -85,7 +88,7 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
     !env.PRIVATE?.get||!env.OTP_IP?.limit||!env.OTP_MAIL?.limit)return reply('Protected site is not configured.',503);
   const p=u.pathname,m=req.method,o=u.origin,key=await keyFor(env);
   if(m==='POST'){
-   if(req.headers.get('Origin')!==o)return reply('Forbidden.',403);
+   if(req.headers.get('Origin')!==o)return errorPage('Open the sign-in page again before submitting.',403);
    if(p==='/auth/logout')return redirect('/',Object.values(COOKIE).map(clear));
    if(p!=='/auth/otp/start'&&p!=='/auth/otp/verify')return missing();
    const f=await smallForm(req);if(!f)return reply('Invalid request.',400);
@@ -143,7 +146,7 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
   if(!Object.hasOwn(files,p)&&!isPdf)return missing();
   if(!verified)return reply('Sign in required.',401);
   const name=p==='/'?'index.html':p.slice(1), resource=await env.PRIVATE.get(name,'arrayBuffer');
-  return resource?reply(m==='HEAD'?null:resource,200,isPdf?'application/pdf':files[p],[],isPdf?{'Content-Disposition':'inline; filename="'+p.split('/').pop()+'"'}:{}):missing();
+  return resource?reply(m==='HEAD'?null:resource,200,isPdf?'application/pdf':files[p],[],isPdf?{'Content-Disposition':'inline; filename="'+p.split('/').pop()+'"'}:p==='/'||p==='/index.html'?{'Referrer-Policy':'same-origin'}:{}):missing();
  }
  return {async fetch(req,env){try{return await run(req,env);}catch{return reply('Protected site temporarily unavailable.',503)}}};
 }
