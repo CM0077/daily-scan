@@ -11,7 +11,7 @@ Use `ENABLE_PIN_ACCOUNTS=yes` to disable shared-key login. Do not set `ACCESS_KE
 ```sql
 INSERT INTO access_users (username) VALUES ('viewer_example');
 ```
-From a private local terminal, run `python share-key/issue_pin.py viewer_example --origin https://YOUR-PROTECTED-HOST.pages.dev` and enter the owner token in the hidden prompt. Give the PIN to the intended viewer privately. The PIN is shown only to the issuer, expires after 20 minutes, works once, and locks after five wrong attempts. An authenticated session lasts up to four hours. Reissuing a PIN or disabling a username revokes its existing sessions. Never include a live PIN in a repo commit, workflow output, or sample data. Keep preview hostname(s) blocked.
+From a private local terminal, run `python share-key/issue_pin.py viewer_example --origin https://YOUR-PROTECTED-HOST.pages.dev` and enter the owner token in the hidden prompt. Give the PIN to the intended viewer privately. The PIN is shown only to the issuer, expires after 20 minutes, works once, and locks after five wrong attempts. The browser can remember an approved username for up to 30 days; the reusable password itself does not expire. Reissuing a PIN or disabling a username revokes its existing sessions. Never include a live PIN in a repo commit, workflow output, or sample data. Keep preview hostname(s) blocked.
 
 ### Reusable passwords
 After adding a username to the D1 allowlist, issue a unique reusable password once:
