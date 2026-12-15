@@ -8,12 +8,13 @@ import shutil
 from pathlib import Path
 
 CHANGES = [
-    (" const base=local?location.origin+'/reports/':'https://raw.githubusercontent.com/CM0077/nse-screener/professional-upgrade/reports/';",
+    ('<p><a id="reportDirectory" href="https://github.com/CM0077/daily-scan/tree/professional-upgrade/reports">View report archive on GitHub</a></p>', ''),
+    (" const base=local?location.origin+'/reports/':'https://raw.githubusercontent.com/CM0077/daily-scan/professional-upgrade/reports/';",
      " const base=location.origin+'/reports/';"),
     ("credentials:'omit'", "credentials:'same-origin'"),
-    ("const impactFeed='https://raw.githubusercontent.com/CM0077/nse-screener/refs/heads/market-impact-feed/docs/market-impact.json';\n",""),
+    ("const impactFeed='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/market-impact-feed/docs/market-impact.json';\n",""),
     ("[impactFeed,'market-impact.json']", "['market-impact.json']"),
-    ("const raw='https://raw.githubusercontent.com/CM0077/nse-screener/refs/heads/professional-upgrade/docs/snapshot.json';\n",""),
+    ("const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';\n",""),
     (" const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];",
      " const endpoints=['snapshot.json'];"),
     ("refresh();setInterval(refresh,15000);", "refresh();setInterval(()=>{if(!document.hidden)refresh()},60000);"),
