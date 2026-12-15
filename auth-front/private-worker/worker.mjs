@@ -67,8 +67,12 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
    const otp=path.startsWith('/v1/auth/otp/');
    if(otp&&!env.DESCOPE_AUTH_MANAGEMENT_KEY)return {ok:false,status:503};
    const bearer=env.DESCOPE_PROJECT_ID+(otp?':'+env.DESCOPE_AUTH_MANAGEMENT_KEY:'');
-   const r=await outbound(DESCOPE+path,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(9000)});
-   if(!r.ok)return {ok:false,status:r.status};
+   const r=await outbound(DESCOPE+path,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+bearer,'x-descope-project-id':env.DESCOPE_PROJECT_ID,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(9000)});
+   if(!r.ok){
+    let body;try{body=await r.json();}catch{}
+    const providerCode=typeof body?.errorCode==='string'&&/^E[0-9]{6}$/.test(body.errorCode)?body.errorCode:undefined;
+    return {ok:false,status:r.status,providerCode};
+   }
    return {ok:true,data:await r.json()};
   }catch(e){
    const kind=['TypeError','AbortError','TimeoutError','SyntaxError'].includes(e?.name)?e.name:'Error';
@@ -123,7 +127,7 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
     if(!(await env.OTP_MAIL.limit({key:email})).success)return errorPage('Too many code requests. Please wait and try again.',429);
     trace.step='otp-send';
     const start=await descope(env,'/v1/auth/otp/signup-in/email',{loginId:email});
-    if(!start.ok)return errorPage('Code could not be sent. Please try again later.',start.status===429?429:502);
+    if(!start.ok)return errorPage('Code could not be sent. Please try again later. Support reference: '+(start.providerCode??('EMAIL-'+String(start.status))),start.status===429?429:502);
     trace.step='otp-proof';
     const proof=await seal(key,o,COOKIE.otp,{email,googleSub:pending?.sub??null},TTL.challenge);
     return redirect('/auth/email?step=verify',[cookie(COOKIE.otp,proof,TTL.challenge)]);
