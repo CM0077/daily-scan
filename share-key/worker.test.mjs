@@ -76,3 +76,42 @@ test('service upload is private and cannot be authorized by the browser PIN',asy
  assert.equal((await f.hit('/snapshot.json')).status,401);
  assert.equal((await f.hit('/runtime/state.json')).status,404);
 });
+
+test('owner issues a random single-use PIN only for an existing username',async()=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const {readFileSync}=await import('node:fs');
+ const db=new DatabaseSync(':memory:');
+ db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+ db.exec("INSERT INTO access_users (username) VALUES ('viewer_one')");
+ const f=fixture();
+ const owner=Buffer.alloc(32,99).toString('base64url');
+ const env={...f.env,ACCESS_KEY:undefined,ENABLE_PIN_ACCOUNTS:'yes',OWNER_TOKEN:owner,ACCESS_DB:{
+  prepare(sql){return {bind(...params){return {first:async()=>db.prepare(sql.replace(/\?\d+/g,'?')).get(...params)??null};}};}
+ }};
+ const app=createApp({limit:async()=>true});
+ const req=(p,opts={})=>app.fetch(new Request(origin+p,opts),env);
+ const issue=(username,auth=owner)=>req('/_owner/pin',{method:'POST',headers:{Authorization:'Bearer '+auth},body:new URLSearchParams({username})});
+ const enter=(username,key)=>req('/access',{method:'POST',headers:{Origin:origin,'CF-Connecting-IP':'203.0.113.5'},body:new URLSearchParams({username,key})});
+ assert.match(await (await req('/')).text(),/name="username"/);
+ assert.equal((await issue('viewer_one','invalid')).status,403);
+ assert.equal((await issue('no_such_user')).status,404);
+ const r=await issue('viewer_one');
+ assert.equal(r.status,200);
+ assert.match(r.headers.get('Cache-Control'),/no-store/);
+ const {pin}=await r.json();assert.match(pin,/^\d{4}$/);
+ const row=db.prepare('SELECT pin_digest FROM access_users').get();
+ assert.notEqual(row.pin_digest,pin);
+ assert.equal((await enter('viewer_one','1000001')).status,403);
+ const login=await enter('viewer_one',pin); assert.equal(login.status,303);
+ const cookie=login.headers.get('Set-Cookie').split(';')[0];
+ assert.equal((await enter('viewer_one',pin)).status,403);
+ assert.equal((await req('/snapshot.json',{headers:{Cookie:cookie}})).status,200);
+ assert.equal((await issue('viewer_one')).status,200);
+ assert.equal((await req('/snapshot.json',{headers:{Cookie:cookie}})).status,401);
+ const next=await (await issue('viewer_one')).json(), wrong=next.pin==='0000'?'0001':'0000';
+ for(let i=0;i<5;i++)assert.equal((await enter('viewer_one',wrong)).status,403);
+ assert.equal((await enter('viewer_one',next.pin)).status,403);
+ const fresh=await (await issue('viewer_one')).json();
+ db.exec("UPDATE access_users SET pin_expires=0");
+ assert.equal((await enter('viewer_one',fresh.pin)).status,403);
+});
