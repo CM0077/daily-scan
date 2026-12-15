@@ -428,6 +428,11 @@ function expectedDailySession(local){
 }
 const cal = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',weekday:'long',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 function session(){const p=Object.fromEntries(cal.formatToParts(new Date()).map(v=>[v.type,v.value]));const day=p.year+'-'+p.month+'-'+p.day,m=Number(p.hour)*60+Number(p.minute), holiday=obj(model.holidays)[day], known=list(model.calendar_years).includes(p.year), weekend=['Saturday','Sunday'].includes(p.weekday), open=known&&!weekend&&!holiday&&m>=555&&m<930, entries=open&&m>=560&&m<=870;let label=weekend?'Market closed · Weekend':holiday?'Market closed · '+holiday:!known?'NSE calendar not verified':m<555?'Before market open':m>=930?'Market closed':m<560?'Market open · First candle':m<575?'Market open · Early scan':m<=870?'Market open · Scanning':'Market open · Tracking only';return {p,day,m,holiday,open,entries,label}}
+// Front-page data rolls at 08:00 IST; market windows still use the actual calendar day.
+function overviewDate(local){
+ if(local.m>=8*60)return local.day;
+ return new Date(Date.parse(local.day+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+}
 function clock(){const v=session(),s=$('session');
  if(isDelivery()){
   const last=sessionOf(obj(currentModel().snapshot));
@@ -615,9 +620,12 @@ const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h
 };
 const ranked=c=>list(c.snap.signals).filter(x=>x.side==='BUY').map(x=>signalRow(x,x.time_ist??c.snap.time_ist,c.evaluated)).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
 function overviewScan(c,strategy){
- const today=c.local.day;
+ const today=overviewDate(c.local);
  const sameSession=strategy==='delivery'?c.evaluated===today:sessionOf(c.snap)===today;
- if(sameSession)return c;
+ if(sameSession){
+  if(today===c.local.day)return c;
+  return {...c,archivedReady:c.ready,ready:false,live:false,decision:'WAIT',reason:'Previous day’s scan · Not current. Overview resets at 08:00 IST.'};
+ }
  const reason=failed?'Refresh failed. Waiting for today’s data.':
   strategy==='delivery'?'Waiting for today’s completed Delivery scan.':
   !c.local.entries?'Waiting for today’s Intraday scan. Entry starts at 09:20 IST.':
@@ -625,7 +633,7 @@ function overviewScan(c,strategy){
  return {...c,snap:{},m:{},ready:false,live:false,decision:'WAIT',lastBar:'',reason};
 }
 function homeBuys(d,c){
- const date=c.local.day;
+ const date=overviewDate(c.local);
  if(c.live)return {kind:'current',date,rows:ranked(c)};
  const records=list(d.history).length?list(d.history):list(d.rows);
  const ordered=records.filter(r=>r.side==='BUY'&&r.symbol&&dateKey(r.session||r.time_ist)===date)
@@ -636,6 +644,7 @@ function homeBuys(d,c){
   seen.add(r.symbol);
   rows.push(r);
  }
+ if(!rows.length&&c.archivedReady)rows.push(...ranked(c));
  return {kind:rows.length?'logged':'empty',date,rows};
 }
 let frontRenderKey='';
@@ -656,7 +665,7 @@ function drawFrontBuys(){
   head.append(el('h3',title),decisionBadge(decision));card.append(head);
   const dateLabel=v.date?' · '+new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(v.date+'T00:00:00Z')):'';
   const count=v.rows.length+' '+(v.rows.length===1?'signal':'signals');
-  const status=v.kind==='logged'?count+dateLabel+' · Logged today, not current':v.kind==='current'?(v.rows.length?count+dateLabel+(early?' · Early momentum':' · Latest scan'):'No BUY in latest scan'+dateLabel):reason;
+  const status=v.kind==='logged'?count+dateLabel+' · Logged, not current':v.kind==='current'?(v.rows.length?count+dateLabel+(early?' · Early momentum':' · Latest scan'):'No BUY in latest scan'+dateLabel):reason;
   const dateLine=el('p',status,'muted');if(v.date)dateLine.title=v.date;card.append(dateLine);
   if(v.rows.length){
    const region=el('div',null,'front-list');
@@ -686,19 +695,19 @@ function showAll(c){
  plain('livePage',items.length?num(items.length)+' results · Page '+(livePage+1)+' of '+pages:'No ranked BUY results');
  set('liveRows',[signalTable(items.slice(livePage*size,(livePage+1)*size),c.live?'No ranked BUY signals match this filter.':'No current BUY signals. Earlier signals are in Signal History.')]);
 }
-function compactQuotes(d,keys,day){return keys.map(([k,n])=>{
+function compactQuotes(d,keys,day,actualDay=day){return keys.map(([k,n])=>{
  const q=obj(obj(d.indices)[k]);
  if(dateKey(q.time)!==day||!isNum(q.price))return tile(n,'—','Waiting for today’s quote');
- return tile(n,num(q.price,2),pct(q.session_change)+(q.delayed?' · Delayed':''),Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'');
+ return tile(n,num(q.price,2),pct(q.session_change)+(day!==actualDay?' · Previous day':q.delayed?' · Delayed':''),Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'');
 })}
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
- const completeStats=shown&&(!isDelivery()||ov.ready);
- const scanLabel=ov.live?'Latest complete scan':shown?'Logged today · not current':'No scan today';
+ const completeStats=shown&&(!isDelivery()||ov.ready||ov.archivedReady);
+ const scanLabel=ov.live?'Latest complete scan':shown?'Logged · not current':'No scan for this day';
  plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
  plain('watchIntro',isDelivery()?'Daily-chart setups near 20-session resistance. A watch is not a BUY. Updates use completed daily candles.':'Watchlist candidates are not BUY signals. Early momentum checks start at 9:20 AM IST; confirmed opening-range checks start at 9:35 AM IST. Both require completed candles.');
  plain('marketModeNote','Shared NSE index feed · '+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
- set('indexTiles',compactQuotes(d,idx,c.local.day));
+ set('indexTiles',compactQuotes(d,idx,overviewDate(c.local),c.local.day));
  set('marketTiles',q);
  set('signalTiles',[tile('BUY',num(completeStats?(metrics.buy_count??(ov.live?accepted.length:null)):null),scanLabel,ov.live&&accepted.length?'good':''),tile('WATCH',num(completeStats?(metrics.watch_count??(ov.ready?list(ov.snap.watches).length:null)):null),ov.ready?'Near breakout':scanLabel,'wait'),tile('Rejected',num(completeStats?(metrics.rejected_count??metrics.rejected):null),completeStats&&metrics.rejected_count!=null?'Eligible but no setup':'No exact count','bad')]);
  const status=norm(ov.decision);set('scanOverview',[b(ov.decision,colorFor(status)),el('span',(isDelivery()?'Delivery':'Intraday')+' · '+ov.reason)]);set('decision',[b(ov.decision,colorFor(status)),el('span',' '+ov.reason,'reason')]);$('decision').title=ov.reason;
@@ -1007,7 +1016,7 @@ async function refreshImpact(){
  }finally{impactBusy=false;drawImpact()}
 }
 let overviewDay='';
-function render(){const d=currentModel(),c=scans(d);overviewDay=c.local.day;clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
+function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
  const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
 const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';
@@ -1029,7 +1038,7 @@ $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentMo
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
 for(const id of ['historyFilter','historyDate','historySide'])$(id).addEventListener('input',()=>{outcomePage=0;drawHistory(currentModel())});
- render();setInterval(()=>{if(session().day!==overviewDay)render();else clock();},1000);refresh();setInterval(refresh,15000);refreshImpact();setInterval(refreshImpact,300000);
+ render();setInterval(()=>{if(overviewDate(session())!==overviewDay)render();else clock();},1000);refresh();setInterval(refresh,15000);refreshImpact();setInterval(refreshImpact,300000);
 </script>
 </body>
 </html>
