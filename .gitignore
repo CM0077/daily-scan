@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 yahoo_download.log
+
+# Local dashboard export (published Pages files are under docs/)
+/site/
