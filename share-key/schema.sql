@@ -7,5 +7,7 @@ CREATE TABLE IF NOT EXISTS access_users (
   pin_digest TEXT,
   pin_expires INTEGER NOT NULL DEFAULT 0,
   pin_tries INTEGER NOT NULL DEFAULT 0,
+  password_tag TEXT,
+  password_salt TEXT,
   session_version TEXT
 );
