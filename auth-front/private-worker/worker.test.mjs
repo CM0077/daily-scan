@@ -119,3 +119,20 @@ test('altered, cross-purpose, duplicate cookies fail',async()=>{
   assert.equal((await f.request('/snapshot.json',{headers:{Cookie:v}})).status,401);
  }
 });
+
+test('network failure fails closed without exposing upstream details',async()=>{
+ const f=fixture();
+ const broken=createApp({outbound:async()=>{throw new TypeError('private upstream detail')}});
+ const start=await broken.fetch(new Request(origin+'/auth/google'),f.env);
+ assert.equal(start.status,503); assert.equal(start.headers.has('Set-Cookie'),false);
+ const body=await start.text();assert.match(body,/Google sign-in is temporarily unavailable/);assert.doesNotMatch(body,/private upstream detail/);
+ assert.equal((await broken.fetch(new Request(origin+'/snapshot.json'),f.env)).status,401);
+});
+test('default transport invokes global fetch with its receiver',async()=>{
+ const original=globalThis.fetch; let invoked=false; const f=fixture();
+ try{
+  globalThis.fetch=function(url){assert.equal(this,globalThis);invoked=true;return Promise.resolve(Response.json({url:'https://accounts.google.com/o/oauth2/v2/auth'}))};
+  const app=createApp();
+  assert.equal((await app.fetch(new Request(origin+'/auth/google'),f.env)).status,303);assert.equal(invoked,true);
+ }finally{globalThis.fetch=original;}
+});
