@@ -1,0 +1,29 @@
+name = "nse-screener-secure-staging"
+main = "worker.mjs"
+compatibility_date = "2026-12-15"
+workers_dev = true
+preview_urls = false
+
+# Use a dedicated private KV namespace. Never bind the public GitHub Pages site.
+# Replace example identifiers only in a deploy config, not in the committed file.
+[[kv_namespaces]]
+binding = "PRIVATE"
+id = "<private-kv-namespace-id>"
+
+[[ratelimits]]
+name = "OTP_IP"
+namespace_id = "46001"
+simple = { limit = 6, period = 60 }
+
+[[ratelimits]]
+name = "OTP_MAIL"
+namespace_id = "46002"
+simple = { limit = 2, period = 60 }
+
+[vars]
+ENABLE_AUTH = "no"
+SITE_ORIGIN = "https://nse-screener-secure-staging.<account-subdomain>.workers.dev"
+DESCOPE_PROJECT_ID = "<project-id>"
+TURNSTILE_SITE_KEY = "<site-key>"
+# Set SESSION_KEY (32 random bytes, unpadded base64url) and TURNSTILE_SECRET
+# using scoped Worker secrets; never commit them. Deploy fail-closed first.
