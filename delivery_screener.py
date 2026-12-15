@@ -10,6 +10,9 @@ from datetime import date, time, datetime, timedelta
 import math
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
 from xml.sax.saxutils import escape
 
@@ -24,6 +27,7 @@ HORIZON = 20
 PRICE_HIT_PCT = 5
 NEWS_LIMIT = 5
 NIFTY100_URL = "https://archives.nseindia.com/content/indices/ind_nifty100list.csv"
+NIFTY500_URL = "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
 MIN_TURNOVER = 10.0  # crore INR of mean daily close × volume, preceding 20 sessions
 MIN_RVOL = 1.5
 MIN_COVERAGE = 0.75
@@ -645,15 +649,133 @@ def nifty100_universe(refresh=False):
         return [], "NSE Nifty 100 constituent list unavailable"
 
 
+def parse_nifty500(csv_text):
+    """Validate the official list and preserve all series for the lookup."""
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    if not {"Symbol", "Series", "Company Name"}.issubset(reader.fieldnames or []):
+        raise ValueError("Invalid Nifty 500 constituent CSV columns.")
+    members = {}
+    for row in reader:
+        symbol = (row.get("Symbol") or "").strip().upper()
+        series = (row.get("Series") or "").strip().upper()
+        name = (row.get("Company Name") or "").strip()
+        if (not re.fullmatch(r"[A-Z0-9&._-]+", symbol) or symbol in members
+                or not re.fullmatch(r"[A-Z0-9]+", series) or not name):
+            raise ValueError("Invalid or duplicate Nifty 500 constituent.")
+        members[symbol] = {"name": name, "series": series}
+    if len(members) != 500 or sum(row["series"] == "EQ" for row in members.values()) < 450:
+        raise ValueError("Expected 500 Nifty 500 constituents and at least 450 EQ entries.")
+    return members
+
+
+def fetch_nifty500():
+    import requests
+    response = requests.get(NIFTY500_URL, timeout=20)
+    response.raise_for_status()
+    return parse_nifty500(response.text)
+
+
+def add_nifty500_lookup_entries(snapshot, members):
+    """List non-EQ members without generating a score or a BUY for them."""
+    entries = snapshot["lookup"]
+    for symbol, row in members.items():
+        if row["series"] != "EQ":
+            entries.append(dict(symbol=symbol, name=row["name"], status="WAIT",
+                                reason=f"NSE series {row['series']} is not evaluated by this EQ-only scanner."))
+    entries.sort(key=lambda row: row["symbol"])
+    snapshot["metrics"]["index_constituents"] = len(members)
+    snapshot["metrics"]["outside_eq"] = sum(row["series"] != "EQ" for row in members.values())
+
+
+LIVE_WIDE_FILES = (*FILES, "delivery_status.json", "delivery_performance.json")
+LIVE_WIDE_TIMEOUT = 360
+
+
+def approved_wide_snapshot(snapshot, session):
+    """Do not promote a thin, stale, scoped, or incomplete expanded run."""
+    m = snapshot.get("metrics") or {}
+    keys = ("liquidity_received", "eligibility_universe", "received", "universe")
+    values = [m.get(k) for k in keys]
+    if any(not isinstance(x, int) or isinstance(x, bool) for x in values):
+        return False
+    raw, eligible, evaluated, shortlisted = values
+    rows = snapshot.get("lookup") or []
+    return (
+        snapshot.get("status") in {"BUY", "WATCH", "DO NOT BUY"}
+        and not snapshot.get("scoped") and not snapshot.get("replay")
+        and snapshot.get("session") == session.isoformat()
+        and snapshot.get("candle_end") == session_stamp(session).isoformat()
+        and len(rows) == len({r["symbol"] for r in rows}) == 500
+        and m.get("index_constituents") == 500
+        and 0 < shortlisted <= eligible <= 500
+        and 0 <= raw <= eligible and 0 <= evaluated <= shortlisted
+        and raw * 100 >= eligible * 95 and evaluated * 100 >= shortlisted * 95
+    )
+
+
+def try_live_nifty500(out, session, max_symbols=None):
+    """Run in a temporary directory so a timeout leaves today's output untouched."""
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".delivery-wide-", dir=out) as area:
+        candidate = Path(area).resolve()
+        for name in LIVE_WIDE_FILES:
+            old = out / name
+            if old.is_file():
+                shutil.copy2(old, candidate / name)
+        command = [sys.executable, "-u", str(Path(__file__).resolve()),
+                   "--_wide-candidate", "--out", str(candidate)]
+        if max_symbols is not None:
+            command.extend(("--max-symbols", str(max_symbols)))
+        try:
+            run = subprocess.run(command, capture_output=True, text=True, timeout=LIVE_WIDE_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            print("Nifty 500 Delivery attempt did not finish; using Nifty 100 fallback.", flush=True)
+            return False
+        if run.returncode or any(marker in (run.stderr + run.stdout).lower()
+                                 for marker in ("too many requests", "yfratelimiterror", "invalid crumb")):
+            print("Nifty 500 Delivery data unavailable or throttled; using Nifty 100 fallback.", flush=True)
+            return False
+        try:
+            snapshot = read_json(candidate / FILES[0], {})
+            report = Path("reports") / f"delivery_report_{session.isoformat()}.pdf"
+            ready = (approved_wide_snapshot(snapshot, session)
+                     and snapshot.get("report") == report.as_posix()
+                     and all((candidate / name).is_file() for name in LIVE_WIDE_FILES)
+                     and (candidate / report).read_bytes().startswith(b"%PDF-"))
+        except (OSError, TypeError, ValueError, KeyError):
+            ready = False
+        if not ready:
+            print("Nifty 500 Delivery data did not pass the freshness and coverage checks; using Nifty 100 fallback.", flush=True)
+            return False
+        (out / "reports").mkdir(exist_ok=True)
+        (candidate / report).replace(out / report)
+        for name in (*LIVE_WIDE_FILES[1:], LIVE_WIDE_FILES[0]):
+            (candidate / name).replace(out / name)
+        m = snapshot["metrics"]
+        print(f"Nifty 500 Delivery {session}: {m['received']}/{m['universe']} shortlisted stocks "
+              f"evaluated; {m['liquidity_received']}/{m['eligibility_universe']} EQ intake. "
+              f"PDF ready. Snapshot status: {snapshot['status']}.", flush=True)
+        return True
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--date", type=date.fromisoformat, help="Isolated historical scan at completed session close")
     p.add_argument("--out", type=Path, default=Path("."), help="Output root; replay nests under delivery_replay/DATE")
     p.add_argument("--symbols", help="Explicit fixed universe; comma separated NSE cash-equity tickers")
-    p.add_argument("--max-symbols", type=int, default=300, help="Maximum deep-analysis shortlist")
+    p.add_argument("--max-symbols", type=int, help="Maximum deep-analysis shortlist (default 300; Nifty 500: 500)")
+    p.add_argument("--nifty500", action="store_true", help="Isolated Nifty 500 Delivery validation; never writes the live output")
     p.add_argument("--refresh-universe", action="store_true", help="Fetch the official universe list instead of only the bundled fallback")
     p.add_argument("--all-eq", action="store_true", help="Research the broader NSE cash-equity list instead of Nifty 100 (much slower)")
+    p.add_argument("--_wide-candidate", action="store_true", help=argparse.SUPPRESS)
     a = p.parse_args()
+    max_requested = a.max_symbols
+    if a._wide_candidate and (a.date or a.symbols or a.all_eq or a.nifty500 or a.refresh_universe):
+        p.error("Live candidate cannot be combined with another mode")
+    if a.nifty500 and (a.symbols or a.all_eq):
+        p.error("--nifty500 cannot be combined with --symbols or --all-eq")
+    if a.max_symbols is None:
+        a.max_symbols = 500 if a.nifty500 or a._wide_candidate else 300
     if not 1 <= a.max_symbols <= 1000:
         p.error("--max-symbols must be from 1 to 1000")
     now = pd.Timestamp.now(tz=scr.IST)
@@ -665,7 +787,21 @@ def main():
         p.error("Choose a completed NSE session")
     if day < recent - timedelta(days=380):
         p.error("Older sessions lack enough warm-up in the free two-year source window")
-    if a.symbols:
+    live_wide = a.refresh_universe and not (a.symbols or a.all_eq or a.nifty500 or a.date)
+    fallback = False
+    if live_wide and any(h.startswith(f"{day.year}-") for h in holidays):
+        if try_live_nifty500(a.out, day, max_requested):
+            return
+        fallback = True
+    index_members = {}
+    if a.nifty500 or a._wide_candidate:
+        try:
+            index_members = fetch_nifty500()
+        except (OSError, ValueError) as exc:
+            p.error(f"Nifty 500 constituent list unavailable: {exc}")
+        universe = sorted(symbol for symbol, row in index_members.items() if row["series"] == "EQ")
+        source = "NSE Indices Nifty 500 (current official constituent list; EQ scoring only)"
+    elif a.symbols:
         universe = list(dict.fromkeys(x.strip().upper() for x in a.symbols.split(",") if x.strip()))
         if not universe or any(not re.fullmatch(r"[A-Z0-9&._-]+", symbol) for symbol in universe):
             p.error("Supply valid NSE stock symbols")
@@ -678,7 +814,9 @@ def main():
             universe, source = [], "NSE universe unavailable"
     else:
         universe, source = nifty100_universe(refresh=a.refresh_universe and not a.date)
-    if a.date:
+    if a.nifty500:
+        out = a.out / "delivery_nifty500_validation" / day.isoformat()
+    elif a.date:
         out = a.out / "delivery_replay" / day.isoformat()
     elif a.symbols:
         scoped_snapshot = read_json(a.out / FILES[0], {})
@@ -725,11 +863,17 @@ def main():
         data = {sym:quotes[sym] for sym in targets if sym in quotes}
         data.update(fetch(sorted(targets - set(universe)), "2y"))
     benchmark = fetch_benchmark() if scan_enabled else None
+    company_names = nse_company_names()
+    company_names.update({symbol: row["name"] for symbol, row in index_members.items()})
     snapshot = scan(universe, shortlist, data, benchmark, day, holidays, now,
                     liquidity_received=len(coverage), source=source,
-                    turnover_by_symbol=coverage, company_names=nse_company_names())
+                    turnover_by_symbol=coverage, company_names=company_names)
+    if index_members:
+        add_nifty500_lookup_entries(snapshot, index_members)
+    if fallback:
+        snapshot["metrics"]["nifty500_fallback"] = True
     snapshot["replay"] = bool(a.date)
-    snapshot["scoped"] = bool(a.symbols)
+    snapshot["scoped"] = bool(a.symbols or a.nifty500)
     if a.date:
         snapshot["replay_scope"] = "Point-in-time price inputs; not point-in-time NSE membership."
     if not calendar_verified:
