@@ -73,10 +73,6 @@ main>section{background:var(--panel);border:1px solid var(--border);border-radiu
 .impact-panel .impact-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.24rem .4rem;line-height:1.15}
 #impactNote{margin-top:.53rem}
 .news-feed{max-width:76rem}.news-feed article{padding:.72rem 0;border-top:1px solid var(--border);overflow-wrap:anywhere}.news-feed article h3{margin:.32rem 0;font-size:1rem}.news-feed article p{margin:.3rem 0}.news-feed .impact-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .55rem;font-size:.78rem}.news-feed time{color:var(--muted)}.news-stock-section{margin-top:1rem;padding-top:.65rem;border-top:1px solid var(--border)}
-#sessionGuide{margin:.65rem 0 0;padding:.38rem .48rem;background:var(--panel-2)}
-#sessionGuide>summary{font-size:.8rem}
-#sessionGuide ol{margin:.45rem 0 .4rem;padding-left:1.15rem;font-size:.76rem}
-#sessionGuide li+li{margin-top:.32rem}
 .impact-jump{display:none}
 @media(max-width:1099px){.impact-jump{display:inline}}
 .overview-heading{display:flex;gap:12px;align-items:baseline;justify-content:space-between;margin:1px 0 10px}
@@ -280,7 +276,6 @@ main{padding-top:8px;padding-bottom:14px}
  #marketImpact #impactStories{max-block-size:var(--overview-scroll-height,clamp(6rem,calc(100dvh - 295px),31rem))}
  #marketImpact article{padding:.48rem .28rem .48rem 0}
  #marketImpact p{margin-block:.18rem .3rem}
- #marketImpact #sessionGuide{margin-top:.4rem}
 }
 </style>
 </head>
@@ -317,7 +312,7 @@ main{padding-top:8px;padding-bottom:14px}
     <span class="hit-caption hit-note" id="deliveryHitNote" title="Looks at daily highs over the next 20 NSE sessions, starting after the signal day. Exactly 5% does not count. Early hits are shown separately until the full window ends.">More than 5% above entry within 20 sessions · Not a profit rate</span>
   </aside>
   </div>
-  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a href="#sessionGuide">Session guide</a><a class="impact-jump" href="#news">Market news</a><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
+  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a class="impact-jump" href="#news">Market news</a><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
   <div class="grid" id="indexTiles" aria-label="Market overview"></div>
   <div id="scanDetails" role="region" aria-labelledby="scanDetailsLabel">
     <div class="scan-heading"><span id="scanDetailsLabel">Scan status and details</span><span id="scanOverview"></span></div>
@@ -335,15 +330,6 @@ main{padding-top:8px;padding-bottom:14px}
     <div id="impactStories" class="news-scroll" role="region" aria-label="Market-moving headlines" tabindex="0"></div>
     <p><a href="#news">Open Market News →</a></p>
     <p id="impactNote" class="muted">Major events only. Checks are scheduled; breaking news may be delayed.</p>
-    <details id="sessionGuide">
-      <summary>Session guide · IST</summary>
-      <ol>
-        <li><strong>Before the open:</strong> Read the news above and check the <a href="https://github.com/CM0077/daily-scan/actions/workflows/screener.yml" target="_blank" rel="noopener noreferrer">9:05 AM scheduled run</a>. If it’s active, don’t start another run.</li>
-        <li><strong>9:20 AM:</strong> The early check needs a completed, fresh candle. Opening-range confirmation starts at <strong>9:35 AM</strong>. WAIT means no current BUY is verified.</li>
-        <li><strong>After 3:30 PM:</strong> Open <a href="#reports">Reports</a> once the closing PDF is published. Leave Delivery on WAIT until the daily scan verifies its data.</li>
-      </ol>
-      <p class="muted">For paper trading, log the signal time, entry and stop without placing an order.</p>
-    </details>
   </aside>
 </section>
 <section id="live"><h2 id="liveTitle">All BUY Signals</h2><p id="liveState"></p><div class="entrybar"><label>Stock <input id="liveFilter" placeholder="Filter symbol" autocomplete="off"></label></div><div class="pager"><button type="button" id="livePrev">Previous</button><p id="livePage" class="countbar"></p><button type="button" id="liveNext">Next</button></div><div id="liveRows" class="scroll"></div></section>
@@ -425,7 +411,6 @@ for(const [name,keys] of navGroups){
 function showRoute(){
  const target=Object.hasOwn(sections,location.hash.slice(1))?location.hash.slice(1):'dashboard';
  document.body.dataset.dashboardSection=target;
- if(location.hash==='#sessionGuide')$('sessionGuide').open=true;
  for(const key of Object.keys(sections))$(key).hidden=key!==target;
  for(const a of $('nav').querySelectorAll('a')){if(a.dataset.key===target)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
  $('moreNav').toggleAttribute('data-active',!primary.includes(target));
