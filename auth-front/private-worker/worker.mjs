@@ -61,11 +61,17 @@ async function smallForm(req){
  try{for(;;){const x=await rd.read();if(x.done)break;n+=x.value.byteLength;if(n>SIZE){await rd.cancel();return null;}parts.push(x.value);}}finally{rd.releaseLock();}
  const all=new Uint8Array(n);let off=0;for(const p of parts){all.set(p,off);off+=p.byteLength;}return new URLSearchParams(dec.decode(all));
 }
-export function createApp({outbound=fetch}={}){
+export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}){
  async function descope(env,path,body){
-  const r=await outbound(DESCOPE+path,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.DESCOPE_PROJECT_ID,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(7000)});
-  if(!r.ok)return {ok:false,status:r.status};
-  return {ok:true,data:await r.json()};
+  try{
+   const r=await outbound(DESCOPE+path,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.DESCOPE_PROJECT_ID,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(9000)});
+   if(!r.ok)return {ok:false,status:r.status};
+   return {ok:true,data:await r.json()};
+  }catch(e){
+   const kind=['TypeError','AbortError','TimeoutError','SyntaxError'].includes(e?.name)?e.name:'Error';
+   console.warn('NSE auth provider request failed:',kind);
+   return {ok:false,status:502};
+  }
  }
  async function captcha(req,env,token,hostname){
   if(!token||token.length>2048)return false;
@@ -101,7 +107,7 @@ export function createApp({outbound=fetch}={}){
    const verify=await descope(env,'/v1/auth/otp/verify/email',{loginId:proof.email,code});
    const user=verify.data?.user;
    if(!verify.ok||typeof verify.data?.sessionJwt!=='string'||user?.verifiedEmail!==true||user.test===true||gmail(user.email)!==proof.email||
-     !identifier(user.userId)||(proof.googleSub&&proof.googleSub!==user.userId))return errorPage('Code missing, invalid or expired. Try again.',verify.status===429?429:403);
+     !identifier(user.userId)||(proof.googleSub&&proof.googleSub!==user.userId))return verify.status>=500?errorPage('Email verification is temporarily unavailable. Please try again.',502):errorPage('Code missing, invalid or expired. Try again.',verify.status===429?429:403);
    const session=await seal(key,o,COOKIE.session,{sub:user.userId,verifiedBy:'email-otp'},TTL.session);
    return redirect('/',[cookie(COOKIE.session,session,TTL.session),clear(COOKIE.otp),clear(COOKIE.pending),clear(COOKIE.google)]);
   }
