@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "checked_at": "2026-12-16T02:30:04+05:30",
+  "checked_at": "2026-12-16T04:29:23+05:30",
   "status": "verified",
   "items": [
     {
@@ -29,15 +29,6 @@
       "source": "Reuters",
       "url": "https://www.reuters.com/business/energy/opec-set-output-quotas-when-security-issues-resolved-saudi-arabia-says-2026-12-15/",
       "published_at": "2026-12-15T10:38:27Z"
-    },
-    {
-      "category": "INFLATION",
-      "status": "confirmed",
-      "headline": "India’s retail inflation rose to 6.17% in November",
-      "impact": "The provisional reading rose from 6.09% in October and stayed above 6%. Persistent inflation can affect RBI rate expectations and borrowing costs.",
-      "source": "MoSPI",
-      "url": "https://www.mospi.gov.in/uploads/latestreleasesfiles/1797245162241-Press%20Release%20of%20CPI%20for%20November%202026.pdf#page=1",
-      "published_at": "2026-12-14T16:00:00+05:30"
     }
   ]
 }
