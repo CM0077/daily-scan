@@ -56,7 +56,7 @@ async function validate(req,key,origin){
  try{return await crypto.subtle.verify('HMAC',key,bytes(signature),enc.encode('session|'+origin+'|'+exp+'.'+nonce));}catch{return false;}
 }
 const namePattern=/^[a-z][a-z0-9_-]{2,31}$/;
-const issueWindow=20*60;
+const issueWindow=20*60, accountPeriod=30*24*60*60;
 function randomPin() {
  const n=new Uint32Array(1);
  do crypto.getRandomValues(n); while(n[0]>=4294960000);
@@ -90,7 +90,10 @@ async function accountSignIn(req,env,key,origin) {
  const used=await env.ACCESS_DB.prepare('UPDATE access_users SET pin_digest=NULL,pin_expires=0 WHERE username=?1 AND pin_digest=?2 AND session_version=?3 AND disabled=0 AND pin_expires>?4 RETURNING username')
   .bind(n,row.pin_digest,row.session_version,expires()).first();
  if(!used)return null;
- const body=[n,row.session_version,expires()+lifetime,b64(crypto.getRandomValues(new Uint8Array(16)))].join('.');
+ return createAccountToken(key,origin,n,row.session_version);
+}
+async function createAccountToken(key,origin,n,version){
+ const body=[n,version,expires()+accountPeriod,b64(crypto.getRandomValues(new Uint8Array(16)))].join('.');
  return 'A.'+body+'.'+await macFor(key,'account-session|'+origin+'|'+body);
 }
 async function validateAccount(req,env,key,origin){
@@ -100,9 +103,10 @@ async function validateAccount(req,env,key,origin){
  const p=/^A\.([a-z][a-z0-9_-]{2,31})\.([A-Za-z0-9_-]{22})\.(\d{10})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(s);
  if(!p)return false;
  const [,n,version,exp,nonce,signature]=p, now=expires();
- if(Number(exp)<=now||Number(exp)>now+lifetime)return false;
+ if(Number(exp)<=now||Number(exp)>now+accountPeriod)return false;
  if(!await crypto.subtle.verify('HMAC',key,bytes(signature),enc.encode('account-session|'+origin+'|'+[n,version,exp,nonce].join('.'))))return false;
- return Boolean(await env.ACCESS_DB.prepare('SELECT username FROM access_users WHERE username=?1 AND session_version=?2 AND disabled=0').bind(n,version).first());
+ const row=await env.ACCESS_DB.prepare('SELECT username FROM access_users WHERE username=?1 AND session_version=?2 AND disabled=0').bind(n,version).first();
+ return row?{username:n,version,remaining:Number(exp)-now}:null;
 }
 async function transfer(req,env,p) {
  const marker='/_publish/';
@@ -142,7 +146,20 @@ async function transfer(req,env,p) {
  await env.PRIVATE.put(path,v);
  return reply(null,204);
 }
-export function createApp({limit=limiter}={}){return {async fetch(req,env){
+async function currentMarketNews(newsFetch) {
+ try {
+  // Fixed, public, same-project editorial feed. No session or service credentials are forwarded.
+  const r=await newsFetch('https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/market-impact-feed/docs/market-impact.json',
+   {redirect:'error',cf:{cacheEverything:true,cacheTtl:180}});
+  if(!r.ok)return null;
+  const buf=await r.arrayBuffer();
+  if(buf.byteLength>32*1024)return null;
+  const news=JSON.parse(new TextDecoder().decode(buf));
+  if(news.version!==1||!Array.isArray(news.items)||news.items.length>4||!Number.isFinite(Date.parse(news.checked_at)))return null;
+  return buf;
+ }catch{return null;}
+}
+export function createApp({limit=limiter,newsFetch=fetch}={}){return {async fetch(req,env){
  try{
  const u=new URL(req.url),p=u.pathname;
  if(env.ENABLE_ACCESS!=='yes'||u.origin!==env.SITE_ORIGIN||u.protocol!=='https:'||!cfg(env)||!env.ACCESS_DB?.prepare)return reply('Access is not configured.',503);
@@ -153,14 +170,23 @@ export function createApp({limit=limiter}={}){return {async fetch(req,env){
  if(p==='/_owner/pin')return accounts?await ownerIssue(req,env,key):reply('Not found.',404);
  if(req.method==='POST'){
   if(req.headers.get('Origin')!==u.origin)return reply('Forbidden.',403);
-  if(p==='/logout')return redir('',0);
+  if(p==='/logout'){
+   if(accounts){
+    const current=await validateAccount(req,env,key,u.origin);
+    if(current){
+     const revoked=b64(crypto.getRandomValues(new Uint8Array(16)));
+     await env.ACCESS_DB.prepare('UPDATE access_users SET session_version=?1,pin_digest=NULL,pin_expires=0 WHERE username=?2 AND session_version=?3').bind(revoked,current.username,current.version).run();
+    }
+   }
+   return redir('',0);
+  }
   if(p!=='/access')return reply('Not found.',404);
   const ip=req.headers.get('CF-Connecting-IP');
   if(!ip||!(await limit(env.ACCESS_DB,key,'client',ip,5))||!(await limit(env.ACCESS_DB,key,'global','site',60)))
    return gate('Too many attempts. Wait a minute and try again.',429,{'Retry-After':'60'},mode);
   if(accounts){
    const token=await accountSignIn(req,env,key,u.origin);
-   return token?redir(token,lifetime):gate('Sign-in failed. Check your username or request a new PIN.',403,{},mode);
+   return token?redir(token,accountPeriod):gate('Sign-in failed. Check your username or request a new PIN.',403,{},mode);
   }
   const values=(await boundedForm(req))?.getAll('key');const value=values?.length===1&&guard.test(values[0])?values[0]:null;
   if(!value||!await matchKey(value,env.ACCESS_KEY))return gate('That code didn’t match. Try again.',403,{},mode);
@@ -171,13 +197,19 @@ export function createApp({limit=limiter}={}){return {async fetch(req,env){
  if(req.method!=='GET'&&req.method!=='HEAD')return reply('Method not allowed.',405);
  const pdf=safeAsset.test(p);
  if(!Object.hasOwn(files,p)&&!pdf)return reply('Not found.',404);
- if(!await (accounts?validateAccount(req,env,key,u.origin):validate(req,key,u.origin))){
+ const signedIn=await (accounts?validateAccount(req,env,key,u.origin):validate(req,key,u.origin));
+ if(!signedIn){
   if(p==='/'||p==='/index.html')return req.method==='HEAD'?reply(null,200,'text/html; charset=utf-8'):gate('',200,{},mode);
   return reply('Access key required.',401);
  }
- const v=await env.PRIVATE.get(p==='/'?'index.html':p.slice(1),'arrayBuffer');
+ const news=p==='/market-impact.json'?await currentMarketNews(newsFetch):null;
+ const v=news??await env.PRIVATE.get(p==='/'?'index.html':p.slice(1),'arrayBuffer');
  if(!v)return reply('Not found.',404);
- return reply(req.method==='HEAD'?null:v,200,pdf?'application/pdf':files[p],pdf?{'Content-Disposition':'inline; filename="'+p.split('/').at(-1)+'"'}:{});
+ const headers=pdf?{'Content-Disposition':'inline; filename="'+p.split('/').at(-1)+'"'}:{};
+ if(accounts&&req.method==='GET'&&(p==='/'||p==='/index.html')&&signedIn.remaining<=lifetime){
+  headers['Set-Cookie']=cookie(await createAccountToken(key,u.origin,signedIn.username,signedIn.version),accountPeriod);
+ }
+ return reply(req.method==='HEAD'?null:v,200,pdf?'application/pdf':files[p],headers);
  }catch{return reply('Access temporarily unavailable.',503);}
 }};}
 export default createApp();
