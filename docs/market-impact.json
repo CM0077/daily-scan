@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "checked_at": "2026-12-16T02:04:45+05:30",
+  "checked_at": "2026-12-16T02:30:04+05:30",
   "status": "verified",
   "items": [
     {
       "category": "CRUDE",
       "status": "market_move",
-      "headline": "Brent crude fell 2.3% to a four-month low in Tuesday trade",
-      "impact": "Reuters reported Brent at $82.86 a barrel, down from Monday’s $84.78 settlement. If sustained, cheaper crude could reduce India’s import bill and fuel costs.",
-      "source": "Reuters",
-      "url": "https://live.euronext.com/en/financial-news/oil-prices-fall-four-month-low-demand-worries-outweigh-shipping-threats",
-      "published_at": "2026-12-15T18:43:00+01:00"
+      "headline": "Brent crude settles 1.9% lower at $83.17, its lowest close in four months",
+      "impact": "Brent finished at $83.17 a barrel, down from $84.78 on Monday. If lower prices persist, they could ease India’s oil import bill and fuel costs.",
+      "source": "The Wall Street Journal",
+      "url": "https://www.wsj.com/business/energy-oil/oil-slips-as-global-surplus-prospects-outweigh-hormuz-risks-e8965a3d",
+      "published_at": "2026-12-15T20:57:00Z"
     },
     {
       "category": "TRADE",
