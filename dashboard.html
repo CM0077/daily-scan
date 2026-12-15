@@ -72,6 +72,7 @@ main>section{background:var(--panel);border:1px solid var(--border);border-radiu
 .impact-panel time{color:var(--muted)}
 .impact-panel .impact-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.24rem .4rem;line-height:1.15}
 #impactNote{margin-top:.53rem}
+.news-feed{max-width:76rem}.news-feed article{padding:.72rem 0;border-top:1px solid var(--border);overflow-wrap:anywhere}.news-feed article h3{margin:.32rem 0;font-size:1rem}.news-feed article p{margin:.3rem 0}.news-feed .impact-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .55rem;font-size:.78rem}.news-feed time{color:var(--muted)}.news-stock-section{margin-top:1rem;padding-top:.65rem;border-top:1px solid var(--border)}
 #sessionGuide{margin:.65rem 0 0;padding:.38rem .48rem;background:var(--panel-2)}
 #sessionGuide>summary{font-size:.8rem}
 #sessionGuide ol{margin:.45rem 0 .4rem;padding-left:1.15rem;font-size:.76rem}
@@ -284,7 +285,7 @@ main{padding-top:8px;padding-bottom:14px}
     <span class="hit-caption hit-note" id="deliveryHitNote" title="Looks at daily highs over the next 20 NSE sessions, starting after the signal day. Exactly 5% does not count. Early hits are shown separately until the full window ends.">More than 5% above entry within 20 sessions · Not a profit rate</span>
   </aside>
   </div>
-  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a href="#sessionGuide">Session guide</a><a class="impact-jump" href="#marketImpact">Market news</a><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
+  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a href="#sessionGuide">Session guide</a><a class="impact-jump" href="#news">Market news</a><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
   <div class="grid" id="indexTiles" aria-label="Market overview"></div>
   <div id="scanDetails" role="region" aria-labelledby="scanDetailsLabel">
     <div class="scan-heading"><span id="scanDetailsLabel">Scan status and details</span><span id="scanOverview"></span></div>
@@ -300,6 +301,7 @@ main{padding-top:8px;padding-bottom:14px}
     <h2 id="marketImpactTitle">Market-moving news</h2>
     <p id="impactChecked" class="muted">Checking for major news…</p>
     <div id="impactStories"></div>
+    <p><a href="#news">Open Market News →</a></p>
     <p id="impactNote" class="muted">Major events only. Checks are scheduled; breaking news may be delayed.</p>
     <details id="sessionGuide">
       <summary>Session guide · IST</summary>
@@ -327,7 +329,15 @@ main{padding-top:8px;padding-bottom:14px}
 </section>
 <section id="market"><h2>Market Overview</h2><p id="marketModeNote" class="muted"></p><div class="grid" id="marketTiles"></div><p id="breadth"></p><div id="movers" class="grid"></div></section>
 <section id="sectors"><h2>Sector Analysis</h2><p class="muted">Indicative change versus previous regular session close. A missing reference leaves the change unavailable.</p><div id="sectorTiles" class="grid"></div></section>
-<section id="news"><h2>Market News</h2><p class="muted">Linked headlines supplied for scanned stocks. A headline is not a recommendation.</p><div id="newsList"></div></section>
+<section id="news">
+  <h2>Market News</h2>
+  <div class="news-feed">
+    <p class="muted">Major developments that could move the Indian market. The same feed appears in Intraday and Delivery.</p>
+    <p id="newsImpactChecked" class="muted">Checking for major news…</p>
+    <div id="newsImpactStories"></div>
+  </div>
+  <details class="news-stock-section"><summary>Headlines for scanned stocks</summary><p class="muted">These come from the latest scan for the selected strategy.</p><div id="newsList"></div></details>
+</section>
 <section id="history"><h2>Signal History</h2><div class="entrybar"><label>Symbol <input id="historyFilter" placeholder="Search stock" autocomplete="off"></label><label>Side <select id="historySide"><option value="">All</option><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label><label>Session <input id="historyDate" type="date"></label></div><p id="historySummary" class="muted"></p><div id="historyRows" class="scroll"></div><h3 id="outcomeTitle">Latest checkpoint outcomes</h3><div class="pager" id="outcomePager" hidden><button type="button" id="outcomePrev">Previous</button><p id="outcomePage" class="countbar"></p><button type="button" id="outcomeNext">Next</button></div><div id="outcomeRows" class="scroll"></div></section>
 <section id="performance"><h2>Performance</h2><p class="muted">Recorded signal outcomes, not executed trades. Target rates exclude missing observations.</p><div id="performanceRows" class="scroll"></div></section>
 <section id="backtesting"><h2>Backtesting</h2><p class="muted">Historical research, separate from live signals. Results depend on available candles.</p><div id="replaySummary"></div><div id="replayFiles"></div></section>
@@ -952,12 +962,16 @@ let impactEdition=null,impactFailed=false,impactBusy=false;
 function impactStamp(x){if(typeof x!=='string')return null;const ms=Date.parse(x);return Number.isFinite(ms)?ms:null}
 function impactDate(ms){return impactTime.format(new Date(ms))+' IST'}
 function drawImpact(){
+ drawImpactFeed('impactChecked','impactStories');
+ drawImpactFeed('newsImpactChecked','newsImpactStories');
+}
+function drawImpactFeed(checkedId,storiesId){
  if(!impactEdition){
-  plain('impactChecked',impactFailed?'News feed unavailable':'Checking for major news…');
+  plain(checkedId,impactFailed?'News feed unavailable':'Checking for major news…');
   return;
  }
  const now=Date.now(),stamp=impactStamp(impactEdition.checked_at),stale=now-stamp>32*3600000;
- plain('impactChecked',(impactFailed?'Refresh unavailable · ':stale?'Previous edition · ':impactEdition.status==='partial'?'Partial source check · ':'Checked ')+impactDate(stamp));
+ plain(checkedId,(impactFailed?'Refresh unavailable · ':stale?'Previous edition · ':impactEdition.status==='partial'?'Partial source check · ':'Checked ')+impactDate(stamp));
  const items=[],seen=new Set();
  for(const rawStory of list(impactEdition.items)){
   const item=obj(rawStory),title=impactText(item.headline,110),why=impactText(item.impact,205),source=impactText(item.source,48),ms=impactStamp(item.published_at);
@@ -972,7 +986,7 @@ function drawImpact(){
   story.append(meta,el('h3',title),el('p',why),by);items.push(story);
   if(items.length===4)break;
  }
- set('impactStories',items.length?items:[empty(stale||impactFailed?'No recent verified items in this edition.':impactEdition.status==='partial'?'No major news verified in the sources available.':'No major market-moving updates found.')]);
+ set(storiesId,items.length?items:[empty(stale||impactFailed?'No recent verified items in this edition.':impactEdition.status==='partial'?'No major news verified in the sources available.':'No major market-moving updates found.')]);
 }
 async function refreshImpact(){
  if(impactBusy)return;
