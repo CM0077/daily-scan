@@ -160,3 +160,26 @@ test('OTP credentials stay on email OTP calls and absence blocks sending',async(
  assert.equal((await g.codeStart()).status,502);
  assert.equal(g.hit.filter(([u])=>u.includes('/otp/')).length,0);
 });
+
+test('verification service uses JSON, does not follow redirects, and must confirm action and host',async()=>{
+ const f=fixture();
+ assert.equal((await f.codeStart()).status,303);
+ const [url,opt]=f.hit.find(([url])=>url.includes('siteverify'));
+ assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+ assert.equal(opt.redirect,'manual');assert.equal(opt.headers['Content-Type'],'application/json');
+ assert.deepEqual(JSON.parse(opt.body),{secret:'mock',response:'valid'});
+ for(const bad of [{success:true,hostname:'wrong.example.test',action:'email_code'},{success:true,hostname:'screener.example.test',action:'different'}]){
+  const app=createApp({outbound:async(url)=>{assert.match(url,/siteverify/);return Response.json(bad);}});
+  const r=await app.fetch(new Request(origin+'/auth/otp/start',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({email:'trader@gmail.com','cf-turnstile-response':'valid'})}),f.env);
+  assert.equal(r.status,400);assert.equal(r.headers.has('Set-Cookie'),false);
+ }
+});
+test('verification-service outages fail closed before any email is sent',async()=>{
+ const f=fixture();
+ for(const fake of [async()=>{throw new TypeError('private diagnostic text')},async()=>new Response(null,{status:302}),async()=>Response.json({success:false,'error-codes':['invalid-input-secret']})]){
+  const app=createApp({outbound:async(url)=>{assert.match(url,/siteverify/);return fake();}});
+  const r=await app.fetch(new Request(origin+'/auth/otp/start',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({email:'trader@gmail.com','cf-turnstile-response':'valid'})}),f.env);
+  assert.equal(r.status,503);assert.equal(r.headers.has('Set-Cookie'),false);
+  const msg=await r.text();assert.match(msg,/No email was sent/);assert.doesNotMatch(msg,/private diagnostic text/);
+ }
+});
