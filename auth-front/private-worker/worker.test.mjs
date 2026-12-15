@@ -22,7 +22,7 @@ function fixture({forbid=false}={}){
    throw Error('Unexpected URL '+url);
  };
  const env={SITE_ORIGIN:origin,ENABLE_AUTH:'yes',SESSION_KEY:Buffer.alloc(32,5).toString('base64url'),DESCOPE_PROJECT_ID:'DescopeTestingOnly',
- TURNSTILE_SECRET:'mock',TURNSTILE_SITE_KEY:'mock-public',
+ DESCOPE_AUTH_MANAGEMENT_KEY:'staging-test-secret',TURNSTILE_SECRET:'mock',TURNSTILE_SITE_KEY:'mock-public',
  OTP_IP:{limit:async()=>({success:true})},OTP_MAIL:{limit:async()=>({success:true})},
  PRIVATE:{get:async k=>{privateReads.push(k);return Object.hasOwn(nowFiles,k)?encoder.encode(nowFiles[k]).buffer:null}}};
  const app=createApp({outbound});
@@ -135,4 +135,28 @@ test('default transport invokes global fetch with its receiver',async()=>{
   const app=createApp();
   assert.equal((await app.fetch(new Request(origin+'/auth/google'),f.env)).status,303);assert.equal(invoked,true);
  }finally{globalThis.fetch=original;}
+});
+
+test('form responses keep same-origin posts working without disclosing cross-origin referrers',async()=>{
+ const f=fixture(); const form=await f.request('/auth/email');
+ assert.equal(form.headers.get('Referrer-Policy'),'same-origin');
+ assert.equal((await f.request('/auth/otp/start',{headers:{Origin:'null'},post:{email:'trader@gmail.com'}})).status,403);
+ assert.equal((await f.codeStart()).status,303);
+ const verifyPage=await f.request('/auth/email?step=verify');
+ assert.equal(verifyPage.headers.get('Referrer-Policy'),'same-origin');
+ await f.verify();
+ assert.equal((await f.request('/')).headers.get('Referrer-Policy'),'same-origin');
+});
+test('OTP credentials stay on email OTP calls and absence blocks sending',async()=>{
+ const f=fixture();
+ await f.googleStart(); await f.codeStart(); await f.verify();
+ assert.equal(f.hit.find(([u])=>u.includes('oauth/authorize?'))[1].headers.Authorization,'Bearer DescopeTestingOnly');
+ assert.equal(f.hit.filter(([u])=>u.includes('/otp/')).length,2);
+ for(const [,opt] of f.hit.filter(([u])=>u.includes('/otp/'))){
+  assert.equal(opt.headers.Authorization,'Bearer DescopeTestingOnly:staging-test-secret');
+  assert.equal(opt.redirect,'manual');
+ }
+ const g=fixture(); delete g.env.DESCOPE_AUTH_MANAGEMENT_KEY;
+ assert.equal((await g.codeStart()).status,502);
+ assert.equal(g.hit.filter(([u])=>u.includes('/otp/')).length,0);
 });
