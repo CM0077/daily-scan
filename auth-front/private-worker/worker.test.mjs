@@ -195,3 +195,46 @@ test('provider failures show a safe reference without treating failed sends as s
  assert.equal(r.status,502);assert.equal(r.headers.has('Set-Cookie'),false);
  const message=await r.text();assert.match(message,/E061001/);assert.doesNotMatch(message,/personal diagnostic data/);
 });
+
+test('managed email binds the code to the exact email method and Google identity',async()=>{
+ const f=fixture();
+ const site='https://nse-screener-login-pilot.pages.dev', jar=new Map(), calls=[];
+ const pid='project-test-12345678-0000-4000-8000-123456789abc';
+ const emails=[{email_id:'email-test-1234',email:'trader@gmail.com',verified:true}];
+ const env={...f.env,SITE_ORIGIN:site,EMAIL_OTP_PROVIDER:'stytch',STYTCH_PROJECT_ID:pid,STYTCH_SECRET:'secret-test-123456789000000'};
+ const app=createApp({outbound:async(url,opt)=>{
+  calls.push(url);
+  if(url.includes('siteverify'))return Response.json({success:true,hostname:'nse-screener-login-pilot.pages.dev',action:'email_code'});
+  if(url.includes('/oauth/authorize?'))return Response.json({url:'https://accounts.google.com/o/oauth2/v2/auth'});
+  if(url.endsWith('/sso/exchange'))return Response.json({sessionJwt:'google-only',user:okUser});
+  assert.equal(opt.redirect,'manual'); assert.match(opt.headers.Authorization,/^Basic /);
+  if(url.endsWith('/login_or_create')){
+   assert.equal(JSON.parse(opt.body).email,'trader@gmail.com');
+   return Response.json({email_id:'email-test-1234',user_id:'user-test-1234'});
+  }
+  assert.match(url,/test.stytch.com\/v1\/otps\/authenticate$/);
+  assert.equal(JSON.parse(opt.body).method_id,'email-test-1234');
+  return Response.json({user_id:'user-test-1234',user:{user_id:'user-test-1234',emails}});
+ }});
+ async function hit(path,post){
+  const headers={Cookie:[...jar].map(a=>a.join('=')).join('; ')};
+  if(post)headers.Origin=site;
+  const r=await app.fetch(new Request(site+path,{method:post?'POST':'GET',headers,body:post?new URLSearchParams(post):undefined}),env);
+  for(const row of r.headers.getSetCookie()){const [k,v]=row.split(';')[0].split('=');v?jar.set(k,v):jar.delete(k);}
+  return r;
+ }
+ assert.equal((await hit('/auth/google')).status,303);
+ const googleBack=new URL(new URL(calls.find(u=>u.includes('/oauth/authorize?'))).searchParams.get('redirectUrl'));
+ assert.equal((await hit(googleBack.pathname+'?code=provider')).status,303);
+ assert.equal((await hit('/snapshot.json')).status,401);
+ assert.equal((await hit('/auth/otp/start',{email:'another@gmail.com','cf-turnstile-response':'mock'})).status,303);
+ emails[0].email='another@gmail.com';
+ assert.equal((await hit('/auth/otp/verify',{code:'123456'})).status,403);
+ assert.equal((await hit('/snapshot.json')).status,401);
+ emails[0].email='trader@gmail.com'; emails[0].verified=false;
+ assert.equal((await hit('/auth/otp/verify',{code:'123456'})).status,403);
+ emails[0].verified=true;
+ assert.equal((await hit('/auth/otp/verify',{code:'123456'})).status,303);
+ assert.equal((await hit('/snapshot.json')).status,200);
+ assert.equal(calls.some(x=>x.includes('/v1/auth/otp/')),false);
+});
