@@ -1,24 +1,33 @@
 {
   "version": 1,
-  "checked_at": "2026-12-15T02:40:04+05:30",
+  "checked_at": "2026-12-15T07:50:53+05:30",
   "status": "verified",
   "items": [
     {
       "category": "TRADE",
       "status": "announced",
-      "headline": "Trump says he plans to sign a US–India trade deal at the G20",
-      "impact": "US tariff terms could affect Indian exporters’ costs. The remarks did not confirm signing, tariff rates, or when any changes would start.",
+      "headline": "India and US announce progress on interim trade deal",
+      "impact": "Proposed tariff preferences could affect textiles, jewellery and auto parts. The deal is not in force; it still requires the final text to be signed and domestic procedures completed.",
+      "source": "India Commerce Ministry",
+      "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2349658&lang=2&reg=48",
+      "published_at": "2026-12-15T02:52:00+05:30"
+    },
+    {
+      "category": "CRUDE",
+      "status": "market_move",
+      "headline": "Gulf shipping risks persist as Brent slips to $84.09",
+      "impact": "Brent was down 0.81% at 06:35 IST despite reported disruptions near Hormuz. Shipping disruption can raise freight and insurance costs for Indian crude importers.",
       "source": "Reuters",
-      "url": "https://www.reuters.com/world/india/trump-says-he-will-sign-trade-deal-with-india-g20-2026-12-14/",
-      "published_at": "2026-12-14T19:42:26Z"
+      "url": "https://www.reuters.com/business/energy/oil-slips-surplus-concerns-even-saudi-arabia-cuts-output-2026-12-15/",
+      "published_at": "2026-12-15T01:42:09Z"
     },
     {
       "category": "INFLATION",
       "status": "confirmed",
-      "headline": "India’s November CPI inflation reported at 6.17%",
-      "impact": "The provisional inflation reading can shift expectations for RBI rates and bond yields, with potential effects on lenders and rate-sensitive sectors.",
+      "headline": "India’s retail inflation rose to 6.17% in November",
+      "impact": "The provisional reading rose from 6.09% in October and stayed above 6%. Persistent inflation can affect RBI rate expectations and borrowing costs.",
       "source": "MoSPI",
-      "url": "https://www.mospi.gov.in/uploads/latestReleases/latest_release_1797244360891_8394876e-f412-48b4-b0b5-0ebbf643aa45_Press_Release_of_CPI_for_November_2026.pdf#page=1",
+      "url": "https://www.mospi.gov.in/uploads/latestreleasesfiles/1797245162241-Press%20Release%20of%20CPI%20for%20November%202026.pdf#page=1",
       "published_at": "2026-12-14T16:00:00+05:30"
     }
   ]
