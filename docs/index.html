@@ -306,7 +306,7 @@ main{padding-top:8px;padding-bottom:14px}
     <details id="sessionGuide">
       <summary>Session guide · IST</summary>
       <ol>
-        <li><strong>Before the open:</strong> Read the news above and check the <a href="https://github.com/CM0077/nse-screener/actions/workflows/screener.yml" target="_blank" rel="noopener noreferrer">9:05 AM scheduled run</a>. If it’s active, don’t start another run.</li>
+        <li><strong>Before the open:</strong> Read the news above and check the <a href="https://github.com/CM0077/daily-scan/actions/workflows/screener.yml" target="_blank" rel="noopener noreferrer">9:05 AM scheduled run</a>. If it’s active, don’t start another run.</li>
         <li><strong>9:20 AM:</strong> The early check needs a completed, fresh candle. Opening-range confirmation starts at <strong>9:35 AM</strong>. WAIT means no current BUY is verified.</li>
         <li><strong>After 3:30 PM:</strong> Open <a href="#reports">Reports</a> once the closing PDF is published. Leave Delivery on WAIT until the daily scan verifies its data.</li>
       </ol>
@@ -341,9 +341,9 @@ main{padding-top:8px;padding-bottom:14px}
 <section id="history"><h2>Signal History</h2><div class="entrybar"><label>Symbol <input id="historyFilter" placeholder="Search stock" autocomplete="off"></label><label>Side <select id="historySide"><option value="">All</option><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label><label>Session <input id="historyDate" type="date"></label></div><p id="historySummary" class="muted"></p><div id="historyRows" class="scroll"></div><h3 id="outcomeTitle">Latest checkpoint outcomes</h3><div class="pager" id="outcomePager" hidden><button type="button" id="outcomePrev">Previous</button><p id="outcomePage" class="countbar"></p><button type="button" id="outcomeNext">Next</button></div><div id="outcomeRows" class="scroll"></div></section>
 <section id="performance"><h2>Performance</h2><p class="muted">Recorded signal outcomes, not executed trades. Target rates exclude missing observations.</p><div id="performanceRows" class="scroll"></div></section>
 <section id="backtesting"><h2>Backtesting</h2><p class="muted">Historical research, separate from live signals. Results depend on available candles.</p><div id="replaySummary"></div><div id="replayFiles"></div></section>
-<section id="reports"><h2>PDF Reports</h2><p class="muted">Preview a report here. Download it only if you want a copy.</p><div id="pdfFiles"></div><p><a id="reportDirectory" href="https://github.com/CM0077/nse-screener/tree/professional-upgrade/reports">View report archive on GitHub</a></p></section>
+<section id="reports"><h2>PDF Reports</h2><p class="muted">Preview a report here. Download it only if you want a copy.</p><div id="pdfFiles"></div><p><a id="reportDirectory" href="https://github.com/CM0077/daily-scan/tree/professional-upgrade/reports">View report archive on GitHub</a></p></section>
 <section id="calendar"><h2>Market Calendar</h2><p id="calendarInfo"></p><p><a href="https://www.nseindia.com/resources/exchange-communication-holidays">Official NSE trading holidays and updates</a></p><div id="calendarRows" class="scroll"></div></section>
-<section id="system"><h2>System Status</h2><div class="grid" id="systemTiles"></div><p id="systemError"></p><p id="systemScope" class="muted"></p><p id="loadState" role="status"></p><p><a href="https://github.com/CM0077/nse-screener/actions/workflows/screener.yml">Scanner run history on GitHub Actions</a></p><h3>Scanner event log</h3><div id="allEvents"></div></section>
+<section id="system"><h2>System Status</h2><div class="grid" id="systemTiles"></div><p id="systemError"></p><p id="systemScope" class="muted"></p><p id="loadState" role="status"></p><p><a href="https://github.com/CM0077/daily-scan/actions/workflows/screener.yml">Scanner run history on GitHub Actions</a></p><h3>Scanner event log</h3><div id="allEvents"></div></section>
 <section id="settings"><h2>Settings</h2><div class="entrybar"><button id="theme" type="button">Switch theme</button><button id="notify" type="button">Enable browser alerts</button><button id="refresh" type="button">Refresh now</button></div><p id="notificationState" role="status"></p><p class="muted">Browser alerts require permission and an open tab. Telegram and email are configured separately.</p></section>
 <footer>Research only. Data may be delayed. All times are IST.</footer>
 </main>
@@ -481,7 +481,7 @@ function quoteTiles(d,keys){return keys.map(([k,name])=>{const q=obj(obj(d.indic
 const PDF_JS_ROOT='https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
 let pdfModule, pdfPreview=null;
 function reportUrl(name){
- const base=local?location.origin+'/reports/':'https://raw.githubusercontent.com/CM0077/nse-screener/professional-upgrade/reports/';
+ const base=local?location.origin+'/reports/':'https://raw.githubusercontent.com/CM0077/daily-scan/professional-upgrade/reports/';
  return base+encodeURIComponent(name);
 }
 function disposePdfPreview(){
@@ -955,7 +955,7 @@ function drawDeliveryHitRate(){
 }
 const impactCategories={CRUDE:'Crude oil',TRADE:'Trade & tariffs',INDIA_TAX:'India tax',RBI:'RBI rates',FED:'US Fed rates',INFLATION:'Inflation',FX:'Rupee & currencies',GLOBAL:'Global risks',INDIA_POLICY:'India policy & markets'};
 const impactStatuses={confirmed:'Confirmed',announced:'Announced',proposed:'Proposal',in_force:'In force',market_move:'Market move'};
-const impactFeed='https://raw.githubusercontent.com/CM0077/nse-screener/refs/heads/market-impact-feed/docs/market-impact.json';
+const impactFeed='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/market-impact-feed/docs/market-impact.json';
 const impactTime=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const impactText=(x,n)=>typeof x==='string'?x.trim().slice(0,n):'';
 let impactEdition=null,impactFailed=false,impactBusy=false;
@@ -1009,7 +1009,7 @@ let overviewDay='';
 function render(){const d=currentModel(),c=scans(d);overviewDay=c.local.day;clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
  const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
-const raw='https://raw.githubusercontent.com/CM0077/nse-screener/refs/heads/professional-upgrade/docs/snapshot.json';
+const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';
 const local=['127.0.0.1','localhost','::1','[::1]'].includes(location.hostname);
 async function refresh(){if(loading)return;loading=true;
  const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];
