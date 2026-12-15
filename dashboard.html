@@ -251,9 +251,43 @@ main{padding-top:8px;padding-bottom:14px}
  .overview-heading .overview-links{font-size:.75rem;gap:4px 10px}
 }
 @media (min-width:1100px){body{zoom:.94}}
+
+/* Bound the feed, not the page. Preserve the existing column and card order. */
+.news-scroll{max-block-size:min(48dvh,27rem);overflow:auto;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-gutter:stable}
+.news-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}
+#newsImpactStories,#newsList{max-block-size:clamp(8rem,calc(100dvh - 17rem),38rem)}
+#dashboardEvents{max-block-size:clamp(4rem,16dvh,8rem)}
+@media (min-width:1100px){
+ body[data-dashboard-section="dashboard"]>header{padding-block:6px 3px}
+ body[data-dashboard-section="dashboard"]>.navwrap{padding-block:3px 4px}
+ body[data-dashboard-section="dashboard"] nav{padding-bottom:4px}
+ body[data-dashboard-section="dashboard"]>main{padding-block:6px 9px}
+ body[data-dashboard-section="dashboard"]>main>footer{margin-top:8px}
+ #dashboard{margin-bottom:8px}
+ #dashboard .hit-cards{margin-bottom:6px}
+ #dashboard .hit-card{padding:.32rem .55rem;gap:.13rem .55rem}
+ #dashboard .overview-heading{margin-bottom:5px}
+ #dashboard #indexTiles{margin-bottom:6px;gap:6px}
+ #dashboard #indexTiles .tile{padding:.32rem .55rem}
+ #scanDetails{margin-bottom:6px;padding:.32rem .55rem}
+ #scanDetails .statusbar{margin-top:.32rem}
+ #dashboardHealth,#countdown{margin:.24rem 0}
+ #scanDetails #signalTiles{margin:.38rem 0;gap:6px}
+ #scanDetails #signalTiles .tile{padding:.45rem .55rem}
+ #scanDetails .dashboard-links{margin:.26rem 0}
+ #scanDetails .events-details{margin-top:.35rem;padding:.25rem .43rem}
+ #dashboard .buy-front{gap:7px}
+ #dashboard .buy-front-card{padding:8px 10px}
+ #marketImpact{padding:.65rem .72rem}
+ #marketImpact #impactStories{max-block-size:var(--overview-scroll-height,clamp(6rem,calc(100dvh - 295px),31rem))}
+ #marketImpact article{padding:.48rem .28rem .48rem 0}
+ #marketImpact p{margin-block:.18rem .3rem}
+ #marketImpact #sessionGuide{margin-top:.4rem}
+ #dashboard .front-list{max-block-size:var(--overview-scroll-height,clamp(4.5rem,calc(100dvh - 425px),19rem))}
+}
 </style>
 </head>
-<body>
+<body data-dashboard-section="dashboard">
 <header>
   <div class="headerline">
     <a class="brand" href="#dashboard" aria-label="NSE Pro Screener overview">
@@ -294,14 +328,14 @@ main{padding-top:8px;padding-bottom:14px}
     <p id="dashboardHealth" class="muted"></p><p id="countdown" class="muted"></p>
     <div class="grid" id="signalTiles"></div>
     <div class="dashboard-links"><a href="#watchlist">Watchlist</a><a href="#system">System status</a></div>
-    <details class="events-details"><summary>Recent scanner events</summary><div id="dashboardEvents"></div></details>
+    <details class="events-details"><summary>Recent scanner events</summary><div id="dashboardEvents" class="news-scroll" role="region" aria-label="Recent scanner events" tabindex="0"></div></details>
   </div>
   <div id="frontBuys" class="buy-front" aria-label="Intraday and Delivery BUY signals"></div>
   </div>
   <aside id="marketImpact" class="impact-panel" aria-labelledby="marketImpactTitle">
     <h2 id="marketImpactTitle">Market-moving news</h2>
     <p id="impactChecked" class="muted">Checking for major news…</p>
-    <div id="impactStories"></div>
+    <div id="impactStories" class="news-scroll" role="region" aria-label="Market-moving headlines" tabindex="0"></div>
     <p><a href="#news">Open Market News →</a></p>
     <p id="impactNote" class="muted">Major events only. Checks are scheduled; breaking news may be delayed.</p>
     <details id="sessionGuide">
@@ -335,9 +369,9 @@ main{padding-top:8px;padding-bottom:14px}
   <div class="news-feed">
     <p class="muted">Major developments that could move the Indian market. The same feed appears in Intraday and Delivery.</p>
     <p id="newsImpactChecked" class="muted">Checking for major news…</p>
-    <div id="newsImpactStories"></div>
+    <div id="newsImpactStories" class="news-scroll" role="region" aria-label="Market-moving headlines" tabindex="0"></div>
   </div>
-  <details class="news-stock-section"><summary>Headlines for scanned stocks</summary><p class="muted">These come from the latest scan for the selected strategy.</p><div id="newsList"></div></details>
+  <details class="news-stock-section"><summary>Headlines for scanned stocks</summary><p class="muted">These come from the latest scan for the selected strategy.</p><div id="newsList" class="news-scroll" role="region" aria-label="Stock headlines" tabindex="0"></div></details>
 </section>
 <section id="history"><h2>Signal History</h2><div class="entrybar"><label>Symbol <input id="historyFilter" placeholder="Search stock" autocomplete="off"></label><label>Side <select id="historySide"><option value="">All</option><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label><label>Session <input id="historyDate" type="date"></label></div><p id="historySummary" class="muted"></p><div id="historyRows" class="scroll"></div><h3 id="outcomeTitle">Latest checkpoint outcomes</h3><div class="pager" id="outcomePager" hidden><button type="button" id="outcomePrev">Previous</button><p id="outcomePage" class="countbar"></p><button type="button" id="outcomeNext">Next</button></div><div id="outcomeRows" class="scroll"></div></section>
 <section id="performance"><h2>Performance</h2><p class="muted">Recorded signal outcomes, not executed trades. Target rates exclude missing observations.</p><div id="performanceRows" class="scroll"></div></section>
@@ -393,6 +427,7 @@ for(const [name,keys] of navGroups){
 }
 function showRoute(){
  const target=Object.hasOwn(sections,location.hash.slice(1))?location.hash.slice(1):'dashboard';
+ document.body.dataset.dashboardSection=target;
  if(location.hash==='#sessionGuide')$('sessionGuide').open=true;
  for(const key of Object.keys(sections))$(key).hidden=key!==target;
  for(const a of $('nav').querySelectorAll('a')){if(a.dataset.key===target)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
@@ -974,8 +1009,10 @@ function impactDate(ms){return impactTime.format(new Date(ms))+' IST'}
 function drawImpact(){
  drawImpactFeed('impactChecked','impactStories');
  drawImpactFeed('newsImpactChecked','newsImpactStories');
+ requestOverviewFit();
 }
 function drawImpactFeed(checkedId,storiesId){
+ const scrollPosition=$(storiesId).scrollTop;
  if(!impactEdition){
   plain(checkedId,impactFailed?'News feed unavailable':'Checking for major news…');
   return;
@@ -997,6 +1034,7 @@ function drawImpactFeed(checkedId,storiesId){
   if(items.length===4)break;
  }
  set(storiesId,items.length?items:[empty(stale||impactFailed?'No recent verified items in this edition.':impactEdition.status==='partial'?'No major news verified in the sources available.':'No major market-moving updates found.')]);
+ $(storiesId).scrollTop=scrollPosition;
 }
 async function refreshImpact(){
  if(impactBusy)return;
@@ -1015,6 +1053,45 @@ async function refreshImpact(){
   impactFailed=true;
  }finally{impactBusy=false;drawImpact()}
 }
+
+// Measure room below each list without locking or clipping the document.
+function overviewScrollHeight(limit,top,tail,zoom,min,max){
+ const fit=Math.floor((limit-top-Math.max(0,tail))/zoom);
+ return Math.min(max,Math.max(min,fit));
+}
+function fitOverview(){
+ const panel=$('dashboard');
+ if(panel.hidden||!window.matchMedia('(min-width:1100px)').matches)return;
+ const zoom=Number.parseFloat(getComputedStyle(document.body).zoom)||1;
+ const footer=document.querySelector('main>footer');
+ const main=footer?.parentElement;
+ if(!footer||!main)return;
+ const space=(elt,prop)=>Number.parseFloat(getComputedStyle(elt)[prop])||0;
+ const bottom=document.documentElement.clientHeight-footer.getBoundingClientRect().height-
+    zoom*(space(footer,'marginTop')+space(main,'paddingBottom')+space(panel,'marginBottom')+7);
+ const setHeight=(list,container,min,max)=>{
+  if(!list||!container)return;
+  const box=list.getBoundingClientRect(),outer=container.getBoundingClientRect();
+  if(box.width<=0)return;
+  const next=overviewScrollHeight(bottom,box.top,outer.bottom-box.bottom,zoom,min,max)+'px';
+  if(list.style.getPropertyValue('--overview-scroll-height')!==next)list.style.setProperty('--overview-scroll-height',next);
+ };
+ setHeight($('impactStories'),$('marketImpact'),72,520);
+ panel.querySelectorAll('.front-list').forEach(list=>setHeight(list,list.closest('.buy-front-card'),56,432));
+}
+let overviewFitFrame=0;
+function requestOverviewFit(){
+ if(overviewFitFrame)return;
+ overviewFitFrame=requestAnimationFrame(()=>{overviewFitFrame=0;fitOverview()});
+}
+window.addEventListener('resize',requestOverviewFit);
+window.addEventListener('hashchange',requestOverviewFit);
+document.addEventListener('toggle',requestOverviewFit,true);
+if(typeof ResizeObserver==='function'){
+ const observer=new ResizeObserver(requestOverviewFit);
+ for(const element of [$('dashboard'),$('marketImpact'),document.querySelector('body>header'),document.querySelector('.navwrap')])if(element)observer.observe(element);
+}
+
 let overviewDay='';
 function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
