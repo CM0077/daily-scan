@@ -11,12 +11,13 @@ const run = (extra = {}) => ({
 });
 
 function fixtures({ runs = [], holidays = {"2026-12-25":"Christmas"}, post = 204,
-  total = runs.length, jobs = [], jobsTotal = jobs.length } = {}) {
+  total = runs.length, jobs = [], jobsTotal = jobs.length, repoName = "CM0077/daily-scan", repoId = 1495913792 } = {}) {
   const calls = [];
   return {
     calls,
     async fetcher(url, opts) {
       calls.push([url, opts]);
+      if (url === "https://api.github.com/repositories/1495913792") return Response.json({ id: repoId, full_name: repoName });
       if (url.endsWith("exchange_holidays.json")) return Response.json(holidays);
       if (url.includes("/jobs?")) return Response.json({total_count:jobsTotal, jobs});
       if (url.includes("/runs?")) return Response.json({total_count:total, workflow_runs:runs});
@@ -33,9 +34,11 @@ test("dispatches once with the intended branch if there is no run", async () => 
   const f = fixtures({ post: 200 });
   assert.deepEqual(await check(f), { result: "backup_dispatched", day: "2026-12-16", run_id: 42 });
   const [[url, options]] = posts(f);
-  assert.match(url, /CM0077\/nse-screener\/actions\/workflows\/screener\.yml\/dispatches$/);
+  assert.match(url, /CM0077\/daily-scan\/actions\/workflows\/screener\.yml\/dispatches$/);
   assert.deepEqual(JSON.parse(options.body), {ref:"professional-upgrade",inputs:{delivery_only:false}});
-  assert.equal(f.calls[0][1].headers, undefined);
+  assert.equal(f.calls[0][1].headers.Authorization, "Bearer not-a-real-token");
+  assert.match(f.calls[1][0], /CM0077\/daily-scan\/.*exchange_holidays\.json$/);
+  assert.equal(f.calls[1][1].headers, undefined);
 });
 test("does not start a second workflow while scheduled or manual run is active", async () => {
   for (const event of ["schedule", "workflow_dispatch"]) {
@@ -79,4 +82,14 @@ test("missing secret does not dispatch, and ambiguous POST failure is never retr
   const b=fixtures({post:503});
   await assert.rejects(()=>check(b),/Dispatch workflow returned HTTP 503/);
   assert.equal(posts(b).length,1);
+});
+
+test("resolves the pre-rename name but never dispatches to a different repository", async () => {
+  const old = fixtures({repoName:"CM0077/nse-screener"});
+  assert.equal((await check(old)).result,"backup_dispatched");
+  assert.match(posts(old)[0][0], /CM0077\/nse-screener\//);
+  for (const f of [fixtures({repoName:"other/daily-scan"}),fixtures({repoId:1})]) {
+    await assert.rejects(()=>check(f),/Unexpected scanner repository identity/);
+    assert.equal(f.calls.length,1);
+  }
 });
