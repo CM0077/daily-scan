@@ -82,6 +82,22 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
    return {ok:false,status:502};
   }
  }
+ // Auth provider is explicit: never retry a send with another provider.
+ async function managedEmail(env,path,body){
+  const project=env.STYTCH_PROJECT_ID, secret=env.STYTCH_SECRET;
+  const match=typeof project==='string'&&/^project-(test|live)-[a-f0-9-]{36}$/i.exec(project);
+  if(!match||typeof secret!=='string'||!/^secret-[A-Za-z0-9_-]{16,180}$/.test(secret))return {ok:false,status:503};
+  // Never allow test credentials to issue sessions on a production host.
+  if(match[1]==='test'&&env.SITE_ORIGIN!=='https://nse-screener-login-pilot.pages.dev')return {ok:false,status:503};
+  const host=match[1]==='test'?'https://test.stytch.com':'https://api.stytch.com';
+  try{
+   const response=await outbound(host+path,{method:'POST',redirect:'manual',
+    headers:{Authorization:'Basic '+btoa(project+':'+secret),'Content-Type':'application/json'},
+    body:JSON.stringify(body),signal:AbortSignal.timeout(9000)});
+   if(!response.ok)return {ok:false,status:response.status};
+   return {ok:true,data:await response.json()};
+  }catch{return {ok:false,status:502};}
+ }
  async function captcha(req,env,token,hostname){
   if(!token||token.length>2048)return false;
   try{
@@ -109,6 +125,8 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
     !/^[A-Za-z0-9_-]{43}$/.test(env.SESSION_KEY??'')||!env.TURNSTILE_SECRET||!env.TURNSTILE_SITE_KEY||
     !env.PRIVATE?.get||!env.OTP_IP?.limit||!env.OTP_MAIL?.limit)return reply('Protected site is not configured.',503);
   const p=u.pathname,m=req.method,o=u.origin,key=await keyFor(env);
+  const provider=env.EMAIL_OTP_PROVIDER??'descope';
+  if(provider!=='descope'&&provider!=='stytch')return reply('Email verification is not configured.',503);
   if(m==='POST'){
    if(req.headers.get('Origin')!==o)return errorPage('Open the sign-in page again before submitting.',403);
    if(p==='/auth/logout')return redirect('/',Object.values(COOKIE).map(clear));
@@ -128,15 +146,30 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
     trace.step='otp-mail-limit';
     if(!(await env.OTP_MAIL.limit({key:email})).success)return errorPage('Too many code requests. Please wait and try again.',429);
     trace.step='otp-send';
-    const start=await descope(env,pending?'/v1/auth/otp/signin/email':'/v1/auth/otp/signup-in/email',{loginId:email});
+    const start=provider==='stytch'
+     ?await managedEmail(env,'/v1/otps/email/login_or_create',{email,expiration_minutes:5,create_user_as_pending:true})
+     :await descope(env,pending?'/v1/auth/otp/signin/email':'/v1/auth/otp/signup-in/email',{loginId:email});
     if(!start.ok)return errorPage('Code could not be sent. Please try again later. Support reference: '+(start.providerCode??('EMAIL-'+String(start.status))),start.status===429?429:502);
     trace.step='otp-proof';
-    const proof=await seal(key,o,COOKIE.otp,{email,googleSub:pending?.sub??null},TTL.challenge);
-    return redirect('/auth/email?step=verify',[cookie(COOKIE.otp,proof,TTL.challenge)]);
+    const stytchProof=provider==='stytch'?{method:start.data?.email_id,providerUser:start.data?.user_id}:{};
+    if(provider==='stytch'&&(!identifier(stytchProof.method)||!identifier(stytchProof.providerUser)))return errorPage('Code request could not be confirmed.',502);
+    const proof=await seal(key,o,COOKIE.otp,{email,googleSub:pending?.sub??null,provider,...stytchProof},300);
+    return redirect('/auth/email?step=verify',[cookie(COOKIE.otp,proof,300)]);
    }
    const proof=await unseal(req,key,o,COOKIE.otp), code=f.get('code');
    if(!proof||!gmail(proof.email)||!code||!/^\d{6}$/.test(code))return errorPage('Request a fresh code or enter all six digits.');
-   if((proof.googleSub??null)!==(pending?.sub??null)||(pending&&proof.email!==pending.email))return errorPage('Start sign-in again.');
+   if((proof.provider??'descope')!==provider||(proof.googleSub??null)!==(pending?.sub??null)||(pending&&proof.email!==pending.email))return errorPage('Start sign-in again.');
+   if(provider==='stytch'){
+    if(!identifier(proof.method)||!identifier(proof.providerUser))return errorPage('Request a fresh code.');
+    trace.step='otp-verify';
+    const verified=await managedEmail(env,'/v1/otps/authenticate',{method_id:proof.method,code});
+    const u=verified.data?.user;
+    const exact=verified.ok&&verified.data.user_id===proof.providerUser&&u?.user_id===proof.providerUser&&
+     Array.isArray(u.emails)&&u.emails.some(e=>e.email_id===proof.method&&e.verified===true&&gmail(e.email)===proof.email);
+    if(!exact)return errorPage(verified.status>=500?'Email verification is temporarily unavailable.':'Code missing, invalid or expired. Try again.',verified.status>=500?502:verified.status===429?429:403);
+    const session=await seal(key,o,COOKIE.session,{sub:pending?.sub??proof.providerUser,verifiedBy:'email-otp'},TTL.session);
+    return redirect('/',[cookie(COOKIE.session,session,TTL.session),clear(COOKIE.otp),clear(COOKIE.pending),clear(COOKIE.google)]);
+   }
    trace.step='otp-verify';
    const verify=await descope(env,'/v1/auth/otp/verify/email',{loginId:proof.email,code});
    const user=verify.data?.user;
