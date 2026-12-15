@@ -1,25 +1,25 @@
 {
   "version": 1,
-  "checked_at": "2026-12-15T07:50:53+05:30",
+  "checked_at": "2026-12-15T22:34:36.704+05:30",
   "status": "verified",
   "items": [
     {
       "category": "TRADE",
       "status": "announced",
-      "headline": "India and US announce progress on interim trade deal",
-      "impact": "Proposed tariff preferences could affect textiles, jewellery and auto parts. The deal is not in force; it still requires the final text to be signed and domestic procedures completed.",
-      "source": "India Commerce Ministry",
-      "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2349658&lang=2&reg=48",
-      "published_at": "2026-12-15T02:52:00+05:30"
+      "headline": "India details tariff preferences in interim US trade deal",
+      "impact": "Textiles, jewellery and certain auto parts could gain better US access. The agreement is not in force; final text and domestic procedures are still pending.",
+      "source": "India PIB",
+      "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2350011&lang=2&reg=48",
+      "published_at": "2026-12-15T19:50:00+05:30"
     },
     {
       "category": "CRUDE",
-      "status": "market_move",
-      "headline": "Gulf shipping risks persist as Brent slips to $84.09",
-      "impact": "Brent was down 0.81% at 06:35 IST despite reported disruptions near Hormuz. Shipping disruption can raise freight and insurance costs for Indian crude importers.",
+      "status": "announced",
+      "headline": "Saudi energy minister flags delay in new OPEC+ oil quotas",
+      "impact": "Uncertainty over oil supply and Gulf shipping can affect India’s import costs and margins at airlines, refiners and other fuel-intensive companies.",
       "source": "Reuters",
-      "url": "https://www.reuters.com/business/energy/oil-slips-surplus-concerns-even-saudi-arabia-cuts-output-2026-12-15/",
-      "published_at": "2026-12-15T01:42:09Z"
+      "url": "https://www.reuters.com/business/energy/opec-set-output-quotas-when-security-issues-resolved-saudi-arabia-says-2026-12-15/",
+      "published_at": "2026-12-15T10:38:27Z"
     },
     {
       "category": "INFLATION",
