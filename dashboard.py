@@ -140,11 +140,19 @@ def delivery_entry_hit_rate(buys, outcomes, asof):
             "rate": 100 * hits / measured if measured else None, "latest": latest}
 
 
+def private_pdf_inventory():
+    # The protected publisher keeps PDF bodies outside GitHub.
+    inventory = read_json(ROOT / "private_report_inventory.json", [])
+    if not isinstance(inventory, list):
+        return set()
+    return {x for x in inventory if isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}\.pdf", x)}
+
+
 def delivery_snapshot(reports):
     latest = read_json(ROOT / "delivery_snapshot.json", {})
     rows = signal_rows(ROOT / "delivery_signal_history.csv")
     session = latest.get("session")
-    pdfs = sorted((p.name for p in reports.glob("delivery_*.pdf") if p.is_file()), reverse=True)
+    pdfs = sorted({p.name for p in reports.glob("delivery_*.pdf") if p.is_file()} | {p for p in private_pdf_inventory() if p.startswith("delivery_")}, reverse=True)
     replay_paths = sorted(reports.glob("delivery_backtest*.json"), reverse=True)
     events = read_json(ROOT / "delivery_events.json", [])
     if not events:
@@ -182,7 +190,7 @@ def snapshot():
     indices = read_json(ROOT / "indices.json", {})
     reports = ROOT / "reports"
     performance = read_json(reports / "performance.json", {})
-    pdfs = sorted((p.name for p in reports.glob("*.pdf") if p.is_file() and not p.name.startswith("delivery_")), reverse=True)
+    pdfs = sorted({p.name for p in reports.glob("*.pdf") if p.is_file() and not p.name.startswith("delivery_")} | {p for p in private_pdf_inventory() if not p.startswith("delivery_")}, reverse=True)
     replay_paths = sorted(reports.glob("backtest_*.json"), reverse=True)
     replay = read_json(replay_paths[0], {}) if replay_paths else {}
     outcome_paths = sorted(reports.glob("outcomes_*.json"), reverse=True)
