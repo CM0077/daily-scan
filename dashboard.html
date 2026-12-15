@@ -321,7 +321,7 @@ main{padding-top:8px;padding-bottom:14px}
 <section id="stocks">
  <h2 id="stockPageTitle">Stock Analysis</h2>
  <div id="deliveryLookup" hidden>
-  <p class="muted">Check the latest Delivery score and why a stock passed or failed. Online coverage: Nifty 100.</p>
+  <p class="muted">Search the Nifty 500 directory. Scores and signals appear only for stocks the latest Delivery scan actually evaluated.</p>
   <div class="lookup-search"><label for="deliverySearch">Company name or NSE ticker</label><input id="deliverySearch" type="search" placeholder="e.g. Sun Pharma, RELIANCE or HDFC Bank" autocomplete="off" aria-controls="deliveryLookupOptions deliveryLookupResult"></div>
   <p id="deliveryLookupStatus" class="muted" role="status"></p>
   <div id="deliveryLookupOptions" class="lookup-options" role="group" aria-label="Matching Delivery stocks"></div>
@@ -751,6 +751,37 @@ function closingChart(snapshot,symbol,strategy){
 }
 function articleNode(a,symbol){const n=el('p',null,'rowline');if(symbol)n.append(el('strong',symbol+' · '));n.append(safeLink(a.title||'Headline',a.link),el('small',' · '+(a.publisher||'Source not supplied')+(a.published?' · '+a.published:'')));return n}
 let lookupChoice='';
+let deliveryDirectory=null,deliveryDirectoryRetry=0,deliveryLookupView=null;
+function validDeliveryDirectory(data){
+ const members=list(data?.members);
+ if(data?.index!=='Nifty 500'||members.length!==500)return false;
+ return new Set(members.map(r=>r?.symbol)).size===500&&members.every(r=>
+  typeof r?.symbol==='string'&&/^[A-Z0-9&._-]+$/.test(r.symbol)&&typeof r?.name==='string'&&r.name.trim()&&
+  typeof r?.series==='string'&&/^[A-Z0-9]+$/.test(r.series));
+}
+function deliveryLookupRecords(scan,directory){
+ const scores=list(scan);
+ if(!directory)return scores;
+ const byTicker=new Map(scores.map(r=>[r.symbol,r]));
+ return directory.map(member=>{
+  const scored=byTicker.get(member.symbol);
+  if(member.series==='EQ'&&scored)return {...scored,name:scored.name||member.name};
+  return {symbol:member.symbol,name:member.name,status:'WAIT',directoryOnly:true,reason:member.series==='EQ'
+   ?'Listed in Nifty 500, but not evaluated by the latest Delivery scan. No score or BUY signal.'
+   :'NSE series '+member.series+' is outside this EQ-only scanner. No score or BUY signal.'};
+ });
+}
+function loadDeliveryDirectory(){
+ if(deliveryDirectory||Date.now()<deliveryDirectoryRetry)return;
+ deliveryDirectoryRetry=Date.now()+60000;
+ fetch('delivery-directory.json',{credentials:'omit',signal:AbortSignal.timeout(8000)})
+ .then(res=>{if(!res.ok)throw Error('Directory unavailable');return res.json()})
+ .then(data=>{
+  if(!validDeliveryDirectory(data))return;
+  deliveryDirectory=data.members;
+  if(isDelivery()&&deliveryLookupView)drawDeliveryLookup(...deliveryLookupView);
+ }).catch(()=>{});
+}
 const lookupParts=s=>String(s||'').normalize('NFKD').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
 function lookupMatches(rows,raw){
  const query=lookupParts(raw);
@@ -765,12 +796,14 @@ function lookupMatches(rows,raw){
 }
 function drawDeliveryLookup(d,c){
  const field=$('deliverySearch'),raw=field.value.trim();
- const records=list(c.snap.lookup),matches=lookupMatches(records,raw),visible=matches.slice(0,12);
+ deliveryLookupView=[d,c];
+ loadDeliveryDirectory();
+ const records=deliveryLookupRecords(c.snap.lookup,deliveryDirectory),matches=lookupMatches(records,raw),visible=matches.slice(0,12);
  const picked=matches.find(x=>x.r.symbol===lookupChoice)||matches.find(x=>x.exact)||(matches.length===1?matches[0]:null);
  let message='';
  if(!records.length)message='Scores will appear after a Delivery scan is published.';
- else if(!raw)message='Search '+records.length+' covered stocks. Try Sun Pharma or TCS.';
- else if(!matches.length)message='No match in this Delivery scan. Try the NSE ticker. Stocks outside the covered universe do not have a score here.';
+ else if(!raw)message='Search '+records.length+(deliveryDirectory?' Nifty 500 listings.':' evaluated names; the broader directory is unavailable or loading.')+' Try Sun Pharma or TCS.';
+ else if(!matches.length)message='No match in '+(deliveryDirectory?'the Nifty 500 directory':'the published Delivery scan')+'. Try the NSE ticker.';
  else message=matches.length+(matches.length===1?' match':' matches')+(matches.length>visible.length?' · refine your search to see more':'');
  if($('deliveryLookupStatus').textContent!==message)plain('deliveryLookupStatus',message);
  const previous=document.activeElement?.dataset?.lookupSymbol;
@@ -783,13 +816,14 @@ function drawDeliveryLookup(d,c){
  }));
  if(previous){for(const option of $('deliveryLookupOptions').children)if(option.dataset.lookupSymbol===previous){option.focus({preventScroll:true});break}}
  if(!picked){set('deliveryLookupResult',[]);return}
- const row=picked.r,available=c.live&&!c.snap.replay;
+ const row=picked.r,available=!row.directoryOnly&&c.live&&!c.snap.replay;
  const decision=available?row.status:'WAIT';
  const card=el('article',null,'lookup-card');
  card.setAttribute('aria-label',row.symbol+' Delivery score');
  const header=el('div',null,'buy-front-head');
  header.append(el('h3',row.name||row.symbol),decisionBadge(decision));
- card.append(header,el('p',row.symbol+' · NSE'+(c.evaluated?' · Session '+c.evaluated:''),'muted'));
+ card.append(header,el('p',row.symbol+' · NSE'+(!row.directoryOnly&&c.evaluated?' · Session '+c.evaluated:''),'muted'));
+ if(row.directoryOnly){card.append(el('p',row.reason,'muted'));set('deliveryLookupResult',[card]);return}
  const summary=!available?'Latest session is not verified. Any score below is historical, not a current BUY.':row.reason;
  card.append(el('p',summary,'muted'));
  const score=el('p',null,'lookup-score');
