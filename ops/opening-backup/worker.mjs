@@ -1,9 +1,8 @@
 // Cloudflare Cron-only fallback for the NSE PRO Screener. No public HTTP handler.
-const REPO = "CM0077/nse-screener";
+const REPO_ID = 1495913792;
+const REPO_NAMES = new Set(["CM0077/nse-screener", "CM0077/daily-scan"]);
 const REF = "professional-upgrade";
-const API = "https://api.github.com/repos/" + REPO + "/actions";
 const WORKFLOW = "/workflows/screener.yml";
-const HOLIDAYS = "https://raw.githubusercontent.com/" + REPO + "/refs/heads/" + REF + "/exchange_holidays.json";
 const CRON = "42 3 * * MON-FRI"; // 09:12 IST; primary remains 09:05.
 const offset = 330 * 60 * 1000;
 const failed = new Set(["failure", "startup_failure", "timed_out", "cancelled", "action_required", "stale"]);
@@ -35,13 +34,16 @@ export async function decide(event, env, fetcher = fetch, clock = () => new Date
   if (scheduled.week === 0 || scheduled.week === 6 || !goodWindow()) return { result: "outside_opening_window", day: current.day };
 
   const day = scheduled.day;
+  if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
+  const headers = { "User-Agent": "nse-opening-backup/1.0", Accept: "application/vnd.github+json", Authorization: "Bearer " + env.NSE_GITHUB_TOKEN };
+  const repo = await (await request(fetcher, "https://api.github.com/repositories/" + REPO_ID, "Resolve scanner repository", { headers, cache: "no-store" })).json();
+  if (repo.id !== REPO_ID || !REPO_NAMES.has(repo.full_name)) throw new Error("Unexpected scanner repository identity");
+  const API = "https://api.github.com/repos/" + repo.full_name + "/actions";
+  const HOLIDAYS = "https://raw.githubusercontent.com/" + repo.full_name + "/refs/heads/" + REF + "/exchange_holidays.json";
   const holidays = await (await request(fetcher, HOLIDAYS, "NSE calendar", { cache: "no-store" })).json();
   if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
       !Object.keys(holidays).some(k => k.startsWith(day.slice(0, 4) + "-"))) return { result: "unverified_calendar", day };
   if (Object.hasOwn(holidays, day)) return { result: "market_holiday", day };
-  if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
-
-  const headers = { "User-Agent": "nse-opening-backup/1.0", Accept: "application/vnd.github+json", Authorization: "Bearer " + env.NSE_GITHUB_TOKEN };
   const since = new Date(day + "T08:45:00+05:30").toISOString();
   const query = new URLSearchParams({ branch: REF, created: ">=" + since, per_page: "50" });
   const options = { headers, cache: "no-store" };
