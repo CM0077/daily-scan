@@ -78,8 +78,24 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
  }
  async function captcha(req,env,token,hostname){
   if(!token||token.length>2048)return false;
-  const q=await outbound('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',redirect:'error',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token,remoteip:req.headers.get('CF-Connecting-IP')??''}),signal:AbortSignal.timeout(7000)});
-  if(!q.ok)return false;const d=await q.json();return d.success===true&&d.hostname===hostname&&d.action==='email_code';
+  try{
+   const remoteip=req.headers.get('CF-Connecting-IP');
+   const q=await outbound('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
+    method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({secret:env.TURNSTILE_SECRET,response:token,...(remoteip?{remoteip}:{})}),
+    signal:AbortSignal.timeout(8500)
+   });
+   if(!q.ok){console.warn('NSE verification service HTTP status:',q.status);return null;}
+   const d=await q.json();
+   if(d['error-codes']?.some(c=>['internal-error','invalid-input-secret','missing-input-secret'].includes(c))){
+    console.warn('NSE verification service rejected its configuration or is unavailable');return null;
+   }
+   return d.success===true&&d.hostname===hostname&&d.action==='email_code';
+  }catch(e){
+   const kind=['TypeError','AbortError','TimeoutError','SyntaxError'].includes(e?.name)?e.name:'Error';
+   console.warn('NSE verification service request failed:',kind);
+   return null;
+  }
  }
  async function run(req,env){
   const u=new URL(req.url);
@@ -97,7 +113,9 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
    const pending=await unseal(req,key,o,COOKIE.pending);
    if(p==='/auth/otp/start'){
     const email=gmail(pending?.email??f.get('email'));if(!email)return errorPage('Enter a Gmail address.');
-    if(!(await captcha(req,env,f.get('cf-turnstile-response'),u.hostname)))return errorPage('Please complete the verification check.');
+    const human=await captcha(req,env,f.get('cf-turnstile-response'),u.hostname);
+    if(human===null)return errorPage('The verification service is temporarily unavailable. No email was sent.',503);
+    if(!human)return errorPage('Please complete the verification check.');
     if(!(await env.OTP_MAIL.limit({key:email})).success)return errorPage('Too many code requests. Please wait and try again.',429);
     const start=await descope(env,'/v1/auth/otp/signup-in/email',{loginId:email});
     if(!start.ok)return errorPage('Code could not be sent. Please try again later.',start.status===429?429:502);
