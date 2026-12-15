@@ -204,7 +204,7 @@ footer{margin-top:14px;font-size:.75rem;color:var(--muted)}
 .entry-hit-value{font-size:1.15rem;line-height:1.25;font-variant-numeric:tabular-nums}
 .hit-caption{font-size:.72rem;color:var(--muted)}
 @media(max-width:650px){.hit-cards{grid-template-columns:1fr}.hit-card{gap:.15rem .55rem}.hit-note{flex-basis:100%}}
-/* Overview: preserve full signal lists without letting a busy scan push other panels off-screen. */
+/* Overview: compact signal previews; complete lists remain on All BUY and History. */
 header,.navwrap,main{width:min(1440px,100%)}
 header{padding-block:9px 4px}
 .navwrap{padding-block:4px 5px}
@@ -219,12 +219,11 @@ main{padding-top:8px;padding-bottom:14px}
 .buy-front-card{padding:9px 11px}
 .buy-front-card p{margin:.2rem 0 .42rem}
 .buy-front-card .decision-badge{flex:0 1 auto;margin:0;font-size:clamp(1.02rem,2vw,1.38rem);padding:.34rem .55rem}
-.front-list{max-height:clamp(12.5rem,calc(100dvh - 335px),27rem);overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
-.front-list:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+.front-list{min-width:0}
 .front-table{font-size:.78rem;line-height:1.35;table-layout:fixed}
 .front-table th,.front-table td{padding:.38rem .27rem;text-align:right;white-space:nowrap}
 .front-table td:first-child,.front-table th:first-child{width:22%;text-align:left;padding-left:.4rem;white-space:normal;overflow-wrap:anywhere}
-.front-table th{position:sticky;top:0;z-index:1;font-size:.7rem}
+.front-table th{font-size:.7rem}
 .front-table a{font-weight:700}
 #scanDetails{margin:0 0 8px;padding:.38rem .6rem}
 #scanDetails>.scan-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .62rem;font-size:.8rem;font-weight:650}
@@ -244,7 +243,6 @@ main{padding-top:8px;padding-bottom:14px}
 }
 @media(max-width:659px){
  .buy-front{grid-template-columns:1fr}
- .front-list{max-height:15rem}
  #indexTiles .tile{display:block;padding:.35rem .42rem}
  #indexTiles .tile small{line-height:1.3}
  #indexTiles .tile strong{margin:.1rem 0}
@@ -283,7 +281,6 @@ main{padding-top:8px;padding-bottom:14px}
  #marketImpact article{padding:.48rem .28rem .48rem 0}
  #marketImpact p{margin-block:.18rem .3rem}
  #marketImpact #sessionGuide{margin-top:.4rem}
- #dashboard .front-list{max-block-size:var(--overview-scroll-height,clamp(4.5rem,calc(100dvh - 425px),19rem))}
 }
 </style>
 </head>
@@ -682,6 +679,7 @@ function homeBuys(d,c){
  if(!rows.length&&c.archivedReady)rows.push(...ranked(c));
  return {kind:rows.length?'logged':'empty',date,rows};
 }
+const frontBuyPreview=rows=>rows.slice(0,3);
 let frontRenderKey='';
 function drawFrontBuys(){
  const views=['intraday','delivery'].map(strategy=>{
@@ -691,7 +689,6 @@ function drawFrontBuys(){
  const key=JSON.stringify(views);
  if(key===frontRenderKey)return;
  frontRenderKey=key;
- const positions=new Map([...$('frontBuys').querySelectorAll('.front-list')].map(n=>[n.dataset.listKey,n.scrollTop]));
  const headers=['Stock','Score','Entry','Stop','T1','T2'];
  const panels=views.map(({strategy,decision,reason,early,v})=>{
   const title=strategy==='intraday'?'Intraday BUY':'Delivery BUY';
@@ -699,21 +696,20 @@ function drawFrontBuys(){
   const head=el('div',null,'buy-front-head');
   head.append(el('h3',title),decisionBadge(decision));card.append(head);
   const dateLabel=v.date?' · '+new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(v.date+'T00:00:00Z')):'';
-  const count=v.rows.length+' '+(v.rows.length===1?'signal':'signals');
+  const shown=frontBuyPreview(v.rows),moreRows=v.rows.length>shown.length;
+  const count=(moreRows?'Top '+shown.length+' of ':'')+v.rows.length+' '+(v.rows.length===1?'signal':'signals');
   const status=v.kind==='logged'?count+dateLabel+' · Logged, not current':v.kind==='current'?(v.rows.length?count+dateLabel+(early?' · Early momentum':' · Latest scan'):'No BUY in latest scan'+dateLabel):reason;
   const dateLine=el('p',status,'muted');if(v.date)dateLine.title=v.date;card.append(dateLine);
-  if(v.rows.length){
+  if(shown.length){
    const region=el('div',null,'front-list');
-   region.dataset.listKey=strategy+':'+v.kind+':'+v.date;
-   region.tabIndex=0;region.setAttribute('role','region');region.setAttribute('aria-label',title+' '+(v.kind==='logged'?'last logged signals':'latest scan'));
-   const t=table(headers,v.rows.map(r=>[growwLink(r,true),num(r.score,1),money(r.entry),money(r.stop),money(r.target1),money(r.target2)]));
+   const t=table(headers,shown.map(r=>[growwLink(r,true),num(r.score,1),money(r.entry),money(r.stop),money(r.target1),money(r.target2)]));
    t.classList.add('front-table');
    t.setAttribute('aria-label',title+' signal prices (Indian rupees)');
    t.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((cell,i)=>{cell.dataset.label=headers[i]}));
    region.append(t);card.append(region);
   }
   const canViewHistory=v.kind!=='current';
-  const more=el('a',canViewHistory?'Signal history →':'All BUYs →','buy-front-more');
+  const more=el('a',canViewHistory?(moreRows?'View all in history →':'Signal history →'):'All BUYs →','buy-front-more');
   more.href='?mode='+strategy+(canViewHistory?'#history':'#live');
   more.setAttribute('aria-label',(canViewHistory?'Open ':'See all ')+title+(canViewHistory?' history':' signals'));
   const actions=el('div',null,'buy-front-actions');actions.append(more);
@@ -722,7 +718,6 @@ function drawFrontBuys(){
   return card;
  });
  set('frontBuys',panels);
- $('frontBuys').querySelectorAll('.front-list').forEach(n=>{if(positions.has(n.dataset.listKey))n.scrollTop=positions.get(n.dataset.listKey)});
 }
 function showAll(c){
  const filter=$('liveFilter').value.trim().toUpperCase(),all=c.live?ranked(c):[],items=all.filter(r=>r.symbol?.toUpperCase().includes(filter)),size=30,pages=Math.max(1,Math.ceil(items.length/size));
@@ -1077,7 +1072,6 @@ function fitOverview(){
   if(list.style.getPropertyValue('--overview-scroll-height')!==next)list.style.setProperty('--overview-scroll-height',next);
  };
  setHeight($('impactStories'),$('marketImpact'),72,520);
- panel.querySelectorAll('.front-list').forEach(list=>setHeight(list,list.closest('.buy-front-card'),56,432));
 }
 let overviewFitFrame=0;
 function requestOverviewFit(){
