@@ -13,7 +13,7 @@ function fixture({forbid=false}={}){
    if(url.includes('siteverify'))return Response.json({success:!forbid,hostname:'screener.example.test',action:'email_code'});
    if(url.includes('/oauth/authorize?'))return Response.json({url:'https://accounts.google.com/o/oauth2/v2/auth'});
    if(url.endsWith('/sso/exchange'))return Response.json({sessionJwt:'google-only',user:okUser});
-   if(url.endsWith('/otp/signup-in/email'))return Response.json({});
+   if(url.endsWith('/otp/signup-in/email')||url.endsWith('/otp/signin/email'))return new Response(null,{status:204});
    if(url.endsWith('/otp/verify/email')){
     const {code,loginId}=JSON.parse(opts.body);
     if(code==='111111')return Response.json({error:'bad code'},{status:401});
@@ -105,7 +105,8 @@ test('Google only cannot read anything, and its OTP must match the same user',as
  assert.equal(f.jar.has('__Host-nse-session'),false);
  assert.equal((await f.request('/reports/review.pdf')).status,401);
  assert.equal((await f.codeStart('someone-else@gmail.com')).status,303);
- const start=f.hit.find(([u])=>u.includes('signup-in'))[1];
+ assert.equal(f.hit.some(([u])=>u.includes('/otp/signup-in/email')),false);
+ const start=f.hit.find(([u])=>u.includes('/otp/signin/email'))[1];
  assert.equal(JSON.parse(start.body).loginId,'trader@gmail.com');
  assert.equal((await f.verify('222222')).status,403);
  assert.equal((await f.verify('333333')).status,403);
@@ -182,4 +183,15 @@ test('verification-service outages fail closed before any email is sent',async()
   assert.equal(r.status,503);assert.equal(r.headers.has('Set-Cookie'),false);
   const msg=await r.text();assert.match(msg,/No email was sent/);assert.doesNotMatch(msg,/private diagnostic text/);
  }
+});
+
+test('provider failures show a safe reference without treating failed sends as success',async()=>{
+ const f=fixture();
+ const app=createApp({outbound:async(url)=>{
+  if(url.includes('siteverify'))return Response.json({success:true,hostname:'screener.example.test',action:'email_code'});
+  return Response.json({errorCode:'E061001',errorDescription:'personal diagnostic data'}, {status:403});
+ }});
+ const r=await app.fetch(new Request(origin+'/auth/otp/start',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({email:'trader@gmail.com','cf-turnstile-response':'valid'})}),f.env);
+ assert.equal(r.status,502);assert.equal(r.headers.has('Set-Cookie'),false);
+ const message=await r.text();assert.match(message,/E061001/);assert.doesNotMatch(message,/personal diagnostic data/);
 });
