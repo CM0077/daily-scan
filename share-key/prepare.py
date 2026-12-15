@@ -17,7 +17,7 @@ CHANGES = [
     ("const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';\n",""),
     (" const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];",
      " const endpoints=['snapshot.json'];"),
-    ("refresh();setInterval(refresh,15000);", "refresh();setInterval(()=>{if(!document.hidden)refresh()},60000);"),
+    ("const DASHBOARD_REFRESH_MS=15000;", "const DASHBOARD_REFRESH_MS=60000;"),
     ('<p id="clock"></p></div>', '<p id="clock"></p><form method="post" action="/logout" style="margin-top:6px"><button type="submit" style="padding:5px 10px;border:1px solid #617285;border-radius:6px;background:#182535;color:#eef5fc;font-weight:650;white-space:nowrap;cursor:pointer">Log out</button></form></div>'),
 ]
 

@@ -225,6 +225,18 @@ main{padding-top:8px;padding-bottom:14px}
 #scanDetails>.scan-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .62rem;font-size:.8rem;font-weight:650}
 #scanOverview{font-size:.75rem;font-weight:400;color:var(--muted)}
 #scanOverview .badge{margin-left:0;margin-right:.3rem}
+#scanRefresh{margin:.26rem 0 .4rem;display:grid;gap:.18rem}
+.scan-refresh-line{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.1rem .58rem;font-size:.72rem;color:var(--muted);font-variant-numeric:tabular-nums}
+#scanRefreshState{font-weight:650;color:var(--accent)}
+#scanRefresh[data-state="error"] #scanRefreshState{color:var(--red)}
+#scanRefreshProgress{display:block;width:100%;height:4px;border:0;border-radius:4px;overflow:hidden;accent-color:var(--accent);background:var(--border)}
+#scanRefreshProgress::-webkit-progress-bar{background:var(--border)}
+#scanRefreshProgress[value]::-webkit-progress-value{background:var(--accent)}
+#scanRefreshProgress[value]::-moz-progress-bar{background:var(--accent)}
+#scanRefresh[data-state="error"] progress[value]{accent-color:var(--red)}
+#scanRefresh[data-state="error"] progress[value]::-webkit-progress-value{background:var(--red)}
+#scanRefresh[data-state="error"] progress[value]::-moz-progress-bar{background:var(--red)}
+@media(prefers-reduced-motion:reduce){#scanRefreshProgress:indeterminate{visibility:hidden}}
 @media(max-width:1050px) and (min-width:660px){
  .front-table th,.front-table td{padding-inline:.16rem}
  .front-table{font-size:.73rem}
@@ -320,6 +332,10 @@ main{padding-top:8px;padding-bottom:14px}
     <p id="dashboardHealth" class="muted"></p><p id="countdown" class="muted"></p>
     <div class="grid" id="signalTiles"></div>
     <div class="dashboard-links"><a href="#watchlist">Watchlist</a><a href="#system">System status</a></div>
+    <div id="scanRefresh" data-state="wait">
+      <div class="scan-refresh-line"><span><span id="scanRefreshState" role="status">Waiting for dashboard refresh</span><span id="scanRefreshTimer"></span></span><span id="scanRefreshInfo"></span></div>
+      <progress id="scanRefreshProgress" aria-label="Time until next dashboard refresh" value="0" max="1"></progress>
+    </div>
     <details class="events-details"><summary>Recent scanner events</summary><div id="dashboardEvents" class="news-scroll" role="region" aria-label="Recent scanner events" tabindex="0"></div></details>
   </div>
   <div id="frontBuys" class="buy-front" aria-label="Intraday and Delivery BUY signals"></div>
@@ -1077,11 +1093,44 @@ function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.l
  const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
 const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';
 const local=['127.0.0.1','localhost','::1','[::1]'].includes(location.hostname);
-async function refresh(){if(loading)return;loading=true;
+const DASHBOARD_REFRESH_MS=15000;
+let nextRefreshAt=0,refreshTimeout=0,lastDashboardCheck=0;
+const refreshClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function refreshView({now,next,hidden,busy,failed,checked}){
+ if(busy)return {state:'loading',label:'Refreshing dashboard…',timer:'',value:null};
+ if(hidden)return {state:'wait',label:'Dashboard refresh paused',timer:' · Resumes when visible',value:0};
+ const retry=failed?'Retry':'Next dashboard refresh';
+ if(!next)return {state:failed?'error':'wait',label:failed?'Dashboard refresh failed':'Waiting for dashboard refresh',timer:'',value:0};
+ const left=Math.max(0,next-now);
+ const remaining=Math.ceil(left/1000);
+ return {state:failed?'error':'ready',label:failed?'Dashboard refresh failed':'Dashboard checked '+refreshClock.format(checked)+' IST',
+         timer:' · '+retry+' in '+remaining+'s',value:Math.min(1,Math.max(0,1-left/DASHBOARD_REFRESH_MS))};
+}
+function drawRefresh(now=Date.now()){
+ const v=refreshView({now,next:nextRefreshAt,hidden:document.hidden,busy:loading,failed,checked:lastDashboardCheck});
+ const bar=$('scanRefreshProgress'), state=$('scanRefreshState');
+ $('scanRefresh').dataset.state=v.state;
+ if(state.textContent!==v.label)state.textContent=v.label;
+ plain('scanRefreshTimer',v.timer);
+ if(v.value===null){bar.removeAttribute('value');bar.setAttribute('aria-label','Dashboard refresh in progress');}else{bar.value=v.value;bar.setAttribute('aria-label','Time until next dashboard refresh');}
+ const d=currentModel(), h=obj(d.system??d.system_health);
+ const latestScan=h.last_successful_scan_ist||(isDelivery()?obj(d.snapshot).time_ist:null);
+ const hb=h.heartbeat_ist??h.time_ist;
+ const stamp=latestScan||hb;
+ const ts=timestamp(stamp);
+ const label=Number.isFinite(ts)?(latestScan?'Last scan ':'Last scanner heartbeat ')+timestr(stamp):'No scanner timestamp in this snapshot';
+ plain('scanRefreshInfo',label);
+}
+function armRefresh(){
+ clearTimeout(refreshTimeout);
+ if(!document.hidden&&!loading)refreshTimeout=setTimeout(()=>{if(!document.hidden)refresh()},Math.max(0,nextRefreshAt-Date.now()));
+}
+document.addEventListener('visibilitychange',()=>{drawRefresh();armRefresh()});
+async function refresh(){if(loading)return;clearTimeout(refreshTimeout);loading=true;nextRefreshAt=Date.now()+DASHBOARD_REFRESH_MS;drawRefresh();
  const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];
  let result=null;try{for(const endpoint of endpoints){try{const sep=endpoint.includes('?')?'&':'?';const response=await fetch(endpoint+sep+'_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(8000):undefined});if(!response.ok)continue;const data=obj(await response.json());if(Object.keys(data).length){result=data;break}}catch{/* Try the next source */}}
- if(result){model=result;failed=false;plain('loadState','Snapshot loaded · '+timestr(result.now));}else{failed=true;plain('loadState','Refresh failed. Previously shown prices are not current.');}
- render();}finally{loading=false}}
+ if(result){model=result;lastDashboardCheck=Date.now();failed=false;plain('loadState','Snapshot loaded · '+timestr(result.now));}else{failed=true;plain('loadState','Refresh failed. Previously shown prices are not current.');}
+ render();}finally{loading=false;drawRefresh();armRefresh()}}
 $('refresh').onclick=refresh;
 $('liveFilter').addEventListener('input',()=>{livePage=0;showAll(scans(currentModel()))});
 $('livePrev').onclick=()=>{livePage--;showAll(scans(currentModel()))};$('liveNext').onclick=()=>{livePage++;showAll(scans(currentModel()))};
@@ -1094,7 +1143,7 @@ $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentMo
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
 for(const id of ['historyFilter','historyDate','historySide'])$(id).addEventListener('input',()=>{outcomePage=0;drawHistory(currentModel())});
- render();setInterval(()=>{if(overviewDate(session())!==overviewDay)render();else clock();},1000);refresh();setInterval(refresh,15000);refreshImpact();setInterval(refreshImpact,300000);
+ render();setInterval(()=>{if(overviewDate(session())!==overviewDay)render();else clock();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
 </script>
 </body>
 </html>
