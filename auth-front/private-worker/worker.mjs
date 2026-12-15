@@ -97,7 +97,7 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
    return null;
   }
  }
- async function run(req,env){
+ async function run(req,env,trace){
   const u=new URL(req.url);
   if(env.ENABLE_AUTH!=='yes'||u.origin!==env.SITE_ORIGIN||u.protocol!=='https:'||!identifier(env.DESCOPE_PROJECT_ID)||
     !/^[A-Za-z0-9_-]{43}$/.test(env.SESSION_KEY??'')||!env.TURNSTILE_SECRET||!env.TURNSTILE_SITE_KEY||
@@ -107,24 +107,31 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
    if(req.headers.get('Origin')!==o)return errorPage('Open the sign-in page again before submitting.',403);
    if(p==='/auth/logout')return redirect('/',Object.values(COOKIE).map(clear));
    if(p!=='/auth/otp/start'&&p!=='/auth/otp/verify')return missing();
+   trace.step='otp-form';
    const f=await smallForm(req);if(!f)return reply('Invalid request.',400);
    const ip=req.headers.get('CF-Connecting-IP')||'unknown';
+   trace.step='otp-ip-limit';
    if(!(await env.OTP_IP.limit({key:ip+'|'+p})).success)return errorPage('Too many attempts. Please wait and try again.',429);
    const pending=await unseal(req,key,o,COOKIE.pending);
    if(p==='/auth/otp/start'){
     const email=gmail(pending?.email??f.get('email'));if(!email)return errorPage('Enter a Gmail address.');
+    trace.step='otp-human-check';
     const human=await captcha(req,env,f.get('cf-turnstile-response'),u.hostname);
     if(human===null)return errorPage('The verification service is temporarily unavailable. No email was sent.',503);
     if(!human)return errorPage('Please complete the verification check.');
+    trace.step='otp-mail-limit';
     if(!(await env.OTP_MAIL.limit({key:email})).success)return errorPage('Too many code requests. Please wait and try again.',429);
+    trace.step='otp-send';
     const start=await descope(env,'/v1/auth/otp/signup-in/email',{loginId:email});
     if(!start.ok)return errorPage('Code could not be sent. Please try again later.',start.status===429?429:502);
+    trace.step='otp-proof';
     const proof=await seal(key,o,COOKIE.otp,{email,googleSub:pending?.sub??null},TTL.challenge);
     return redirect('/auth/email?step=verify',[cookie(COOKIE.otp,proof,TTL.challenge)]);
    }
    const proof=await unseal(req,key,o,COOKIE.otp), code=f.get('code');
    if(!proof||!gmail(proof.email)||!code||!/^\d{6}$/.test(code))return errorPage('Request a fresh code or enter all six digits.');
    if((proof.googleSub??null)!==(pending?.sub??null)||(pending&&proof.email!==pending.email))return errorPage('Start sign-in again.');
+   trace.step='otp-verify';
    const verify=await descope(env,'/v1/auth/otp/verify/email',{loginId:proof.email,code});
    const user=verify.data?.user;
    if(!verify.ok||typeof verify.data?.sessionJwt!=='string'||user?.verifiedEmail!==true||user.test===true||gmail(user.email)!==proof.email||
@@ -166,6 +173,14 @@ export function createApp({outbound=(url, init)=>globalThis.fetch(url, init)}={}
   const name=p==='/'?'index.html':p.slice(1), resource=await env.PRIVATE.get(name,'arrayBuffer');
   return resource?reply(m==='HEAD'?null:resource,200,isPdf?'application/pdf':files[p],[],isPdf?{'Content-Disposition':'inline; filename="'+p.split('/').pop()+'"'}:p==='/'||p==='/index.html'?{'Referrer-Policy':'same-origin'}:{}):missing();
  }
- return {async fetch(req,env){try{return await run(req,env);}catch{return reply('Protected site temporarily unavailable.',503)}}};
+ return {async fetch(req,env){
+  const trace={step:'site'};
+  try{return await run(req,env,trace);}catch(e){
+   const kind=['TypeError','AbortError','TimeoutError','SyntaxError','OperationError'].includes(e?.name)?e.name:'Error';
+   console.warn('NSE pilot request failed:',trace.step,kind);
+   if(trace.step.startsWith('otp-'))return errorPage('Email verification is temporarily unavailable. Support reference: '+trace.step+'.',503);
+   return reply('Protected site temporarily unavailable.',503);
+  }
+ }};
 }
 export default createApp();
