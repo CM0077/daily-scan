@@ -1,6 +1,6 @@
 const enc=new TextEncoder();
 const cookieName='__Host-screener_access', lifetime=4*60*60;
-const guard=/^[A-Za-z0-9]{6}$/;
+const guard=/^(?:[A-Za-z0-9]{6}|[0-9]{7})$/;
 const safeAsset=/^\/reports\/[A-Za-z0-9][A-Za-z0-9_.-]{0,120}\.pdf$/;
 const files={'/':'text/html; charset=utf-8','/index.html':'text/html; charset=utf-8','/snapshot.json':'application/json; charset=utf-8','/delivery-directory.json':'application/json; charset=utf-8','/market-impact.json':'application/json; charset=utf-8','/favicon.svg':'image/svg+xml'};
 const b64=arr=>btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -16,7 +16,7 @@ function reply(body,status=200,type='text/plain; charset=utf-8',more={}){
  return new Response(body,{status,headers:{'Content-Type':type,'Cache-Control':'private, no-store, max-age=0','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'same-origin','X-Frame-Options':'DENY',...more}});
 }
 function gate(error='',status=200,more={}){
- const body='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>NSE PRO Screener</title><style>body{font:16px system-ui,sans-serif;background:#0e141f;color:#f6f8fd;margin:0;min-height:100dvh;display:grid;place-items:center}main{box-sizing:border-box;width:min(92vw,420px);padding:2rem;background:#151e2c;border:1px solid #314057;border-radius:15px}h1{font-size:1.5rem;margin:0 0 .75rem}p{color:#c8d4e5}label,input,button{display:block}input,button{box-sizing:border-box;width:100%;padding:.72rem;margin:.45rem 0 1rem;font:inherit;border-radius:8px}input{background:#0e141f;color:white;border:1px solid #62748e}button{font-weight:650;background:#add3ff;color:#071a30;border:0;cursor:pointer}.error{color:#ffc6c5}</style></head><body><main><h1>NSE PRO Screener</h1><p>Enter the six-character access key.</p>'+(error?'<p class="error" role="alert">'+error+'</p>':'')+'<form method="post" action="/access"><label for="access-key">Access key</label><input id="access-key" name="key" type="password" minlength="6" maxlength="6" pattern="[A-Za-z0-9]{6}" autocomplete="current-password" required><button>Open screener</button></form></main></body></html>';
+ const body='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>NSE PRO Screener</title><style>body{font:16px system-ui,sans-serif;background:#0e141f;color:#f6f8fd;margin:0;min-height:100dvh;display:grid;place-items:center}main{box-sizing:border-box;width:min(92vw,420px);padding:2rem;background:#151e2c;border:1px solid #314057;border-radius:15px}h1{font-size:1.5rem;margin:0 0 .75rem}p{color:#c8d4e5}label,input,button{display:block}input,button{box-sizing:border-box;width:100%;padding:.72rem;margin:.45rem 0 1rem;font:inherit;border-radius:8px}input{background:#0e141f;color:white;border:1px solid #62748e}button{font-weight:650;background:#add3ff;color:#071a30;border:0;cursor:pointer}.error{color:#ffc6c5}</style></head><body><main><h1>NSE PRO Screener</h1><p>Enter the access key or PIN.</p>'+(error?'<p class="error" role="alert">'+error+'</p>':'')+'<form method="post" action="/access"><label for="access-key">Access key</label><input id="access-key" name="key" type="password" minlength="6" maxlength="7" pattern="(?:[A-Za-z0-9]{6}|[0-9]{7})" autocomplete="current-password" required><button>Open screener</button></form></main></body></html>';
  return reply(body,status,'text/html; charset=utf-8',{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...more});
 }
 const cookie=(value,maxAge)=>cookieName+'='+value+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Strict';
@@ -35,7 +35,7 @@ async function matchKey(given,wanted){
 const cfg=env=>guard.test(env.ACCESS_KEY??'')&&/^[A-Za-z0-9_-]{43}$/.test(env.ACCESS_SESSION_SECRET??'')&&env.PRIVATE?.get;
 async function signing(env){
  const seed=bytes(env.ACCESS_SESSION_SECRET);
- const raw=new Uint8Array(seed.length+6);raw.set(seed);raw.set(enc.encode(env.ACCESS_KEY),seed.length);
+ const accessBytes=enc.encode(env.ACCESS_KEY);const raw=new Uint8Array(seed.length+accessBytes.length);raw.set(seed);raw.set(accessBytes,seed.length);
  return crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',raw),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
 }
 async function validate(req,key,origin){
