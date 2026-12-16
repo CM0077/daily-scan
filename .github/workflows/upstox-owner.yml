@@ -14,10 +14,6 @@ on:
         options: [intraday, delivery, close]
         required: true
         default: delivery
-      symbols:
-        description: "Optional comma-separated pilot symbols; leave blank for full strategy universe"
-        type: string
-        required: false
 
 permissions:
   contents: read
@@ -47,7 +43,6 @@ jobs:
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
           SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
-          SCAN_SYMBOLS: ${{ inputs.symbols }}
           JOB_EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
@@ -56,7 +51,6 @@ jobs:
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           flags=()
-          if [[ -n "$SCAN_SYMBOLS" ]]; then flags+=("--symbols" "$SCAN_SYMBOLS"); fi
           if [[ "$JOB_EVENT" == schedule && "$SCAN_MODE" == intraday ]]; then flags+=("--watch"); fi
           rc=0
           python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
