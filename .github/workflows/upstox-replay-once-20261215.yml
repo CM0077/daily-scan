@@ -1,0 +1,69 @@
+name: One-time private Upstox historical replay
+on:
+  push:
+    branches: [upstox-replay-once-20261215]
+    paths: ['.github/workflows/upstox-replay-once-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: owner-only-upstox-research
+  cancel-in-progress: false
+jobs:
+  replay:
+    if: github.ref == 'refs/heads/upstox-replay-once-20261215'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1e5e339277053a49e5c6b096449fc787581e7963
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
+      - name: Run fixed-universe replay; publish only complete private reports
+        env:
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python - <<'PY'
+          import json
+          from datetime import date
+          import pandas as pd
+          from session_calendar import session_status
+          from upstox_owner_research import ROOT, delivery, replay_intraday, replay_delivery, replay_report
+          from upstox_owner_job import OwnerJob
+          from upstox_data import Client, FeedError
+          holidays = json.loads((ROOT / "exchange_holidays.json").read_text())
+          now = pd.Timestamp.now(tz="Asia/Kolkata")
+          asof = delivery.latest_session(now, holidays)
+          symbols = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "SBIN", "BHARTIARTL", "ITC", "LT", "HINDUNILVR", "AXISBANK", "MARUTI", "SUNPHARMA", "NTPC", "POWERGRID"]
+          job = OwnerJob()
+          feed = Client("owner-bridge-placeholder-unused", reader=job.read)
+          keys = feed.instruments()
+          verified = 0
+          for day in (date(2026, 12, 14), date(2026, 12, 15)):
+              if day > asof or not session_status(day, holidays)[0]:
+                  raise SystemExit("Replay date is not a verified completed NSE session.")
+              for mode in ("intraday", "delivery"):
+                  try:
+                      if mode == "intraday":
+                          rows, quality = replay_intraday(feed, symbols, keys, day)
+                      else:
+                          rows, quality = replay_delivery(feed, symbols, keys, day, asof, holidays)
+                  except FeedError:
+                      print(day, mode, "coverage incomplete; previous report retained.", flush=True)
+                      continue
+                  if not quality.get("complete"):
+                      print(day, mode, "coverage incomplete; previous report retained.", flush=True)
+                      continue
+                  report = replay_report(mode, day, rows, quality, now.date(), symbols)
+                  job.publish(report)
+                  verified += 1
+                  print(day, mode, "private historical report published; sample:", len(symbols),
+                        "| signals:", len(rows), "| measured:", report["backtest"]["measured"], flush=True)
+          if not verified:
+              raise SystemExit("No complete replay reports were published.")
+          PY
