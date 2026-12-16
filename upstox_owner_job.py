@@ -60,6 +60,9 @@ class OwnerJob:
             raise FeedError("Unexpected Upstox candle endpoint.")
         return self._post("read",{"path":parts.path},200)
 
+    def news(self,keys):
+        return self._post("read",{"resource":"news","keys":keys},200)
+
     def state(self,mode):
         return self._post("state",{"mode":mode},200)
 
