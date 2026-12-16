@@ -2,6 +2,9 @@ name: Upstox owner scanner
 run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
+  push:
+    branches: [professional-upgrade]
+    paths: ['.github/workflows/upstox-owner.yml']
   schedule:
     - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
@@ -39,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e4b42eb7dd2182547f0c3c15b6944b9857d3226b
+          ref: 34705ffbe182d61e5f8f76efcee275dd55c561e0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -57,6 +60,25 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          if [[ "$JOB_EVENT" == push ]]; then
+            if [[ "$(TZ=Asia/Kolkata date +%F)" != 2026-12-16 ]]; then exit 0; fi
+            python - <<'CHECK'
+          from upstox_owner_job import OwnerJob
+          from upstox_data import Client,FeedError
+          from upstox_owner_scan import NIFTY
+          import pandas as pd
+          from datetime import timedelta
+          c=Client("owner-bridge-placeholder-unused",reader=OwnerJob().read)
+          day=pd.Timestamp.now(tz="Asia/Kolkata").date()
+          for key in [NIFTY,'NSE_EQ|INE002A01018']:
+              for mode in ['history','current']:
+                  try:
+                      bars=c.candles(key,'days',1,*((day-timedelta(days=10),day) if mode=='history' else ()))
+                      print("Feed check",mode,len(bars),pd.Timestamp(bars[-1][0]).tz_convert("Asia/Kolkata").date() if bars else None)
+                  except FeedError as exc:
+                      print("Feed check",mode,str(exc))
+          CHECK
+          fi
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
@@ -95,6 +117,23 @@ jobs:
           elif (( rc != 0 )); then
             exit "$rc"
           elif [[ -s "$d/snapshot.json" ]]; then
+            python - "$d/snapshot.json" <<'VERIFY'
+          import json,sys
+          from pathlib import Path
+          from upstox_owner_job import OwnerJob
+          result=json.loads(Path(sys.argv[1]).read_text())
+          m=result["metrics"]
+          print("Owner verification",result["mode"],result.get("session"),m.get("liquidity_received"),m.get("eligibility_universe"),m.get("received"),m.get("universe"),len(result.get("replay",{}).get("groups",{})))
+          if result.get("private_pdf"):
+              from time import sleep
+              for pause in (1,10,25,30):
+                  sleep(pause)
+                  if result["private_pdf"]["name"] in OwnerJob().state(result["mode"]).get("report_files",[]):
+                      print("Private report receipt verified")
+                      break
+              else:
+                  sys.exit("Missing private report receipt after publication")
+          VERIFY
             echo "Owner-only Upstox result published; no shared scanner files changed."
           else
             echo "The entry window ended before a scan could publish."
