@@ -981,7 +981,8 @@ function drawHistory(d){const filter=$('historyFilter').value.trim().toUpperCase
  }
  $('outcomePager').hidden=true;
  const p=x=>isNum(x?.price)?money(x.price)+(x.asof?' (earlier candle)':''):isNum(x?.px)?money(x.px)+(x.asof?' (earlier candle)':''):'—';
- set('outcomeRows',[table(['Stock','Entry','12:00','15:15','15:30','Recorded outcome'],list(d.outcomes).map(o=>[o.symbol??o.sym,money(o.entry),p(o.p12??o.p1200),p(o.p315),p(o.p330),o.result??o.outcome??o.status]),'No post-close outcome rows published.')]);
+ const extraHighs=ownerView()?['High by noon','High after signal']:[];
+ set('outcomeRows',[table(['Stock','Entry',...extraHighs,'12:00','15:15','15:30','Recorded outcome'],list(d.outcomes).map(o=>[o.symbol??o.sym,money(o.entry),...(extraHighs.length?[money(o.noon_peak),money(o.peak)]:[]),p(o.p12??o.p1200),p(o.p315),p(o.p330),o.result??o.outcome??o.status]),'No post-close outcome rows published.')]);
 }
 function drawPerformance(d){const rows=Object.entries(obj(d.performance));set('performanceRows',[table(['Period','Report days','Signals','Target hits / measured','Target-hit rate','Average close move','False breakouts','Unresolved','Best recorded setups','Outcomes'],rows.map(([k,stat])=>{const s=obj(stat),f=obj(s.false_breakouts),setups=list(s.setups).map(x=>typeof x==='string'?x:(x.label??x.name??x.setup??'Setup')+(isNum(x.target_hit_rate)?' ('+num(x.target_hit_rate,1)+'%)':'')).slice(0,3).join(', ');return [k,num(s.report_days),num(s.signals),num(s.target_hits)+' / '+num(s.measured),isNum(s.target_hit_rate)?num(s.target_hit_rate,1)+'%':'—',pct(s.average_close_change),num(f.count??f.hits??s.false_breakouts)+' / '+num(f.samples??s.false_breakout_samples),num(s.unresolved??s.missing),setups||'—',Object.entries(obj(s.outcomes)).map(([name,count])=>name+': '+num(count)).join(' · ')||'—']}),'No measured performance report is available.')]);
  const rep=obj(d.backtest);set('replaySummary',Object.keys(rep).length?[el('p','Replay '+(rep.date||rep.day||rep.session||'')+' · '+(rep.status||'Published')),el('p','Signals: '+num(rep.total_signals??rep.signal_count??(Array.isArray(rep.signals)?rep.signals.length:rep.signals))+' · Measured outcomes: '+num(rep.measured??rep.summary?.measured)),el('p',list(rep.warnings).join(' ')||rep.note||rep.warning||'')]:[empty('No machine-readable replay summary has been published.')]);}
@@ -1367,11 +1368,11 @@ function ownerResearchTables(s){
  if(x.books?.length)block('Depth and futures',['Venue','Symbol','Quote time','Price','From open %','Spread bp','Book imbalance','Bid qty','Ask qty','Test shares','Crossing cost bp','Open interest'],
   x.books.map(y=>[y.exchange,y.symbol,timestr(y.at),money(y.price),pct(y.from_open),num(y.spread_bp,2),num(y.imbalance,3),num(y.bid_qty),num(y.ask_qty),num(y.test_qty),isNum(y.cross_bp)?num(y.cross_bp,2):y.test_qty?'Thin book':'—',num(y.oi)]),
   'Imbalance is bid minus ask quantity divided by their sum. Crossing cost estimates a purchase and immediate sale near ₹20,000 using up to five displayed levels, in basis points of the midpoint before fees. Thin book means insufficient displayed volume. Quotes cannot identify participants or prove fills.');
- if(o.expiry)block('Nifty options',['Expiry','Call OI','Change','Put OI','Change','Put / call'],
-  [[o.expiry,num(o.call),num(o.call_delta),num(o.put),num(o.put_delta),num(o.pcr,3)]],'Nearest listed expiry. Changes use previous open interest. No directional signal.');
+ if(o.expiry)block('Nifty options',['As of','Expiry','Call OI','Change','Put OI','Change','Put / call'],
+  [[timestr(o.asof||x.asof),o.expiry,num(o.call),num(o.call_delta),num(o.put),num(o.put_delta),num(o.pcr,3)]],'Nearest listed expiry. Changes use previous open interest. No directional signal.');
  if(o.nearest)block('Nifty options · nearest strike',['Side','Spot','Strike','IV','Delta','Gamma','Theta','Vega'],
   ['call','put'].map(side=>{const a=o.nearest,g=obj(a[side]);return [side==='call'?'Call':'Put',num(a.spot,2),num(a.strike),num(g.iv,2),num(g.delta,4),num(g.gamma,4),num(g.theta,3),num(g.vega,3)]}),
-  'Upstox option sensitivities for '+o.expiry+'. The selected strike is closest to the reported spot. Missing values stay blank.');
+  'Upstox sensitivities as of '+timestr(o.asof||x.asof)+' for expiry '+o.expiry+'. The selected strike is closest to the reported spot. Dashes indicate missing values.');
  if(b.day)block('BSE · change from open',['Symbol','As of','Price','From open %','Volume'],
   list(b.leaders).filter(y=>isNum(y.from_open)).map(y=>[y.symbol,timestr(y.at),money(y.price),pct(y.from_open),num(y.volume)]),
   b.received+' / '+b.universe+' matched by ISIN on '+b.day+'. Ranked by price change since the BSE open. No ranking when all returns match. Partial coverage can bias rankings.');
