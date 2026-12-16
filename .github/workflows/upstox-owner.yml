@@ -2,9 +2,6 @@ name: Upstox owner scanner
 run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
-  push:
-    branches: [professional-upgrade]
-    paths: ['.github/workflows/upstox-owner.yml']
   schedule:
     - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
@@ -60,40 +57,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$JOB_EVENT" == push ]]; then
-            if [[ "$(TZ=Asia/Kolkata date +%F)" != 2026-12-16 ]]; then exit 0; fi
-            python - <<'CHECK'
-          from upstox_owner_job import OwnerJob
-          from upstox_data import Client, FeedError
-          import upstox_extra as extra
-          import pandas as pd
-          from time import sleep
-          class Check(OwnerJob):
-              def _post(self,path,payload,expect):
-                  sleep(.4)
-                  try:
-                      data=super()._post(path,payload,expect)
-                  except FeedError as exc:
-                      print("Feed check",payload.get("resource"),str(exc))
-                      raise
-                  print("Feed check",payload.get("resource"),data.get("status")=="success",len(data.get("data") or []))
-                  return data
-          job=Check()
-          keys=Client("owner-bridge-placeholder-unused",reader=job.read).instruments()
-          now=pd.Timestamp.now(tz='Asia/Kolkata')
-          print("Feed check master",len(keys.expiries),len(keys.futures))
-          out=extra.supplemental(job,keys,["RELIANCE"],now,False)
-          print("Feed check parsed",out["status"],sorted(x["exchange"] for x in out["books"]),bool(out.get("options")),len(out["accounts"]),bool(out["accounts"] and out["accounts"][0].get("period")))
-          if not out["accounts"]:
-              for name in ["key-ratios","income-statement","balance-sheet","cash-flow"]:
-                  try:
-                      obj=job._post("read",dict(resource=name,isin=keys["RELIANCE"].split("|")[1]),200)
-                      d=obj.get("data")
-                      if isinstance(d,dict):
-                          print("Feed check schema",name,sorted(k for k in d if k in ("income_statement","cash_flow","history","units_in","time_period","type")), d.get('time_period')=='yearly',d.get('units_in')=='crore')
-                  except FeedError: pass
-          CHECK
-          fi
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
