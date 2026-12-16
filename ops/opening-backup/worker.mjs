@@ -4,6 +4,15 @@ const REPO_NAMES = new Set(["CM0077/nse-screener", "CM0077/daily-scan"]);
 const REF = "professional-upgrade";
 const WORKFLOW = "/workflows/screener.yml";
 const CRON = "42 3 * * MON-FRI"; // 09:12 IST; primary remains 09:05.
+const UPSTOX_WORKFLOW = "/workflows/upstox-owner.yml";
+const UPSTOX_CRON = "47 3 * * MON-FRI"; // 09:17 IST; owner primary remains 09:14.
+const UPSTOX_PRIMARY_TITLE = "Upstox owner scanner (intraday)";
+const UPSTOX_BACKUP_TITLE = "Upstox owner scanner (intraday backup)";
+const UPSTOX_NOT_OPENING = new Set([
+  "Upstox owner scanner (delivery)",
+  "Upstox owner scanner (close)",
+  "Upstox owner scanner (intraday manual)",
+]);
 const offset = 330 * 60 * 1000;
 const failed = new Set(["failure", "startup_failure", "timed_out", "cancelled", "action_required", "stale"]);
 
@@ -24,14 +33,17 @@ async function request(fetcher, url, label, init = {}) {
 }
 
 export async function decide(event, env, fetcher = fetch, clock = () => new Date()) {
-  if (![CRON, "42 3 * * 2-6"].includes(event.cron?.trim().toUpperCase())) return { result: "unexpected_trigger" };
+  const cron = event.cron?.trim().toUpperCase();
+  const upstox = [UPSTOX_CRON, "47 3 * * 2-6"].includes(cron);
+  if (!upstox && ![CRON, "42 3 * * 2-6"].includes(cron)) return { result: "unexpected_trigger" };
+  const workflow = upstox ? UPSTOX_WORKFLOW : WORKFLOW;
   const scheduled = session(new Date(event.scheduledTime));
   const current = session(clock());
   const goodWindow = () => {
     const now = session(clock());
-    return now.day === scheduled.day && now.minute >= 552 && now.minute < 560;
+    return now.day === scheduled.day && now.minute >= (upstox ? 557 : 552) && now.minute < 560;
   };
-  if (scheduled.week === 0 || scheduled.week === 6 || !goodWindow()) return { result: "outside_opening_window", day: current.day };
+  if (scheduled.week === 0 || scheduled.week === 6 || (upstox && scheduled.minute !== 557) || !goodWindow()) return { result: "outside_opening_window", day: current.day };
 
   const day = scheduled.day;
   if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
@@ -40,6 +52,7 @@ export async function decide(event, env, fetcher = fetch, clock = () => new Date
   if (repo.id !== REPO_ID || !REPO_NAMES.has(repo.full_name)) throw new Error("Unexpected scanner repository identity");
   const API = "https://api.github.com/repos/" + repo.full_name + "/actions";
   const HOLIDAYS = "https://raw.githubusercontent.com/" + repo.full_name + "/refs/heads/" + REF + "/exchange_holidays.json";
+  if (upstox && !goodWindow()) return { result: "outside_opening_window", day };
   const holidays = await (await request(fetcher, HOLIDAYS, "NSE calendar", { cache: "no-store" })).json();
   if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
       !Object.keys(holidays).some(k => k.startsWith(day.slice(0, 4) + "-"))) return { result: "unverified_calendar", day };
@@ -47,29 +60,43 @@ export async function decide(event, env, fetcher = fetch, clock = () => new Date
   const since = new Date(day + "T08:45:00+05:30").toISOString();
   const query = new URLSearchParams({ branch: REF, created: ">=" + since, per_page: "50" });
   const options = { headers, cache: "no-store" };
-  const listing = await (await request(fetcher, API + WORKFLOW + "/runs?" + query, "List workflow runs", options)).json();
+  if (upstox && !goodWindow()) return { result: "outside_opening_window", day };
+  const listing = await (await request(fetcher, API + workflow + "/runs?" + query, "List workflow runs", options)).json();
   if (!Array.isArray(listing.workflow_runs) || !Number.isInteger(listing.total_count) ||
       listing.total_count !== listing.workflow_runs.length) throw new Error("Cannot verify the complete run list");
 
   for (const run of listing.workflow_runs) {
     if (run.head_branch !== REF || !["schedule", "workflow_dispatch"].includes(run.event) ||
         session(new Date(run.created_at)).day !== day) continue;
+    if (upstox) {
+      if (UPSTOX_NOT_OPENING.has(run.display_title)) continue;
+      if (run.display_title !== UPSTOX_PRIMARY_TITLE && run.display_title !== UPSTOX_BACKUP_TITLE)
+        return { result: "unverified_upstox_run_mode", day };
+      if (!Number.isSafeInteger(run.id)) throw new Error("Invalid workflow run ID");
+      // A repeated invocation never tries a second backup even if the first
+      // became visible and then failed. A known failed primary may be replaced.
+      if (run.display_title === UPSTOX_BACKUP_TITLE && run.status === "completed" && failed.has(run.conclusion))
+        return { result: "backup_already_attempted", day, run_id: run.id };
+    }
     if (run.status !== "completed") return { result: "run_already_active", day, run_id: run.id };
     if (failed.has(run.conclusion)) continue;
     if (run.conclusion !== "success") return { result: "run_already_exists", day, run_id: run.id };
     if (!Number.isSafeInteger(run.id)) throw new Error("Invalid workflow run ID");
+    if (upstox && !goodWindow()) return { result: "outside_opening_window", day };
     const jobs = await (await request(fetcher, API + "/runs/" + run.id + "/jobs?per_page=50", "List workflow jobs", options)).json();
     if (!Array.isArray(jobs.jobs) || !Number.isInteger(jobs.total_count) ||
         jobs.total_count !== jobs.jobs.length) throw new Error("Cannot verify the complete job list");
-    if (jobs.jobs.some(j => j.name === "screener" && j.conclusion === "success"))
+    if (upstox && !jobs.jobs.some(j => j.name === "Scan privately with Upstox only"))
+      return { result: "unverified_upstox_opening_job", day, run_id: run.id };
+    if (jobs.jobs.some(j => j.name === (upstox ? "Scan privately with Upstox only" : "screener") && j.conclusion === "success"))
       return { result: "opening_scan_already_ran", day, run_id: run.id };
   }
   if (!goodWindow()) return { result: "outside_opening_window", day };
   // No retry after POST: an ambiguous network failure could mean GitHub already accepted it.
-  const dispatched = await request(fetcher, API + WORKFLOW + "/dispatches", "Dispatch workflow", {
+  const dispatched = await request(fetcher, API + workflow + "/dispatches", "Dispatch workflow", {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ ref: REF, inputs: { delivery_only: false } }),
+    body: JSON.stringify({ ref: REF, inputs: upstox ? { mode: "intraday", opening_backup: true } : { delivery_only: false } }),
   });
   const info = dispatched.status === 200 ? (await dispatched.json()) : {};
   return { result: "backup_dispatched", day, ...(Number.isSafeInteger(info.workflow_run_id) ? { run_id: info.workflow_run_id } : {}) };
