@@ -294,6 +294,37 @@ def daily_bars(feed, key, now, day):
     return pd.concat([history,bar])
 
 
+def delivery_wait_reason(symbol, frames, keys, day, holidays):
+    """Explain an unscored EQ row using only the data already fetched."""
+    if symbol not in keys:
+        return "No unique Upstox NSE equity instrument matched this symbol."
+    bars=delivery.validate(frames.get(symbol),day)
+    if bars.empty:
+        return "No usable daily Upstox candles were received."
+    if bars.index[-1].date()!=day:
+        return f"Latest usable candle is {bars.index[-1].date()}. Waiting for {day}."
+    needed=delivery.LOOKBACK+1
+    if not delivery.has_recent(bars,day,holidays,needed):
+        expected=delivery.trading_days(day-timedelta(days=2*needed+10),day,holidays)[-needed:]
+        missing=sorted(set(expected)-set(bars.index.date))
+        if missing:
+            return f"Recent daily history has gaps. First missing session is {missing[0]}."
+        return f"Only {len(bars)} usable daily candles. Liquidity screening needs {needed}."
+    if len(bars)<delivery.MIN_DAILY_ROWS:
+        return f"Only {len(bars)} of {delivery.MIN_DAILY_ROWS} required daily candles are usable."
+    if delivery.weekly_trend(bars,day) is None:
+        return f"Weekly trend requires {delivery.MIN_WEEKLY_ROWS} completed weekly candles."
+    values=intra.add_indicators(bars)
+    last=values.iloc[-1]
+    gaps=[label for value,label in ((last.atr,'ATR'),(last.adx,'ADX'),(last.macd_hist,'MACD'),
+            (values.macd_hist.iloc[-2],'previous MACD')) if not quality.finite(float(value))]
+    if not gaps and last.atr<=0:
+        gaps.append('positive ATR')
+    if not bars.volume.iloc[-needed:-1].mean()>0:
+        gaps.append('relative volume baseline')
+    return "Unavailable inputs include "+", ".join(gaps)+"." if gaps else "Daily indicator checks were incomplete."
+
+
 def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
     day = delivery.latest_session(now, holidays)
     open_day, reason = session_status(day, holidays)
@@ -346,6 +377,9 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
         except FeedError:
             continue
     if result["status"]!="WAIT":
+        for item in result["lookup"]:
+            if item["status"]=="WAIT" and members[item["symbol"]]["series"]=="EQ":
+                item["reason"]=delivery_wait_reason(item["symbol"],frames,keys,day,holidays)
         result["context"]=insights.environment(result["indices"],result["breadth"],result["metrics"].get("bias"))
         insights.daily_rows(result,frames,benchmark,day)
         quality.attach(result)

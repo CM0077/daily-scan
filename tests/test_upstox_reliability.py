@@ -178,3 +178,27 @@ class Reliability(unittest.TestCase):
         job.state.side_effect=[FeedError('HTTP 403')]
         with self.assertRaises(FeedError):
             confirmed(job,at('09:24'),True,pauses.append)
+
+    def test_delivery_wait_identifies_insufficient_history_without_a_score(self):
+        class Recent(Market):
+            def candles(self,key,*args):
+                rows=super().candles(key,*args)
+                return rows[-70:] if key==KEYS['RELIANCE'] else rows
+        members={k:dict(series='EQ',name=k) for k in ['RELIANCE','TEST1','TEST2','TEST3','TEST4','TEST5']}
+        keys={k:KEYS.get(k,k) for k in members}
+        result=scan.delivery_pass(Recent(),members,keys,at('16:30'),HOLIDAYS,{})
+        self.assertNotEqual(result['status'],'WAIT')
+        row=next(r for r in result['lookup'] if r['symbol']=='RELIANCE')
+        self.assertEqual(row['status'],'WAIT')
+        self.assertIn('70 of 250',row['reason'])
+        self.assertNotIn('score',row)
+
+    def test_wait_explains_stale_and_missing_bars(self):
+        dates=pd.bdate_range(end=at('00:00'),periods=30)
+        frame=pd.DataFrame([[100,102,98,101,500]]*30,index=dates,columns=scan.COLUMNS)
+        def explain(bars,keys=KEYS):
+            return scan.delivery_wait_reason('RELIANCE',{'RELIANCE':bars},keys,DAY,HOLIDAYS)
+        self.assertIn('instrument',explain(frame,{}))
+        self.assertIn('No usable',explain(None))
+        self.assertIn('2026-12-15',explain(frame.iloc[:-1]))
+        self.assertIn('2026-12-15',explain(frame.drop(dates[-2])))
