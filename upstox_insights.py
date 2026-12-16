@@ -1,7 +1,10 @@
 """Owner research, calculated from existing data. Never submit or promote a signal."""
+from datetime import date
 from math import isfinite
 import numpy as np
 import pandas as pd
+
+MODEL_VERSION = 'owner-score-logit-v1'
 
 SECTORS = {'bank':'Banks','it':'IT','auto':'Auto','pharma':'Pharma','fmcg':'FMCG',
            'metal':'Metals','realty':'Real estate','energy':'Energy'}
@@ -158,8 +161,14 @@ def walk(rows,asof):
         if (p.get('state')!='closed' or p.get('version')!='owner-v1' or r.get('score') is None
               or not r.get('session') or not r['session']<=end<=asof or p.get('net') is None):
             continue
-        if isfinite(float(r['score'])) and isfinite(float(p['net'])):
-            data.append((r['session'],float(r['score']),int(p['net']>0),end))
+        try:
+            score, net = float(r['score']), float(p['net'])
+            if date.fromisoformat(r['session']) > date.fromisoformat(end):
+                continue
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if isfinite(score) and isfinite(net):
+            data.append((r['session'],score,int(net>0),end))
     dates=sorted({r[0] for r in data})
     predictions=[]
     folds=0
@@ -168,8 +177,8 @@ def walk(rows,asof):
         if model is None:
             continue
         folds+=1
-        for date,score,y,_ in data:
-            if dates[i]<=date<=dates[i+4]:
+        for session,score,y,_ in data:
+            if dates[i]<=session<=dates[i+4]:
                 predictions.append(((estimate(model,score)-y)**2,(model['base']-y)**2))
     info=dict(closed=len(data),tested=len(predictions),folds=folds,
               stage='Collecting settled trades',asof=asof)
@@ -192,17 +201,19 @@ def predict(signals,info,session):
         if row.get('side')=='BUY' and row.get('score') is not None:
             row['paper_probability']=round(estimate(model,row['score']),4)
             row['model_through']=model['through']
+            row['model_version']=MODEL_VERSION
             row['base_probability']=round(model['base'],4)
 
 
 def forecast(row):
-    return {k:row[k] for k in ('paper_probability','model_through','base_probability','observed_regime') if k in row}
+    return {k:row[k] for k in ('paper_probability','model_through','model_version','base_probability','observed_regime') if k in row}
 
 
 def evidence(rows,asof):
     info=walk(rows,asof)
     settled=[r for r in rows if r.get('paper',{}).get('state')=='closed'
-             and r['paper'].get('version')=='owner-v1' and r['paper']['ended'][:10]<=asof]
+             and r['paper'].get('version')=='owner-v1' and r['paper'].get('ended')
+             and str(r['paper']['ended'])[:10]<=asof]
     if settled:
         values=np.array([r['paper']['pct'] for r in settled if r['paper'].get('pct') is not None])
         if len(values):
@@ -214,14 +225,29 @@ def evidence(rows,asof):
         subset=[r['paper']['pct'] for r in settled if r.get('observed_regime')==regime and r['paper'].get('pct') is not None]
         if subset:
             info['by_regime'].append(dict(name=regime,n=len(subset),avg=round(float(np.mean(subset)),3)))
-    measured=[r for r in rows if r.get('paper',{}).get('state')=='closed'
-              and 'paper_probability' in r and r.get('model_through','')<r['session']
-              and r['paper']['ended'][:10]<=asof]
+    measured=[]
+    other_versions=0
+    for r in settled:
+        through, session = r.get('model_through'), r.get('session')
+        try:
+            if not date.fromisoformat(through)<date.fromisoformat(session)<=date.fromisoformat(str(r['paper']['ended'])[:10]):
+                continue
+            prediction,base,net=float(r['paper_probability']),float(r['base_probability']),float(r['paper']['net'])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if isfinite(net) and 0<=prediction<=1 and 0<=base<=1:
+            if r.get('model_version')!=MODEL_VERSION:
+                other_versions+=1
+                continue
+            outcome=int(net>0)
+            measured.append(((prediction-outcome)**2,(base-outcome)**2))
     info['prospective']=len(measured)
+    info['prospective_other_versions']=other_versions
     if measured:
-        for key in ('paper_probability','base_probability'):
-            info[key+'_error']=round(float(np.mean([(r[key]-int(r['paper']['net']>0))**2 for r in measured])),5)
-        if len(measured)>=30 and info['paper_probability_error']>=info['base_probability_error']:
+        error,baseline=np.mean(measured,axis=0)
+        info['paper_probability_error']=round(float(error),5)
+        info['base_probability_error']=round(float(baseline),5)
+        if len(measured)>=30 and error>=baseline:
             info.pop('model',None)
             info['stage']='Paused · forward results below baseline'
     return info
