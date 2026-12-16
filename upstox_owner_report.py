@@ -19,7 +19,7 @@ def price(value):
         return "--"
 
 
-def pdf(mode, session, rows):
+def pdf(mode, session, rows, measured=(), shadow=()):
     title=f"Daily Scan | Upstox {mode.title()} | {session}"
     out=BytesIO()
     doc=SimpleDocTemplate(out,pagesize=landscape(A4),leftMargin=29,rightMargin=29,topMargin=28,bottomMargin=28,title=title)
@@ -37,6 +37,22 @@ def pdf(mode, session, rows):
          ("TEXTCOLOR",(0,0),(-1,0),colors.white),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#edf3fa")]),
          ("ALIGN",(2,1),(-1,-1),"RIGHT"),("BOTTOMPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),7)]))
         story.append(table)
+    for label,group in (("Paper trades from BUY signals",measured),("Experimental candidates only",shadow)):
+        if not group:
+            continue
+        story.extend([Spacer(1,15),Paragraph(label,styles["Heading2"]),
+            Paragraph("One share at next full bar open. Slippage 5 bps and estimated fees 10 bps per side. "
+                      "Stop, first target or time exit. Prices and net amounts in INR. Unresolved trades excluded.",styles["Normal"])])
+        cells=[["Session","Symbol","First event / status","Fill","Exit","Fees","Net","Net %"]]
+        for item in group:
+            m=item.get("paper",{})
+            cells.append([item.get("session",session),item["sym"],m.get("first",m.get("state","Unmeasured")),
+                          *[price(m.get(k)) for k in ("fill","exit","fees","net","pct")]])
+        paper_table=LongTable(cells,colWidths=[85,100,160,80,80,65,75,60],repeatRows=1)
+        paper_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#183350")),
+            ("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTSIZE",(0,0),(-1,-1),9),
+            ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#edf3fa")])]))
+        story.append(paper_table)
     doc.build(story)
     return {"name":f"upstox_{mode}_{session}.pdf","base64":base64.b64encode(out.getvalue()).decode("ascii")}
 

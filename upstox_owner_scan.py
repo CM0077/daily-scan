@@ -78,7 +78,7 @@ def report_status(result, history, out, mode):
         rows=[{"sym":x["sym"],"time":str(x.get("signal_time") or result["time_ist"])[11:19],
                "entry":x.get("enter"),"peak":None,"end_price":None,"score":x.get("score")}
               for x in result.get("signals",[])]
-        result["private_pdf"]=pdf("delivery",result["session"],rows)
+        result["private_pdf"]=pdf("delivery",result["session"],rows,result.get("outcomes",[])[-100:])
     return result
 
 
@@ -155,6 +155,7 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
             if detail.get("test"):
                 candidate=intra.evaluate(sym,raw,expected_end,{"BUY"})
                 if candidate:
+                    qa.align_levels([candidate],keys)
                     trials.append(dict(sym=sym,entry=candidate["enter"],stop=candidate["stop"],
                                        target1=candidate["t1"],score=candidate["score"],bias=bias))
         except (KeyError,ValueError,IndexError,ArithmeticError):
@@ -200,7 +201,7 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
     if bias!="LONG":
         technical_reason+=" · Live BUY blocked by Nifty trend"
     charts={}
-    for symbol in {x.get("sym") or x.get("symbol") for x in featured[:30]+watches}:
+    for symbol in {x.get("sym") or x.get("symbol") for x in featured[:30]+watches[:30]}:
         if symbol in data:
             session=intra.completed_session(data[symbol],expected_end)
             charts[symbol]=[{"time":(stamp+intra.CANDLE).isoformat(),"price":float(value)}
@@ -283,6 +284,11 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
         return frame(feed.candles(key, "days", 1, day - timedelta(days=540), day))
     benchmark = fetch(NIFTY)
     frames = batch(allowed, lambda sym: fetch(keys[sym]))
+    # Continue measuring entries that subsequently leave the index.
+    pending={x["symbol"] for x in (prior or {}).get("dashboard_history",[])
+             if x.get("symbol") in keys and x["symbol"] not in members and
+             str(day-timedelta(days=60))<=x.get("session","")<=str(day)}
+    tracking=batch(sorted(pending),lambda sym:fetch(keys[sym]))
     amounts = {}
     for sym, raw in frames.items():
         v = delivery.preceding_turnover(delivery.validate(raw, day), day, holidays)
@@ -329,12 +335,16 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
                 history.append({"symbol":sym,"session":result["session"],"time_ist":buy.get("signal_time",result["time_ist"]),
                     "side":"BUY","entry":buy["enter"],"stop":buy["stop"],"target1":buy["t1"],"target2":buy["t2"],"score":buy["score"]})
         older=prior.get("outcomes",[])
+        frames.update(tracking)
         result["outcomes"]=delivery.compute_outcomes(history,older,frames,day,holidays)
         records={(x["symbol"],x["session"]):x for x in history}
         for row in result["outcomes"]:
             src=records[(row["sym"],row["session"])]
             row["score"]=src.get("score")
-            if row.get("paper",{}).get("state") not in ("closed","no fill","ambiguous"):
+            previous_paper=next((r["paper"] for r in older if r.get("session")==row["session"] and r.get("sym")==row["sym"] and r.get("paper")),None)
+            if previous_paper and previous_paper.get("state") in ("closed","no fill","ambiguous"):
+                row["paper"]=previous_paper
+            else:
                 row["paper"]=qa.paper(src,frames.get(row["sym"]),"delivery",day,holidays)
         result["paper_summary"]=qa.evidence(result["outcomes"],"delivery")
         result["entry_hit_rate"]=delivery_entry_hit_rate(history,result["outcomes"],day.isoformat())
@@ -369,10 +379,11 @@ def closing_pass(feed, keys, now, holidays, prior):
     sessions=dict(sorted(sessions.items())[-90:])
     result=wait("intraday",now,"Session ended. The independent Upstox closing report is available.")
     summary=qa.evidence([r for group in sessions.values() for r in group if r.get("session")],"intraday")
+    summary["shadow"]=qa.shadow_history(audit,daykey,trials)
     audit["summary"]=summary
     audit["trials"]={t["sym"]:t for t in trials}
     result.update(events=[audit],paper_summary=summary,paper_candidates=trials,session=daykey,outcome_date=daykey,outcomes=outcomes,outcome_sessions=sessions,entry_hit_rate=hit_rate(sessions),
-                  private_pdf=pdf("intraday",daykey,outcomes),performance=intraday_performance(sessions,day))
+                  private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials),performance=intraday_performance(sessions,day))
     return result
 
 
@@ -547,9 +558,8 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             audit["message"]=f'{audit["streak"]}/20 sessions · 09:20 {days.get("560","missed")} · {sum(x=="ok" for x in days.values())}/{qa.SLOTS} timely'
             if status!="ok":
                 print("::warning::Upstox owner publication needs attention")
-            # Persist a receipt after acknowledgement, including at the last boundary.
-            if slot.strftime("%H:%M") in ("09:20","14:30") or result["signals"] or result.get("paper_candidates"):
-                job.publish(result)
+            # Every slot gets its own receipt even if the runner stops before the next candle.
+            job.publish(result)
         except FeedError as exc:
             if audit is not None:
                 audit["days"][str(session)].setdefault(str(target.hour*60+target.minute),"publish error")

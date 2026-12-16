@@ -78,6 +78,7 @@ def audit(events, now, holidays):
     return dict(id='audit-'+day,type='OWNER_AUDIT',time_ist=now.isoformat(),title='Unattended scans',
                 message=f'{min(streak,20)}/20 complete sessions · 09:20 {current.get(str(OPEN),"unverified")}',
                 days=days,streak=min(streak,20),version=VERSION,
+                comparisons=prior.get('comparisons',{}),
                 trials=prior.get('trials',{}) if prior.get('time_ist','')[:10]==day else {},
                 fills=prior.get('fills',{}) if prior.get('time_ist','')[:10]==day else {})
 
@@ -174,17 +175,27 @@ def evidence(rows, mode):
                   avg=round(mean(r['paper']['pct'] for r in completed),3) if completed else None,
                   stage='Collecting 20 training sessions and 60 closed trades')
     days=sorted({r['session'] for r in completed})
-    train=[r for r in completed if r['session'] in days[:20]]
-    if len(days)<20 or len(train)<60:
+    train=[]
+    for i,day in enumerate(days):
+        train.extend(r for r in completed if r['session']==day)
+        if i>=19 and len(train)>=60:
+            break
+    else:
         return result
     cutoff=median(float(r['score']) for r in train)
     result.update(rule=f'Score at least {cutoff:.3f}',stage='Awaiting unseen validation sessions')
     after=max(r['paper']['ended'][:10] for r in train)
     for name in ('validation','forward'):
-        block=[d for d in days if d>after][:10]
-        sample=[r for r in completed if r['session'] in block]
-        kept=[r for r in sample if float(r['score'])>=cutoff]
-        if len(block)<10 or len(kept)<10 or len(sample)<20 or len(kept)==len(sample):
+        block,sample=[],[]
+        for day in days:
+            if day<=after:
+                continue
+            block.append(day)
+            sample.extend(r for r in completed if r['session']==day)
+            kept=[r for r in sample if float(r['score'])>=cutoff]
+            if len(block)>=10 and len(kept)>=10 and len(sample)>=20 and len(kept)<len(sample):
+                break
+        else:
             return result
         avg=mean(r['paper']['pct'] for r in kept)
         baseline=mean(r['paper']['pct'] for r in sample)
@@ -211,3 +222,21 @@ def align_levels(rows, keys):
                 r.update(aligned)
             else:
                 r['tick_inr']=None
+
+
+def shadow_history(audit, day, trials):
+    # Kept out of live signal history and live hit rates.
+    history=audit['comparisons']
+    by_bias={}
+    for bias in ('SHORT','NEUTRAL'):
+        batch=[r['paper'] for r in trials if r['bias']==bias]
+        measured=[p['pct'] for p in batch if p['state']=='closed']
+        by_bias[bias]=[len(batch),len(measured),round(sum(measured),4)]
+    history[day]=by_bias
+    audit['comparisons']=dict(sorted(history.items())[-90:])
+    report={}
+    for bias in ('SHORT','NEUTRAL'):
+        groups=[g[bias] for g in audit['comparisons'].values()]
+        n,closed,total=[sum(column) for column in zip(*groups)]
+        report[bias]=dict(count=n,closed=closed,avg=round(total/closed,3) if closed else None)
+    return report

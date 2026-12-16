@@ -79,3 +79,50 @@ class AuditTests(unittest.TestCase):
         state={'events':[dict(type='OWNER_AUDIT',days={str(DAY):{'560':'ok'}})]}
         self.assertTrue(verify(state,now,True))
         self.assertFalse(verify(state,now,False))
+
+    def test_close_separates_candidates_and_records_costs(self):
+        import base64
+        now=stamp('2026-12-16 15:35')
+        record=a.audit([],now,HOLIDAYS)
+        record['fills']={'RELIANCE':str(DAY)+' 09:20:10'}
+        trial=dict(sym='RELIANCE',time_ist=str(DAY)+' 09:20:10',bias='SHORT',entry=109,stop=105,target1=110)
+        record['trials']={'RELIANCE':trial}
+        signal=dict(trial,symbol='RELIANCE',side='BUY',target2=112,session=str(DAY),score=83)
+        prior=dict(events=[record],dashboard_history=[signal])
+        result=scan.closing_pass(Market(),KEYS,now,HOLIDAYS,prior)
+        self.assertEqual(len(result['outcomes']),1)
+        self.assertEqual(result['outcomes'][0]['paper']['first'],'target')
+        self.assertEqual(result['paper_summary']['shadow']['SHORT']['closed'],1)
+        self.assertTrue(base64.b64decode(result['private_pdf']['base64']).startswith(b'%PDF'))
+        json.dumps(result,allow_nan=False)
+
+    def test_delivery_and_private_report(self):
+        now=stamp('2026-12-16 16:30')
+        signal=dict(symbol='RELIANCE',side='BUY',time_ist='2026-12-15 16:10:00',session='2026-12-15',
+                    entry=80,stop=65,target1=90,target2=100,score=85)
+        prior=dict(dashboard_history=[signal])
+        r=scan.delivery_pass(Market(),{'RELIANCE':dict(series='EQ',name='Reliance')},KEYS,now,HOLIDAYS,prior)
+        self.assertEqual(r['paper_summary']['count'],1)
+        self.assertIn('paper',r['outcomes'][0])
+        self.assertIn('private_pdf',scan.report_status(r,None,None,'delivery'))
+
+    def test_automated_open_receipt_after_publish(self):
+        from copy import deepcopy
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        now=[stamp('2026-12-16 09:19:55')]
+        received=[]
+        class Feed(Market):
+            def instruments(self):return KEYS
+        class Job:
+            news=None
+            def state(self,mode):return {}
+            def publish(self,r):
+                received.append(deepcopy(r))
+                now[0]=stamp('2026-12-16 09:20:45' if len(received)==1 else '2026-12-16 14:31')
+        def delay(seconds):now[0]+=pd.Timedelta(seconds=seconds)
+        with TemporaryDirectory() as folder:
+            scan.watch_intraday(Job(),Path(folder)/'out.json',Feed,list(KEYS),HOLIDAYS,clock=lambda:now[0],delay=delay)
+        self.assertEqual(received[0]['events'][0]['days'][str(DAY)],{})
+        self.assertEqual(received[1]['events'][0]['days'][str(DAY)],{'560':'ok'})
+        self.assertEqual(received[1]['candle_end'],str(DAY)+'T09:20:00+05:30')
