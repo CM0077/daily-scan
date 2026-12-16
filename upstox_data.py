@@ -126,7 +126,7 @@ class Client:
             now = monotonic()
             while self._recent and now - self._recent[0] >= 1800:
                 self._recent.popleft()
-            if len(self._recent) >= 1550:
+            if len(self._recent) >= 1850:
                 raise FeedError("Owner-only rolling request budget reached.")
             if self._last is not None:
                 sleep(max(0, 0.16 - (now - self._last)))
