@@ -1,11 +1,16 @@
 name: Upstox owner scanner
-run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }})
+run-name: Upstox owner scanner (${{ github.event_name == 'push' && 'closing reports' || github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
+  push:
+    branches: [professional-upgrade]
+    paths: ['.github/workflows/upstox-owner.yml']
   schedule:
     - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
     - cron: '40 10 * * 1-5' # 16:10 IST; completed daily bars
+    - cron: '27 10 * * 1-5' # 15:57 IST close retry
+    - cron: '12 11 * * 1-5' # 16:42 IST delivery retry
   workflow_dispatch:
     inputs:
       mode:
@@ -23,12 +28,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
-  cancel-in-progress: false
-
 jobs:
   owner-scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ github.event_name == 'push' && fromJSON('["close","delivery"]') || fromJSON('["normal"]') }}
+    concurrency:
+      group: daily-scan-upstox-owner-${{ github.event_name == 'push' && matrix.mode || inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
+      cancel-in-progress: false
     name: Scan privately with Upstox only
     runs-on: ubuntu-latest
     timeout-minutes: 358
@@ -47,15 +55,35 @@ jobs:
       - name: Run and publish to the owner-only view
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
+          SCAN_MODE: ${{ github.event_name == 'push' && matrix.mode || inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
           JOB_EVENT: ${{ github.event_name }}
           OPENING_BACKUP: ${{ inputs.opening_backup }}
         run: |
           set -euo pipefail
           umask 077
+          if [[ "$JOB_EVENT" == push && "$(TZ=Asia/Kolkata date +%F)" != 2026-12-16 ]]; then exit 0; fi
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
+          if [[ "$JOB_EVENT" != workflow_dispatch && "$SCAN_MODE" != intraday ]]; then
+            python - "$d/skip" <<'PYTHON'
+          from pathlib import Path
+          import os,sys
+          import pandas as pd
+          from upstox_owner_job import OwnerJob
+          from session_calendar import session_status
+          import json
+          now=pd.Timestamp.now(tz="Asia/Kolkata")
+          mode="intraday" if os.environ["SCAN_MODE"]=="close" else "delivery"
+          allowed,_=session_status(now.date(),json.loads(Path("exchange_holidays.json").read_text()))
+          if not allowed or now.hour<15 or f"upstox_{mode}_{now.date()}.pdf" in OwnerJob().state(mode).get("report_files",[]):
+              Path(sys.argv[1]).touch()
+          PYTHON
+            if [[ -e "$d/skip" ]]; then
+              echo "Already published or outside a verified reporting session."
+              exit 0
+            fi
+          fi
           flags=()
           if [[ "$OPENING_BACKUP" == true && "$SCAN_MODE" != intraday ]]; then
             echo "The opening backup only supports the Intraday scanner."
