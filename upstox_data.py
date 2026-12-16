@@ -50,6 +50,10 @@ def download(url, token=None):
         raise FeedError("Malformed Upstox response.") from None
 
 
+class Instruments(dict):
+    """EQ keys and current Upstox master tick increments in rupees."""
+
+
 def equity_map(records):
     if not isinstance(records, list):
         raise FeedError("Invalid Upstox instrument master.")
@@ -62,7 +66,16 @@ def equity_map(records):
                 and isinstance(key, str) and key.startswith("NSE_EQ|") and KEY.fullmatch(key)
                 and isinstance(symbol, str) and symbol.strip()):
             candidates[symbol.strip().upper()].add(key)
-    return {symbol: next(iter(keys)) for symbol, keys in candidates.items() if len(keys) == 1}
+    keys=Instruments({symbol: next(iter(v)) for symbol,v in candidates.items() if len(v)==1})
+    keys.ticks={}
+    for row in records:
+        if not isinstance(row,dict):
+            continue
+        sym=str(row.get("trading_symbol","")).strip().upper()
+        step=row.get("tick_size")
+        if sym in keys and keys[sym]==row.get("instrument_key") and type(step) in (float,int) and step in (1,5,10,50,100,500):
+            keys.ticks[sym]=step/100
+    return keys
 
 
 def parse(payload):
