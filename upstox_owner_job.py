@@ -23,7 +23,7 @@ class OwnerJob:
         self._proof = base64.urlsafe_b64encode(signature).decode().rstrip("=")
 
     def _post(self, path, payload, expect):
-        if path not in ("read","result"):
+        if path not in ("read","result","state"):
             raise ValueError("Unknown owner job route")
         data=json.dumps(payload,separators=(",",":"),allow_nan=False).encode()
         try:
@@ -60,6 +60,9 @@ class OwnerJob:
             raise FeedError("Unexpected Upstox candle endpoint.")
         return self._post("read",{"path":parts.path},200)
 
+    def state(self,mode):
+        return self._post("state",{"mode":mode},200)
+
     def publish(self,result):
-        kept={k:v for k,v in result.items() if k not in ("charts","price_history")}
+        kept=dict(result)
         return self._post("result",kept,204)
