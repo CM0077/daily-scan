@@ -669,7 +669,7 @@ const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h
   const reason=failed?'Refresh failed.':!expected?'Calendar not verified.':!ready?(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.'):status==='WATCH'?'Near breakout. No confirmed BUY.':'Completed daily scan.';
   return {snap,m,h,local,ready,live:ready,decision,candles,expected,evaluated,lastBar,reason};
  }
- const ready=!failed&&local.entries&&(!ownerView()||!pastOwnerDeadline(snap,local))&&validAge(snapshotAge,15)&&validAge(candles,25)&&String(snap.time_ist||'').startsWith(local.day);
+ const ready=!failed&&local.entries&&(!ownerView()||(!pastOwnerDeadline(snap,local)&&status!=='WAIT'))&&validAge(snapshotAge,15)&&validAge(candles,25)&&String(snap.time_ist||'').startsWith(local.day);
  const opening=local.m<575;
  const phaseOk=opening?(m.phase==='EARLY'&&validAge(candles,5)):m.phase!=='EARLY';
  const live=ready&&phaseOk&&['BUY','DO_NOT_BUY'].includes(status), decision=live?(status==='BUY'?'BUY':'DO NOT BUY'):'WAIT';
@@ -1148,10 +1148,10 @@ function ownerHealth(){
  const counts=Object.values(slots).filter(x=>x==='ok').length;
  const hhmm=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0');
  const alert=late?'WAIT · '+hhmm(due)+' overdue or incomplete · '+(minutes===null?'No verified candle':minutes+' min since candle'):'';
- const note=[alert,'09:20 IST '+opening,counts+'/63 acknowledged on time',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
+ const note=[alert,'09:20 IST '+opening,a.days?counts+'/63 acknowledged on time':'Receipt tracking starts with the upgraded scanner',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
  if(line.textContent!==note)line.textContent=note;
  line.style.color=late?'var(--red)':'var(--muted)';
- if(late)notifyEvents([{id:'owner-late-'+v.day+'-'+due,strategy:'intraday',key:'DATA_WARNING',at:new Date().toISOString(),title:'Upstox scan overdue',message:'Open your owner dashboard to review the scan.'}]);
+ if(late&&!seen.has('intraday:owner-late-'+v.day+'-'+due))notifyEvents([{id:'owner-late-'+v.day+'-'+due,strategy:'intraday',key:'DATA_WARNING',at:new Date().toISOString(),title:'Upstox scan overdue',message:'Open your owner dashboard to review the scan.'}]);
 }
 function ownerResearch(d,c){
  if(!ownerView())return;
@@ -1163,7 +1163,7 @@ function ownerResearch(d,c){
   const note=el('p',null,'muted');note.id='ownerTrend';$('ownerReceipt').after(note);
  }
  const diagnostics=list(s.technical_rows);
- plain('ownerTrend',c.live?(s.metrics?.reason||('Nifty '+(s.metrics?.bias||'unavailable'))):'');
+ plain('ownerTrend',c.live?(s.metrics?.reason||('Nifty '+(s.metrics?.bias||'unavailable')+(['SHORT','NEUTRAL'].includes(s.metrics?.bias)?' · Live BUY blocked by Nifty trend':''))):'');
  const checks=$('ownerChecks');checks.hidden=isDelivery();
  if(!isDelivery()){
   const q=$('ownerSymbol')||el('input');q.id='ownerSymbol';q.placeholder='Filter by symbol or reason';q.setAttribute('aria-label',q.placeholder);
@@ -1192,6 +1192,8 @@ function ownerResearch(d,c){
  if(!isDelivery()){
   const a=list(d.events).find(x=>x.type==='OWNER_AUDIT')||{};
   const candidates=Object.values(obj(a.trials));
+  if(p.shadow)lines.push(el('h3','Experimental results by trend'),table(['Nifty','Candidates','Closed','Mean net return'],Object.entries(p.shadow).map(([trend,r])=>[trend,r.count,r.closed,pct(r.avg)]),'Collecting results.'));
+
   lines.push(el('h3','Paper candidates only'),empty('Neutral requires ≥1 pp vs Nifty and ≥2× volume. Bearish requires ≥2 pp, ≥2.5× volume and ADX ≥25. All normal stock checks still apply.'),
    table(['Stock','Trend','First seen','Result','Net %'],candidates.map(r=>[r.sym,r.bias,timestr(r.time_ist),r.paper?.first||r.paper?.state||'Pending',pct(r.paper?.pct)]),'No paper candidates recorded.'),
    el('h3','Automated publication history'),table(['Session','09:20','On time','Late / WAIT','No receipt'],Object.entries(obj(a.days)).reverse().map(([day,slots])=>{
