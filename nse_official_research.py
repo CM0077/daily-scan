@@ -14,6 +14,7 @@ from statistics import median
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -107,7 +108,7 @@ def load_session(day: date, *, now=None, fetch=None):
     url = ORIGIN + _stem(day) + ".zip"
     try:
         stocks = _parse((fetch or _fetch)(url), day)
-    except (BadZipFile, HTTPError, URLError, OSError, ValueError, RuntimeError, csv.Error):
+    except (BadZipFile, HTTPError, URLError, OSError, ValueError, RuntimeError, csv.Error, EOFError, ZlibError):
         return None
     return {"day": day.isoformat(), "stocks": stocks, "source": url,
             "available_at": available, "availability_basis": "next_ist_midnight_conservative"}
@@ -134,3 +135,30 @@ def summarize(session, symbols=None, *, top=5, corporate_equities_only=False):
         "most_active": sorted(rows, key=lambda sx: (-sx[1]["turnover_inr"], sx[0]))[:top],
     }
 
+
+BENCHMARKS = frozenset({"Nifty 50","Nifty 500","Nifty Bank","Nifty IT","Nifty Auto","Nifty Pharma",
+                        "Nifty FMCG","Nifty Metal","Nifty Realty","Nifty Energy","Nifty Financial Services"})
+def load_indexes(day, *, now=None, fetch=None):
+    """Official Nifty benchmark/sector moves. Never use this session's EOD early."""
+    current = datetime.now(timezone.utc) if now is None else now
+    if type(day) is not date or current.tzinfo is None or current.utcoffset() is None:
+        raise ValueError("Use a dated NSE session and timezone-aware as-of time.")
+    available=datetime.combine(day+timedelta(days=1),time.min,IST)
+    if current<available: return {}
+    url=f"https://archives.nseindia.com/content/indices/ind_close_all_{day:%d%m%Y}.csv"
+    try:
+        data=(fetch or _fetch)(url)
+        if len(data)>128_000: return {}
+        reader=csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+        if not {"Index Name","Index Date","Change(%)"}<=set(reader.fieldnames or []): return {}
+        result={}
+        for row in reader:
+            name=(row.get("Index Name") or "").strip()
+            if name not in BENCHMARKS: continue
+            if name in result or row["Index Date"]!=day.strftime("%d-%m-%Y"): return {}
+            value=float(row["Change(%)"])
+            if not math.isfinite(value) or abs(value)>35: return {}
+            result[name]=value
+        return result if "Nifty 50" in result else {}
+    except (OSError,ValueError,KeyError,TypeError):
+        return {}
