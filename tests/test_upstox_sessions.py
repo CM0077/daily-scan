@@ -78,7 +78,17 @@ class SessionChecks(TestCase):
             candles.return_value = [(stamp('2026-12-15 00:00'),)]
             with self.assertRaisesRegex(FeedError,'benchmark'):
                 release_check(job, now, HOLIDAYS)
-            candles.side_effect = [[(stamp('2026-12-15 00:00'),)], [(stamp('2026-12-16 00:00'),)]]
+            prior = [(stamp('2026-12-15 00:00'),)]
+            daily = [(stamp('2026-12-16 00:00'),)]
+            full = [(stamp(f'2026-12-16 {m//60:02d}:{m%60:02d}'),) for m in range(555,930,5)]
+            candles.side_effect = [prior, daily, full]
+            release_check(job, now, HOLIDAYS)
+            candles.side_effect = [prior, [], full]
+            release_check(job, now, HOLIDAYS)
+            candles.side_effect = [prior, [], full[:-1], []]
+            with self.assertRaisesRegex(FeedError, 'benchmark'):
+                release_check(job, now, HOLIDAYS)
+            candles.side_effect = [daily, [], []]
             release_check(job, now, HOLIDAYS)
             self.assertEqual(len(candles.call_args.args), 3)
             reports.pop()
