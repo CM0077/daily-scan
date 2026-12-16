@@ -241,6 +241,14 @@ def pdf(path, reports, asof, cost, context=None):
             for key,title in (("gainers","Top gainers by close change"),("active","Leaders by traded value")):
                 data=", ".join(f"{escape(ticker)} ({stats['rows'][ticker][0]:+.2f}%)" for ticker in stats[key][:5])
                 if data: story.append(p(f"{title}: {data}","Note"))
+            indices=stats.get("indices",{})
+            if "Nifty 50" in indices:
+                story.append(p(f"Official Nifty 50 close change: {indices['Nifty 50']:+.2f}%.","Note"))
+                sectors=[(n,v) for n,v in indices.items() if n not in ("Nifty 50","Nifty 500")]
+                shown=", ".join(f"{escape(n)} {v:+.2f}%" for n,v in sorted(sectors,key=lambda x:-x[1])[:3])
+                if shown: story.append(p(f"Highest daily sector index moves: {shown}.","Note"))
+            else:
+                story.append(p("Official index closes unavailable for the latest listed session.","Note"))
         rates=context["rates"]
         for stamp,bank,bp,label,url in rates["events"][-4:]:
             story.append(p(f'<a href={quoteattr(url)}>{escape(bank)} official statement</a>: {escape(label)}',"Note"))
