@@ -496,8 +496,12 @@ const verifiedGrowwSlugs=new Map([
   ['CROMPTON','crompton-greaves-consumer-electricals-ltd'],
   ['IVALUE','ivalue-infosolutions-ltd'],
 ]);
+const ownerGrowwSlugs=new Map([
+  ['CHOICEIN','choice-international-ltd'],
+]);
 function growwDestination(symbol,supplied){
- const ticker=String(symbol||'').trim().toUpperCase(),slug=verifiedGrowwSlugs.get(ticker);
+ const ticker=String(symbol||'').trim().toUpperCase();
+ const slug=verifiedGrowwSlugs.get(ticker) || (ownerView() && ownerGrowwSlugs.get(ticker));
  if(slug)return {url:'https://groww.in/stocks/'+slug,direct:true};
  if(typeof supplied==='string'&&/^https:\/\/groww\.in\/stocks\/[a-z0-9-]+\/?$/.test(supplied))return {url:supplied,direct:true};
  return {url:'https://groww.in/search?q='+encodeURIComponent(ticker),direct:false};
