@@ -262,7 +262,7 @@ export function createApp({limit=limiter,newsFetch=fetch,upstoxFetch=(url,opts)=
   if(env.ENABLE_OWNER_RESEARCH_INPUTS!=='yes'||!activity||!env.PRIVATE?.get||!env.PRIVATE?.put)return reply('Not found.',404);
   if(req.method!=='POST')return reply('Method not allowed.',405);
   if(req.headers.get('Origin')!==u.origin)return reply('Forbidden.',403);
-  if(u.searchParams.size!==3)return reply('Invalid query.',400);
+  if(u.searchParams.size!==3||req.body||Number(req.headers.get('Content-Length')||0)!==0)return reply('Invalid query.',400);
   const signedIn=await validateAccount(req,env,key,u.origin);
   if(!signedIn)return reply('Sign in to Daily Scan at the dashboard first.',401);
   if(signedIn.username!==env.ACTIVITY_OWNER_USERNAME)return reply('Not found.',404);
@@ -593,7 +593,8 @@ async function ownerDashboard(req,env,u) {
  if(path==='upstox-scan'){
   const shared=await env.PRIVATE.get('index.html');
   if(typeof shared!=='string')return reply('Dashboard template is not ready.',503);
-  const page=ownerDashboardTemplate(shared);
+  let page=ownerDashboardTemplate(shared);
+  if(env.ENABLE_OWNER_RESEARCH_INPUTS==='yes')page=page.replace('</head>','<meta name="owner-research-inputs" content="enabled"></head>');
   return reply(req.method==='HEAD'?null:page,200,'text/html; charset=utf-8',{'Content-Security-Policy':
     "default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cdn.jsdelivr.net; worker-src blob: 'self' https://cdn.jsdelivr.net; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
  }
