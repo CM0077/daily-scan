@@ -48,7 +48,7 @@ def intraday_outcome(signal, frame, day):
     else:
         stamp=stamp.tz_convert(intra.IST)
     result={"sym":signal["symbol"],"time":stamp.strftime("%H:%M:%S"),"entry":signal["entry"],
-            "score":signal.get("score"),"peak":None,"end_price":None,"result":"Unmeasured"}
+            "score":signal.get("score"),"stop":signal.get("stop"),"t1":signal.get("target1"),"peak":None,"end_price":None,"result":"Unmeasured"}
     if frame is None or frame.empty:
         return result
     close=pd.Timestamp(f"{day} 15:30",tz=intra.IST)
