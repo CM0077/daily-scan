@@ -1,5 +1,5 @@
 name: Upstox owner scanner
-run-name: Upstox owner scanner (${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }})
+run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }})
 
 on:
   schedule:
@@ -14,6 +14,11 @@ on:
         options: [intraday, delivery, close]
         required: true
         default: delivery
+      opening_backup:
+        description: "Run the full Intraday session when called by the opening backup"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -44,6 +49,7 @@ jobs:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
           SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
           JOB_EVENT: ${{ github.event_name }}
+          OPENING_BACKUP: ${{ inputs.opening_backup }}
         run: |
           set -euo pipefail
           umask 077
@@ -51,13 +57,21 @@ jobs:
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           flags=()
-          if [[ "$JOB_EVENT" == schedule && "$SCAN_MODE" == intraday ]]; then flags+=("--watch"); fi
+          if [[ "$OPENING_BACKUP" == true && "$SCAN_MODE" != intraday ]]; then
+            echo "The opening backup only supports the Intraday scanner."
+            exit 2
+          fi
+          if [[ "$SCAN_MODE" == intraday && ( "$JOB_EVENT" == schedule || "$OPENING_BACKUP" == true ) ]]; then
+            flags+=("--watch")
+          fi
           rc=0
           python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
           if (( rc == 2 )); then
             echo "Private WAIT state published; no fresh setup or coverage was assumed."
           elif (( rc != 0 )); then
             exit "$rc"
-          else
+          elif [[ -s "$d/snapshot.json" ]]; then
             echo "Owner-only Upstox result published; no shared scanner files changed."
+          else
+            echo "The entry window ended before a scan could publish."
           fi
