@@ -276,6 +276,21 @@ def add_instrument_news(rows,keys,news):
             x["news"]={"articles":articles[:3]}
 
 
+def daily_bars(feed, key, now, day):
+    """Use an existing historical session first. Append only a verified same-day bar after close."""
+    history=frame(feed.candles(key,"days",1,day-timedelta(days=540),day))
+    if (day!=now.date() or now.time()<delivery.READY_AFTER or history.empty
+            or history.index[-1].date()>=day or not isinstance(feed,Client)):
+        return history
+    current=frame(feed.candles(key,"days",1))
+    if len(current)!=1 or current.index[0].date()!=day:
+        return history
+    bar=delivery.validate(current,day,benchmark=key.startswith("NSE_INDEX|"))
+    if bar.empty or bar.index[0].date()!=day:
+        return history
+    return pd.concat([history,bar])
+
+
 def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
     day = delivery.latest_session(now, holidays)
     open_day, reason = session_status(day, holidays)
@@ -287,7 +302,7 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
         return wait("delivery", now, "Upstox instrument coverage is too low.", universe=len(universe), received=0)
 
     def fetch(key):
-        return frame(feed.candles(key, "days", 1, day - timedelta(days=540), day))
+        return daily_bars(feed,key,now,day)
     benchmark = fetch(NIFTY)
     if delivery.market_bias(delivery.validate(benchmark,day,benchmark=True),day,holidays)=="UNKNOWN":
         result=wait("delivery",now,"Nifty 50 daily history is missing or stale. Equity checks deferred until a fresh benchmark arrives.",

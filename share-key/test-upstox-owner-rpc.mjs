@@ -16,10 +16,11 @@ function req(path,body,key=scoped){
 }
 let r=await app.fetch(req('/_publish/upstox/read',{path:'/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/minutes/5'},keyRaw),env);
 assert.equal(r.status,403);
-for(const path of ['/v3/orders','https://api.upstox.com','/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/days/1','/v3/historical-candle/NSE_EQ%7CINE002A01018/minutes/5/2026-12-15/2025-12-15']){
+for(const path of ['/v3/orders','https://api.upstox.com','/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/days/2','/v3/historical-candle/NSE_EQ%7CINE002A01018/minutes/5/2026-12-15/2025-12-15']){
  r=await app.fetch(req('/_publish/upstox/read',{path}),env);assert.equal(r.status,400);
 }
 r=await app.fetch(req('/_publish/upstox/read',{path:'/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/minutes/5'}),env);assert.equal(r.status,503);
+r=await app.fetch(req('/_publish/upstox/read',{path:'/v3/historical-candle/intraday/NSE_INDEX%7CNifty%2050/days/1'}),env);assert.equal(r.status,503);
 const snap={mode:'delivery',time_ist:new Date().toISOString(),data_source:'Upstox V3 OHLCV',status:'WAIT',signals:[],lookup:[],metrics:{received:0}};
 r=await app.fetch(req('/_publish/upstox/result',{...snap,mode:'snapshot.json'}),env);assert.equal(r.status,400);
 r=await app.fetch(req('/_publish/upstox/result',snap),env);assert.equal(r.status,204);

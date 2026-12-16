@@ -454,7 +454,7 @@ async function ownerScanJob(req,env,p) {
   if(!json||typeof json.path!=='string'||!candlePath.test(json.path))return reply('Invalid candle path.',400);
   const [,tail]=json.path.split('/historical-candle/');
   if(tail.startsWith('intraday/')!==!/\d{4}-\d{2}-\d{2}$/.test(tail))return reply('Invalid date range.',400);
-  if(tail.startsWith('intraday/')&&!tail.endsWith('/minutes/5'))return reply('Invalid interval.',400);
+  if(tail.startsWith('intraday/')&&!tail.endsWith('/minutes/5')&&!tail.endsWith('/days/1'))return reply('Invalid interval.',400);
   const match=tail.match(/(20\d\d-\d\d-\d\d)\/(20\d\d-\d\d-\d\d)$/);
   if(match){
    const end=Date.parse(match[1]),start=Date.parse(match[2]);

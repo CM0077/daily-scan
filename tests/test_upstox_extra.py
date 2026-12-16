@@ -123,3 +123,26 @@ class Extra(unittest.TestCase):
             result=e.bse_screen(Job(),dict(KEYS,OTHER='NSE_EQ|INE002A01019'),['RELIANCE','OTHER'],DAY)
         self.assertEqual(result['received'],2)
         self.assertFalse(result['leaders'])
+
+    def test_day_bridge_and_cutoffs(self):
+        calls=[]
+        def reader(url,token):
+            calls.append(url)
+            d='2026-12-16' if '/intraday/' in url else '2026-12-15'
+            return dict(status='success',data=dict(candles=[[d+'T00:00:00+05:30',100,102,99,101,100]]))
+        feed=scan.Client('x'*25,reader=reader)
+        self.assertEqual(len(scan.daily_bars(feed,scan.NIFTY,stamp('2026-12-16 15:29'),DAY)),1)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(len(scan.daily_bars(feed,scan.NIFTY,stamp('2026-12-16 16:00'),DAY)),2)
+        self.assertTrue(calls[-1].endswith('/intraday/NSE_INDEX%7CNifty%2050/days/1'))
+
+    def test_day_rejects_invalid_input(self):
+        feed=scan.Client('x'*25)
+        def bar(t,v=1):return (stamp(t),100,102,99,101,v)
+        prev=bar('2026-12-15')
+        for bad in ([],[prev],[bar('2026-12-17')],[bar('2026-12-16',0)],[bar('2026-12-16'),bar('2026-12-16')]):
+            with patch.object(feed,'candles',side_effect=[[prev],bad]):
+                self.assertEqual(len(scan.daily_bars(feed,KEYS['RELIANCE'],stamp('2026-12-16 16:00'),DAY)),1)
+        with patch.object(feed,'candles',return_value=[prev,bar('2026-12-16')]) as get:
+            self.assertEqual(len(scan.daily_bars(feed,scan.NIFTY,stamp('2026-12-16 16:00'),DAY)),2)
+            get.assert_called_once()

@@ -152,8 +152,6 @@ class Client:
         if (unit, interval) not in (("minutes", 5), ("days", 1)):
             raise ValueError("Only 5-minute and daily candles are enabled.")
         intraday = start is None and end is None
-        if intraday and unit != "minutes":
-            raise ValueError("Provide a date range for daily candles.")
         if not intraday:
             if type(start) is not date or type(end) is not date or start > end:
                 raise ValueError("Invalid historical range.")
@@ -178,7 +176,7 @@ class Client:
         try:
             return parse(self._reader(ROOT + path, self._token))
         except FeedError as exc:
-            if unit == "minutes" and "rate limit" in str(exc).lower():
+            if "rate limit" in str(exc).lower():
                 # Share the pause across workers. Never retry an old candle.
                 with self._quota_lock:
                     now = monotonic()
