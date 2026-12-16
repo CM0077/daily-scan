@@ -1,7 +1,7 @@
 """Read-only Upstox V3 candle reader for isolated, owner-only research."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date, datetime, timezone
 import gzip
 import json
@@ -98,7 +98,8 @@ class Client:
     def __init__(self, token, reader=download):
         if not token or not re.fullmatch(r"[A-Za-z0-9_.~+/-]{20,4096}={0,2}", token):
             raise FeedError("A valid read-only Upstox Analytics Token is required.")
-        self._token, self._reader, self._last, self._count = token, reader, None, 0
+        self._token, self._reader, self._last = token, reader, None
+        self._recent = deque()
         self._quota_lock = Lock()
 
     def check_token(self):
@@ -122,12 +123,15 @@ class Client:
             if (end - start).days > (30 if unit == "minutes" else 750):
                 raise ValueError("Historical range is too long for this adapter.")
         with self._quota_lock:
-            if self._count >= 1200:
-                raise FeedError("Owner-only validation request budget reached.")
+            now = monotonic()
+            while self._recent and now - self._recent[0] >= 1800:
+                self._recent.popleft()
+            if len(self._recent) >= 1550:
+                raise FeedError("Owner-only rolling request budget reached.")
             if self._last is not None:
-                sleep(max(0, 0.12 - (monotonic() - self._last)))
+                sleep(max(0, 0.16 - (now - self._last)))
             self._last = monotonic()
-            self._count += 1
+            self._recent.append(self._last)
         path = ("/intraday" if intraday else "") + "/" + quote(key, safe="") + f"/{unit}/{interval}"
         if not intraday:
             path += f"/{end.isoformat()}/{start.isoformat()}"
