@@ -25,6 +25,7 @@ class Example:
     score: float
     gross_bp: float
     target_first: bool
+    symbol: str = ''
 
 def number(v):
     if isinstance(v, bool):
@@ -77,7 +78,10 @@ def example(row, mode, day, score, asof):
             exit_at = number(closing["price"])
             if not stop < exit_at < target:
                 return None
-        return Example(day, known, score, (exit_at / entry - 1) * 10000, result in targets)
+        symbol = row.get("sym") or row.get("symbol") or ""
+        if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9&_.-]{1,22}", symbol):
+            symbol = ""
+        return Example(day, known, score, (exit_at / entry - 1) * 10000, result in targets, symbol)
     except (KeyError, ValueError, TypeError, OverflowError, AttributeError):
         return None
 
@@ -182,7 +186,14 @@ def evaluate(rows, total, asof, cost):
         status = "Keep current rules"
     return {"status":status,"eligible":len(rows),"total":total,"coverage":eligible,**result}
 
-def pdf(path, reports, asof, cost):
+def external_context(histories, asof, cost, loader=None):
+    from market_context_research import context_bundle, study
+    days, events = context_bundle(asof, histories, loader, Path(__file__).resolve().parent/"exchange_holidays.json")
+    result={mode:study(rows,days,events,asof,cost,choose,summarize)
+            for mode,(rows,_total) in histories.items()}
+    return {"modes":result,"rates":events,"days":len(days)}
+
+def pdf(path, reports, asof, cost, context=None):
     from reportlab.lib.colors import HexColor
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
@@ -209,6 +220,33 @@ def pdf(path, reports, asof, cost):
         t=Table(table,colWidths=[250,105,115],hAlign="LEFT")
         t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),HexColor("#142848")),("TEXTCOLOR",(0,0),(-1,0),HexColor("#ffffff")),("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),[HexColor("#eef4fa"),HexColor("#ffffff")])]))
         story.append(t)
+    if context is not None:
+        from xml.sax.saxutils import escape, quoteattr
+        story.extend([Spacer(1,12),p("External market checks | research only","Heading2"),
+                      p(f"Independent NSE end-of-day archive: {context['days']} verified sessions loaded. Top gainers and traded value use equity listings with at least INR 10 crore daily turnover.","Note")])
+        modes=context["modes"]
+        for mode, result in modes.items():
+            matched=result["context_matches"]
+            compared=result["validation_rows"]
+            delta=result["net_gain_bp"]
+            suffix=f" Net difference: {delta:+.1f} basis points per signal-day." if delta is not None else ""
+            story.append(p(f"{mode.title()}: {result['status']}. {matched} measured outcomes joined to prior market context; {compared} matched validation signals.{suffix}","Note"))
+            overlap=result["measured_leader_overlap"]
+            if overlap is not None:
+                story.append(p(f"Post-close diagnostic: {overlap} of the session's top gainers overlapped the {result['measured_day_count']} measured signals. This is not a count of all missed trades.","Note"))
+        first=next(iter(modes.values()),{})
+        stats=first.get("stats")
+        if stats:
+            story.append(p(f"Latest verified session: {first['latest_day']}; {stats['advances']} advances and {stats['declines']} declines in {len(stats['rows'])} liquid listings.","Note"))
+            for key,title in (("gainers","Top gainers by close change"),("active","Leaders by traded value")):
+                data=", ".join(f"{escape(ticker)} ({stats['rows'][ticker][0]:+.2f}%)" for ticker in stats[key][:5])
+                if data: story.append(p(f"{title}: {data}","Note"))
+        rates=context["rates"]
+        for stamp,bank,bp,label,url in rates["events"][-4:]:
+            story.append(p(f'<a href={quoteattr(url)}>{escape(bank)} official statement</a>: {escape(label)}',"Note"))
+        if rates["end"]:
+            story.append(p(f"Verified rate log through {rates['end'].astimezone(IST):%d %b %Y %H:%M} IST. Unknown periods are not treated as a hold.","Note"))
+        story.append(p("Only information available before 09:15 IST can affect a simulated entry. Same-day gainers are review-only. The added filters compete against the same score-only baseline on later sessions; they never change live BUY rules.","Note"))
     story.extend([Spacer(1,12),p(f"Method: each five-cohort block uses only earlier outcomes that were already known. Delivery waits for its full 20-session window. Assumed round-trip costs: {cost:g} bp, with a {2*cost:g} bp stress test. One basis point is 0.01%.","Note"),
        p("The simulation exits at first target, stop, or final marked close. It assumes fills at research levels; gaps, real fills, taxes, capital overlap and position sizing can change results. Skipped signals count as zero in the per-day comparison. This is not a portfolio backtest.","Note"),
        p("This learner compares filters on already logged BUYs. It cannot discover stocks the scanner never logged. The original +2% and +5% price-hit benchmarks are separate and unchanged. Nothing is promoted automatically.","Note")])
@@ -224,11 +262,10 @@ def main():
     args=ap.parse_args()
     if not math.isfinite(args.cost_bp) or not 0 <= args.cost_bp <= 10000:
         ap.error("Cost must be a finite non-negative number of basis points")
-    reports={}
-    for mode in LABELS:
-        rows,total=load(args.root,mode,args.as_of)
-        reports[mode]=evaluate(rows,total,args.as_of,args.cost_bp)
-    pdf(args.pdf,reports,args.as_of,args.cost_bp)
+    histories={mode:load(args.root,mode,args.as_of) for mode in LABELS}
+    reports={mode:evaluate(rows,total,args.as_of,args.cost_bp)
+             for mode,(rows,total) in histories.items()}
+    pdf(args.pdf,reports,args.as_of,args.cost_bp,external_context(histories,args.as_of,args.cost_bp))
 
 if __name__=="__main__":
     main()
