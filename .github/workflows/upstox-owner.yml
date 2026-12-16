@@ -8,6 +8,8 @@ on:
     - cron: '40 10 * * 1-5' # 16:10 IST; completed daily bars
     - cron: '27 10 * * 1-5' # 15:57 IST close retry
     - cron: '12 11 * * 1-5' # 16:42 IST delivery retry
+    - cron: '07 13 * * 1-5' # 18:37 IST if daily candles were delayed
+    - cron: '17 16 * * 1-5' # 21:47 IST last same-day attempt
   workflow_dispatch:
     inputs:
       mode:
@@ -37,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9318dfffed57ae873563b617927c556d82fee1c7
+          ref: 6f8a8ddd9dc89e70046a8ca22280dc4103dcee31
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -88,7 +90,8 @@ jobs:
           rc=0
           python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
           if (( rc == 2 )); then
-            echo "Private WAIT state published; no fresh setup or coverage was assumed."
+            echo "::warning::Owner WAIT published. No completed scan inferred."
+            if [[ "$SCAN_MODE" != intraday && "$JOB_EVENT" == schedule ]]; then exit 2; fi
           elif (( rc != 0 )); then
             exit "$rc"
           elif [[ -s "$d/snapshot.json" ]]; then
