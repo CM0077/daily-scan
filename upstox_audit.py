@@ -3,6 +3,7 @@ from datetime import timedelta
 from math import isfinite
 from statistics import mean, median
 import pandas as pd
+import upstox_insights as insights
 import nse_live_screener as s
 import delivery_screener as delivery
 
@@ -29,6 +30,9 @@ def technical(sym, raw, at, bias, rv, index_move):
     hi = float(t.loc[t.index.time < s.OR_END].high.max())
     pdh = float(prev.loc[prev.day == prev.day.iloc[-1]].high.max())
     row.update(pdh=pdh, breakout=hi)
+    extra=insights.bars_view(t,hi,last.atr,True)
+    row['breakout_state']=extra.pop('breakout',None)
+    row.update(extra)
     risk = max(last.atr, px-last.low)
     up = last.ema9 > last.ema20 > last.ema50
     early = at.time() < s.ORB_FIRST_SIGNAL
@@ -80,6 +84,7 @@ def audit(events, now, holidays):
                 days=days,streak=min(streak,20),version=VERSION,
                 comparisons=prior.get('comparisons',{}),
                 trials=prior.get('trials',{}) if prior.get('time_ist','')[:10]==day else {},
+                forecasts=prior.get('forecasts',{}) if prior.get('time_ist','')[:10]==day else {},
                 fills=prior.get('fills',{}) if prior.get('time_ist','')[:10]==day else {})
 
 
@@ -95,6 +100,7 @@ def acknowledge(event, target, result, ack):
         slots[str(minute)] = status
     if valid:
         for r in result['signals']:
+            event['forecasts'].setdefault(r['sym'],insights.forecast(r))
             event['fills'].setdefault(r['sym'],ack.isoformat())
         for r in result.get('paper_candidates',[]):
             event['trials'].setdefault(r['sym'],dict(r,time_ist=ack.isoformat()))

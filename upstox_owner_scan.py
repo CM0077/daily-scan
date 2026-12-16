@@ -13,6 +13,7 @@ from time import sleep
 
 import pandas as pd
 import upstox_audit as qa
+import upstox_insights as insights
 import delivery_screener as delivery
 import nse_live_screener as intra
 from session_calendar import session_status
@@ -213,7 +214,9 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
         if near_boundary():
             break
         try:
-            if q:=index_quote(fetch(key),day,candle=True):
+            sector=fetch(key)
+            if q:=index_quote(sector,day,candle=True):
+                q.update(insights.sector_row(sector,day,True))
                 indices[label]=q
         except FeedError:
             continue
@@ -222,6 +225,7 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
         return wait("intraday", finished, "The scan missed its 5-minute window; no stale signal published.", **metrics)
     return {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
             "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": featured,
+            "context":insights.environment(indices,breadth,bias),
             "technical_rows":diagnostics,"paper_candidates":trials,
             "watches": watches, "lookup": [], "charts": charts, "indices": indices,"breadth":breadth,"chart_time_basis":"candle_end",
             "metrics": {**metrics, "reason":technical_reason, "bias": bias, "buy_count": len(results),
@@ -310,11 +314,15 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
         result["indices"]["nifty"]=q
     for label,key in INDICES.items():
         try:
-            if q:=index_quote(fetch(key),day):
+            sector=fetch(key)
+            if q:=index_quote(sector,day):
+                q.update(insights.sector_row(sector,day,False))
                 result["indices"][label]=q
         except FeedError:
             continue
     if result["status"]!="WAIT":
+        result["context"]=insights.environment(result["indices"],result["breadth"],result["metrics"].get("bias"))
+        insights.daily_rows(result,frames,benchmark,day)
         add_instrument_news(result["signals"],keys,news)
         rank=[]
         for sym,data in frames.items():
@@ -347,6 +355,26 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
             else:
                 row["paper"]=qa.paper(src,frames.get(row["sym"]),"delivery",day,holidays)
         result["paper_summary"]=qa.evidence(result["outcomes"],"delivery")
+        by_key={(r["sym"],r["session"]):r for r in older}
+        for row in result["outcomes"]:
+            row.update(insights.forecast(by_key.get((row["sym"],row["session"]),{})))
+        info=insights.evidence(result["outcomes"],day.isoformat())
+        result["paper_summary"]["learning"]=info
+        # Calculate new forecasts only from evidence known before this entry session.
+        if info.get("model",{}).get("through","")>=day.isoformat() and not info["stage"].startswith("Paused"):
+            info=insights.evidence(older,(day-timedelta(days=1)).isoformat())
+        for signal in result["signals"]:
+            signal["observed_regime"]=result["context"]["regime"]
+        insights.predict(result["signals"],info,day.isoformat())
+        current={r["sym"]:r for r in result["signals"]}
+        for row in result["outcomes"]:
+            if row["session"]==day.isoformat() and row["sym"] in current:
+                if (row["sym"],row["session"]) not in by_key:
+                    row.update(insights.forecast(current[row["sym"]]))
+                else:
+                    for key in insights.forecast(current[row["sym"]]):
+                        current[row["sym"]].pop(key,None)
+                    current[row["sym"]].update(insights.forecast(row))
         result["entry_hit_rate"]=delivery_entry_hit_rate(history,result["outcomes"],day.isoformat())
         result["performance"]=delivery.performance(result["outcomes"],day)
         result["events"]=delivery.make_events(prior.get("events",[]),result,result["outcomes"],older)[-200:]
@@ -371,6 +399,7 @@ def closing_pass(feed, keys, now, holidays, prior):
     outcomes=[intraday_outcome(x,data.get(x["symbol"]),day) for x in active_signals]
     for source,row in zip(active_signals,outcomes):
         stamp=audit["fills"].get(source["symbol"])
+        row.update(audit["forecasts"].get(source["symbol"],{}))
         row.update(session=daykey,paper=qa.paper(source,data.get(source["symbol"]),"intraday",day,holidays,stamp)
                    if stamp else {"state":"unverified publication"})
     for trial in trials:
@@ -379,6 +408,7 @@ def closing_pass(feed, keys, now, holidays, prior):
     sessions=dict(sorted(sessions.items())[-90:])
     result=wait("intraday",now,"Session ended. The independent Upstox closing report is available.")
     summary=qa.evidence([r for group in sessions.values() for r in group if r.get("session")],"intraday")
+    summary["learning"]=insights.evidence([r for group in sessions.values() for r in group if r.get("session")],daykey)
     summary["shadow"]=qa.shadow_history(audit,daykey,trials)
     audit["summary"]=summary
     audit["trials"]={t["sym"]:t for t in trials}
@@ -546,6 +576,9 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                     pass
             result["events"]=[audit]
             result["paper_summary"]=audit.get("summary",{})
+            for signal in result["signals"]:
+                signal["observed_regime"]=result.get("context",{}).get("regime")
+            insights.predict(result["signals"],result["paper_summary"].get("learning",{}),str(session))
             finish=clock()
             if finish.floor("5min")!=slot:
                 result=wait("intraday",finish,"Missed the scan window. Waiting for a fresh candle.")

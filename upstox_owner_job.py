@@ -67,5 +67,8 @@ class OwnerJob:
         return self._post("state",{"mode":mode},200)
 
     def publish(self,result):
+        from upstox_insights import compact
         kept=dict(result)
+        if result.get("mode") in ("delivery","intraday"):
+            compact(kept)
         return self._post("result",kept,204)
