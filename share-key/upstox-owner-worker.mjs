@@ -227,7 +227,7 @@ export function createApp({limit=limiter,newsFetch=fetch,upstoxFetch=(url,opts)=
  try{
  const u=new URL(req.url),p=u.pathname;
  if(env.ENABLE_ACCESS!=='yes'||u.origin!==env.SITE_ORIGIN||u.protocol!=='https:'||!cfg(env)||!env.ACCESS_DB?.prepare)return reply('Access is not configured.',503);
- if(p==='/_publish/upstox/read'||p==='/_publish/upstox/result')return await ownerScanJob(req,env,p);
+ if(['/_publish/upstox/read','/_publish/upstox/result','/_publish/upstox/state'].includes(p))return await ownerScanJob(req,env,p);
  if(p.startsWith('/_publish/'))return await transfer(req,env,p);
  const accounts=env.ENABLE_PIN_ACCOUNTS==='yes';
  const activity=accounts&&analyticsEnabled(env);
@@ -274,7 +274,7 @@ export function createApp({limit=limiter,newsFetch=fetch,upstoxFetch=(url,opts)=
  const landing=p==='/'||p==='/index.html';
  if(ownerPath){
   if(!activity||signedIn.username!==env.ACTIVITY_OWNER_USERNAME)return reply('Not found.',404);
-  if(u.searchParams.get('data')==='upstox-scan')return await ownerUpstoxScanPage(req,env,u);
+  if(['upstox-scan','upstox-data','upstox-directory','upstox-report'].includes(u.searchParams.get('data')))return await ownerDashboard(req,env,u);
   if(u.searchParams.get('data')==='upstox'){
    if(req.method==='GET'&&!await limit(env.ACCESS_DB,key,'owner-upstox',signedIn.username,12))
     return reply('Too many feed checks. Try in one minute.',429);
@@ -381,7 +381,7 @@ async function upstoxPage(req,env,u,request) {
 
 
 const ownerScanKeys={intraday:'owner-upstox/intraday.json',delivery:'owner-upstox/delivery.json'};
-const candlePath=/^\/v3\/historical-candle\/(?:intraday\/)?NSE_(?:EQ%7C[A-Z0-9]{12}|INDEX%7CNifty%2050)\/(?:minutes\/5|days\/1)(?:\/20\d\d-\d\d-\d\d\/20\d\d-\d\d-\d\d)?$/i;
+const candlePath=/^\/v3\/historical-candle\/(?:intraday\/)?NSE_(?:EQ%7C[A-Z0-9]{12}|INDEX%7C(?:Nifty%2050|Nifty%20Bank|India%20VIX))\/(?:minutes\/5|days\/1)(?:\/20\d\d-\d\d-\d\d\/20\d\d-\d\d-\d\d)?$/i;
 async function ownerScanJob(req,env,p) {
  if(req.method!=='POST'||!env.PRIVATE?.put||!/^[A-Za-z0-9_-]{43}$/.test(env.PUBLISH_TOKEN??''))return reply('Not found.',404);
  const got=req.headers.get('Authorization')??'';
@@ -390,8 +390,8 @@ async function ownerScanJob(req,env,p) {
  const scoped=await macFor(h,'daily-scan:owner-upstox-job:v1');
  if(!await matchKey(got.slice(7),scoped))return reply('Forbidden.',403);
  const len=req.headers.get('Content-Length')||'';
- const upper=p.endsWith('/read')?256:524288;
- if(!/^\d{1,6}$/.test(len)||+len<1||+len>upper||!req.body)return reply('Invalid size.',413);
+ const upper=p.endsWith('/result')?1500000:256;
+ if(!/^\d{1,7}$/.test(len)||+len<1||+len>upper||!req.body)return reply('Invalid size.',413);
  const reader=req.body.getReader(),chunks=[];
  let total=0;
  try{for(;;){const part=await reader.read();if(part.done)break;total+=part.value.length;if(total>+len){await reader.cancel();return reply('Invalid size.',413);}chunks.push(part.value);}}
@@ -400,6 +400,14 @@ async function ownerScanJob(req,env,p) {
  const all=new Uint8Array(total);let pos=0; for(const chunk of chunks){all.set(chunk,pos);pos+=chunk.length;}
  let json;
  try{json=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(all));}catch{return reply('Invalid JSON.',400);}
+ if(p.endsWith('/state')){
+  if(!json||!Object.hasOwn(ownerScanKeys,json.mode))return reply('Invalid scan mode.',400);
+  const prior=await env.PRIVATE.get(ownerScanKeys[json.mode],'json')||{};
+  return reply(JSON.stringify({dashboard_history:ownerArray(prior.dashboard_history),
+   outcomes:ownerArray(prior.outcomes), outcome_sessions:prior.outcome_sessions||{},events:ownerArray(prior.events),
+   healthy_scan_session:prior.healthy_scan_session??null,
+   indices:prior.indices||{},report_files:ownerArray(prior.report_files)}),200,'application/json');
+ }
  if(p.endsWith('/read')){
   if(!json||typeof json.path!=='string'||!candlePath.test(json.path))return reply('Invalid candle path.',400);
   const [,tail]=json.path.split('/historical-candle/');
@@ -426,7 +434,23 @@ async function ownerScanJob(req,env,p) {
    !Array.isArray(json.signals)||!Array.isArray(json.lookup))return reply('Invalid scan result.',400);
  const previous=await env.PRIVATE.get(ownerScanKeys[json.mode],'json');
  if(previous&&Date.parse(previous.time_ist)>Date.parse(json.time_ist))return reply('Newer result exists.',409);
- await env.PRIVATE.put(ownerScanKeys[json.mode],all);
+ json.dashboard_history=nextOwnerHistory(json,previous);
+ json.healthy_scan_session=json.status!=='WAIT'&&json.candle_end?String(json.session??json.time_ist).slice(0,10):previous?.healthy_scan_session??null;
+ const archive=new Set(ownerArray(previous?.report_files).filter(n=>dashboardOwnerPdf.test(n)));
+ if(json.private_pdf){
+  const expected='upstox_'+json.mode+'_'+String(json.session??json.time_ist).slice(0,10)+'.pdf';
+  const {name,base64}=json.private_pdf;
+  if(name!==expected||!dashboardOwnerPdf.test(name)||typeof base64!=='string'||base64.length>300000||
+   !/^[A-Za-z0-9+/]+={0,2}$/.test(base64))return reply('Invalid private PDF.',400);
+  let binary;try{binary=atob(base64);}catch{return reply('Invalid private PDF.',400);}
+  if(!binary.startsWith('%PDF-'))return reply('Invalid private PDF.',400);
+  await env.PRIVATE.put('owner-upstox/reports/'+name,Uint8Array.from(binary,c=>c.charCodeAt(0)));
+  archive.add(name);delete json.private_pdf;
+ }
+ json.report_files=[...archive].sort().reverse().slice(0,100);
+ for(const field of ['outcomes','outcome_sessions','entry_hit_rate','performance','events','indices'])
+  if(!Object.hasOwn(json,field)&&previous?.[field]!==undefined)json[field]=previous[field];
+ await env.PRIVATE.put(ownerScanKeys[json.mode],enc.encode(JSON.stringify(json)));
  return reply(null,204);
 }
 async function ownerUpstoxScanPage(req,env,u){
@@ -450,4 +474,100 @@ async function ownerUpstoxScanPage(req,env,u){
  (rows?'<div class="scroll"><table><tr><th>Symbol</th><th>Score</th><th>Entry</th><th>Stop</th><th>T1</th><th>T2</th></tr>'+rows+'</table></div>':'')+
  (lookup?'<details><summary>Delivery coverage and scores</summary><div class="scroll"><table><tr><th>Symbol</th><th>Name</th><th>State</th><th>Score</th></tr>'+lookup+'</table></div></details>':'')+
  '<p>Owner only. Research signals, no orders. No Yahoo fallback.</p></main></html>',200,'text/html; charset=utf-8',sec);
+}
+
+
+const ownerDashboardHolidays={"2026-01-26":"Republic Day","2026-03-03":"Holi","2026-03-26":"Ram Navami","2026-03-31":"Mahavir Jayanti","2026-04-03":"Good Friday","2026-04-14":"Ambedkar Jayanti","2026-05-01":"Maharashtra Day","2026-05-28":"Bakri Id","2026-06-26":"Muharram","2026-09-14":"Ganesh Chaturthi","2026-10-02":"Gandhi Jayanti","2026-10-20":"Dussehra","2026-11-10":"Diwali Balipratipada","2026-11-24":"Guru Nanak Jayanti","2026-12-25":"Christmas"};
+const dashboardOwnerPdf=/^upstox_(?:intraday|delivery)_20\d\d-\d\d-\d\d\.pdf$/;
+function ownerDashboardTemplate(html) {
+ const change=(before,after)=>{
+  if(!html.includes(before))throw Error('Dashboard template changed');
+  html=html.replaceAll(before,after);
+ };
+ if(html.includes('raw.githubusercontent.com')||html.includes('cm0077.github.io')||html.includes("credentials:'omit'"))
+  throw Error('Public template is not allowed');
+ change('<title>NSE PRO SCREENER</title>','<title>NSE PRO SCREENER | Upstox</title>');
+ change('<h1>NSE PRO SCREENER</h1>','<h1>NSE PRO SCREENER</h1><span class="badge neutral">Upstox · Owner only</span>');
+ change("?mode=", "?data=upstox-scan&mode=");
+ change("const endpoints=['snapshot.json'];","const endpoints=['/owner?data=upstox-data'];");
+ change("fetch('delivery-directory.json'","fetch('/owner?data=upstox-directory'");
+ change(" const base=location.origin+'/reports/';"," const base=location.origin+'/owner?data=upstox-report&name=';");
+ change("'Latest Yahoo candle'","'Latest Upstox candle'");
+ change("'Shared NSE index feed · '","'Upstox NSE index feed · '");
+ change("'nse-","'owner-upstox-");
+ change("(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.')",
+        "(m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.')");
+ change("  const last=sessionOf(obj(currentModel().snapshot));","  const ownerDaily=obj(currentModel().snapshot),last=ownerDaily.status!=='WAIT'&&ownerDaily.candle_end?dateKey(ownerDaily.candle_end):null;");
+ return html;
+}
+const ownerArray=(x)=>Array.isArray(x)?x:[];
+function nextOwnerHistory(snap,previous) {
+ const old=ownerArray(previous?.dashboard_history);
+ const entries=new Map(old.map(r=>[r.session+'/'+r.symbol,r]));
+ if(snap.status==='BUY'){
+  const day=String(snap.session||snap.time_ist).slice(0,10);
+  for(const row of ownerArray(snap.signals).slice(0,500)){
+   const symbol=row.sym||row.symbol;
+   if(row.side!=='BUY'||typeof symbol!=='string'||!Number.isFinite(Number(row.enter??row.entry)))continue;
+   const record={symbol,time_ist:row.time_ist||snap.time_ist,session:day,side:'BUY',
+    entry:row.enter??row.entry,stop:row.stop,target1:row.t1??row.target1,target2:row.t2??row.target2,
+    score:row.score,setup:row.setup,groww_url:row.groww_url};
+   if(!entries.has(day+'/'+symbol))entries.set(day+'/'+symbol,record);
+  }
+ }
+ return [...entries.values()].sort((a,b)=>String(b.time_ist).localeCompare(String(a.time_ist))).slice(0,1000);
+}
+const ownerFresh=(snap)=>snap?.data_source==='Upstox V3 OHLCV'?snap:{};
+function ownerModeModel(snapshot, today, mode) {
+ const s=ownerFresh(snapshot),h=ownerArray(s.dashboard_history),
+  rows=h.filter(r=>r.session===(mode==='delivery'?s.session:today)),when=s.time_ist??null;
+ const pdf=ownerArray(s.report_files).filter(n=>dashboardOwnerPdf.test(n));
+ const e=when?[{id:'upstox-'+mode+'-'+when,time_ist:when,type:s.status==='WAIT'?'DATA_WARNING':s.status==='BUY'?'BUY':'DO_NOT_BUY',title:'Upstox '+mode,message:s.metrics?.reason||'Owner scan published.'}]:[];
+ const snapshotSafe={...s};
+ delete snapshotSafe.dashboard_history;
+ delete snapshotSafe.indices;
+ delete snapshotSafe.holidays;
+ delete snapshotSafe.calendar_years;
+ delete snapshotSafe.report_files;
+ delete snapshotSafe.outcomes;
+ delete snapshotSafe.outcome_sessions;
+ delete snapshotSafe.entry_hit_rate;
+ delete snapshotSafe.performance;
+ delete snapshotSafe.backtest;
+ return {snapshot:snapshotSafe,rows,history:h,history_total:h.length,outcome_date:s.outcome_date??s.session,events:[...e,...ownerArray(s.events)].slice(0,100),
+  system:{status:s.status||'WAIT',heartbeat_ist:when,time_ist:when,last_successful_scan_ist:s.status!=='WAIT'&&s.candle_end?when:null},
+  entry_hit_rate:s.entry_hit_rate||{},report_files:pdf,outcomes:ownerArray(s.outcomes),performance:s.performance||{},backtest:s.backtest||{}};
+}
+async function ownerDashboard(req,env,u) {
+ const path=u.searchParams.get('data');
+ if(path==='upstox-scan'){
+  const shared=await env.PRIVATE.get('index.html');
+  if(typeof shared!=='string')return reply('Dashboard template is not ready.',503);
+  const page=ownerDashboardTemplate(shared);
+  return reply(req.method==='HEAD'?null:page,200,'text/html; charset=utf-8',{'Content-Security-Policy':
+    "default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cdn.jsdelivr.net; worker-src blob: 'self' https://cdn.jsdelivr.net; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
+ }
+ if(path==='upstox-report'){
+  const name=u.searchParams.get('name')||'';
+  if(!dashboardOwnerPdf.test(name))return reply('Not found.',404);
+  const pdf=await env.PRIVATE.get('owner-upstox/reports/'+name,'arrayBuffer');
+  return pdf?reply(req.method==='HEAD'?null:pdf,200,'application/pdf',{'Content-Disposition':'inline; filename="'+name+'"'}):reply('Not found.',404);
+ }
+ if(path==='upstox-directory'){
+  // The official constituent directory has company names only. Never return shared scores or quotes.
+  const doc=await env.PRIVATE.get('delivery-directory.json','json');
+  if(!doc||!Array.isArray(doc.members))return reply('Not found.',404);
+  const members=doc.members.filter(x=>typeof x?.symbol==='string'&&typeof x?.name==='string')
+   .map(x=>({symbol:x.symbol,name:x.name,series:typeof x.series==='string'?x.series:'EQ'})).slice(0,500);
+  return reply(req.method==='HEAD'?null:JSON.stringify({version:1,index:'Nifty 500',members}),200,'application/json');
+ }
+ const [a,b]=await Promise.all([env.PRIVATE.get(ownerScanKeys.intraday,'json'),env.PRIVATE.get(ownerScanKeys.delivery,'json')]);
+ const ia=ownerFresh(a),ib=ownerFresh(b),today=dateKey(Date.now());
+ const selected=[ia,ib].sort((x,y)=>String(y.time_ist??'').localeCompare(String(x.time_ist??'')));
+ const hol=selected.find(x=>x.holidays&&Object.keys(x.holidays).length)?.holidays||ownerDashboardHolidays;
+ const years=selected.find(x=>Array.isArray(x.calendar_years)&&x.calendar_years.length)?.calendar_years||['2026'];
+ const model={...ownerModeModel(ia,today,'intraday'),market_data_source:'Upstox',now:new Date().toISOString(),day:today,
+  indices:selected.find(x=>x.indices&&Object.keys(x.indices).length)?.indices||{},holidays:hol,calendar_years:years,
+  delivery:ownerModeModel(ib,today,'delivery')};
+ return reply(req.method==='HEAD'?null:JSON.stringify(model),200,'application/json');
 }
