@@ -75,3 +75,22 @@ class Extra(unittest.TestCase):
             scan.watch_intraday(Job(),None,lambda:feed,list(KEYS),HOLIDAYS,clock=lambda:now[0],delay=lambda s:None)
         warm.assert_not_called()
         self.assertEqual(publish.call_args.args[-1]['candle_end'],stamp('2026-12-16 09:20').isoformat())
+
+    def test_missing_benchmark_defers_equities(self):
+        class Late(Market):
+            def candles(self,*args):
+                return super().candles(*args)[:-1]
+        feed=Late()
+        r=scan.delivery_pass(feed,{'RELIANCE':dict(series='EQ',name='Reliance')},KEYS,
+                             stamp('2026-12-16 16:10'),HOLIDAYS)
+        self.assertEqual((r['status'],len(feed.calls)),('WAIT',1))
+        self.assertFalse(r['signals'])
+
+    def test_mismatched_statements_cannot_be_combined(self):
+        meta=dict(type='consolidated',time_period='yearly',units_in='crore')
+        def cat(c,year):
+            return dict(category=c,history=[dict(period='Mar '+str(year),value=100)])
+        z=e.accounts([],dict(meta,income_statement=[cat('revenue',2026),cat('net_profit',2026)]),
+            dict(meta,history=[dict(period='Mar 2026',total_asset=80,total_liability=40)]),
+            dict(meta,cash_flow=[cat('operating',2025)]))
+        self.assertFalse(z)

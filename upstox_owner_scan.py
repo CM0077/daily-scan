@@ -289,6 +289,11 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
     def fetch(key):
         return frame(feed.candles(key, "days", 1, day - timedelta(days=540), day))
     benchmark = fetch(NIFTY)
+    if delivery.market_bias(delivery.validate(benchmark,day,benchmark=True),day,holidays)=="UNKNOWN":
+        result=wait("delivery",now,"Nifty 50 daily history is missing or stale. Equity checks deferred until a fresh benchmark arrives.",
+                    expected_date=str(day),missing=1)
+        result.update(session=str(day),universe_source="Nifty 500 EQ · Equity requests deferred")
+        return result
     frames = batch(allowed, lambda sym: fetch(keys[sym]))
     # Continue measuring entries that subsequently leave the index.
     pending={x["symbol"] for x in (prior or {}).get("dashboard_history",[])
@@ -556,6 +561,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 # The normal scan retries initialization as needed and fails
                 # closed on auth, transport or coverage failures.
                 pass
+    extras_enabled=True
     attempted_open=False
     while clock().date()==session:
         current=clock()
@@ -615,11 +621,15 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 print("::warning::Upstox owner publication needs attention")
             # Optional diagnostics follow the first successful publication only.
             # Never let them delay the opening receipt.
-            if (status=='ok' and slot.hour*60+slot.minute>=575 and hasattr(job,'_post')
+            if (extras_enabled and status=='ok' and slot.hour*60+slot.minute>=575 and hasattr(job,'_post')
                     and (ack-slot).total_seconds()<140):
                 names=[x['sym'] for x in result['signals']]+[x['symbol'] for x in result.get('watches',[])]
                 names.extend(x['symbol'] for x in result['metrics'].get('active',[]))
                 result['extras']=extra.supplemental(job,keys,names,ack,True)
+                if names and result['extras']['status']=='Feed unavailable':
+                    extras_enabled=False
+            elif not extras_enabled:
+                result['extras']=dict(status='Feed unavailable',asof=ack.isoformat())
             # Every slot gets its own receipt even if the runner stops before the next candle.
             job.publish(result)
         except FeedError as exc:
@@ -694,7 +704,7 @@ def main():
             print(exc)
             return 3
     print("Owner-only",a.mode,result["status"],result["metrics"].get("received",0),"evaluated")
-    return 0 if result["status"]!="WAIT" else 2
+    return 0 if result["status"]!="WAIT" or (a.mode=="close" and result.get("private_pdf")) else 2
 
 
 if __name__=="__main__":
