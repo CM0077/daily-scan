@@ -1,0 +1,39 @@
+
+import assert from 'node:assert/strict';
+import {createApp} from './upstox-owner-worker.mjs';
+const keyRaw='p'.repeat(43), origin='https://portal.example';
+const enc=new TextEncoder();
+const k=await crypto.subtle.importKey('raw',enc.encode(keyRaw),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+const scoped=Buffer.from(await crypto.subtle.sign('HMAC',k,enc.encode('daily-scan:owner-upstox-job:v1'))).toString('base64url');
+const stored=new Map();
+const env={ENABLE_ACCESS:'yes',ENABLE_PIN_ACCOUNTS:'yes',ACCESS_SESSION_SECRET:'a'.repeat(43),PUBLISH_TOKEN:keyRaw,SITE_ORIGIN:origin,ACTIVITY_OWNER_USERNAME:'owner',
+ PRIVATE:{get:async (x,t)=>{const v=stored.get(x);return v&&t==='json'?JSON.parse(new TextDecoder().decode(v)):v;},put:async (p,v)=>stored.set(p,v)},
+ ACCESS_DB:{prepare:()=>({bind(){return this},first:async()=>({username:'owner'})})}};
+const app=createApp();
+function req(path,body,key=scoped){
+ const s=JSON.stringify(body);
+ return new Request(origin+path,{method:'POST',body:s,headers:{Authorization:'Bearer '+key,'Content-Length':String(Buffer.byteLength(s)),'Content-Type':'application/json'}});
+}
+let r=await app.fetch(req('/_publish/upstox/read',{path:'/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/minutes/5'},keyRaw),env);
+assert.equal(r.status,403);
+for(const path of ['/v3/orders','https://api.upstox.com','/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/days/1','/v3/historical-candle/NSE_EQ%7CINE002A01018/minutes/5/2026-12-15/2025-12-15']){
+ r=await app.fetch(req('/_publish/upstox/read',{path}),env);assert.equal(r.status,400);
+}
+r=await app.fetch(req('/_publish/upstox/read',{path:'/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/minutes/5'}),env);assert.equal(r.status,503);
+const snap={mode:'delivery',time_ist:new Date().toISOString(),data_source:'Upstox V3 OHLCV',status:'WAIT',signals:[],lookup:[],metrics:{received:0}};
+r=await app.fetch(req('/_publish/upstox/result',{...snap,mode:'snapshot.json'}),env);assert.equal(r.status,400);
+r=await app.fetch(req('/_publish/upstox/result',snap),env);assert.equal(r.status,204);
+assert.deepEqual([...stored.keys()],['owner-upstox/delivery.json']);
+r=await app.fetch(req('/_publish/upstox/result',{...snap,time_ist:'2025-12-16T01:00:00Z'}),env);assert.equal(r.status,409);
+r=await app.fetch(new Request(origin+'/owner?data=upstox-scan&mode=delivery'),env);assert.equal(r.status,401);
+r=await app.fetch(new Request(origin+'/owner-upstox/delivery.json'),env);assert.equal(r.status,404);
+const signKey=await crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',Buffer.concat([Buffer.from(env.ACCESS_SESSION_SECRET,'base64url'),Buffer.from('daily-scan-account-sessions')])),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+const cookie=async user=>{
+ const body=[user,'v'.repeat(22),Math.floor(Date.now()/1000)+600,'n'.repeat(22)].join('.');
+ const mac=Buffer.from(await crypto.subtle.sign('HMAC',signKey,enc.encode('account-session|'+origin+'|'+body))).toString('base64url');
+ return '__Host-screener_access=A.'+body+'.'+mac;
+};
+r=await app.fetch(new Request(origin+'/owner?data=upstox-scan&mode=delivery',{headers:{Cookie:await cookie('viewer')}}),env);assert.equal(r.status,404);
+r=await app.fetch(new Request(origin+'/owner?data=upstox-scan&mode=delivery',{headers:{Cookie:await cookie('owner')}}),env);assert.equal(r.status,200);assert.match(await r.text(),/Upstox Delivery/);
+assert.match(r.headers.get('Cache-Control'),/no-store/);
+console.log('Owner gateway tests passed: scoped authorization, fixed endpoints, private storage, older result rejected, non-owner denied.');
