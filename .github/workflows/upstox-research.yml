@@ -37,16 +37,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1e5e339277053a49e5c6b096449fc787581e7963
+          ref: 29292f735e25ede41f67f2d613df3e10978e0058
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install requirements
         run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
+      - name: Verify research context and time cutoffs
+        run: python -m unittest discover -s tests -p 'test_external_market_learning.py' -v
+      - name: Load current verified public rate ledger
+        continue-on-error: true
+        run: |
+          url='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/research/rate_events.json'
+          curl --proto '=https' -fsS --max-time 16 --max-filesize 32768 "$url" -o "$RUNNER_TEMP/daily-scan-rates.tmp"
+          mv "$RUNNER_TEMP/daily-scan-rates.tmp" "$RUNNER_TEMP/daily-scan-rates.json"
       - name: Private Upstox research only
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+          DAILY_SCAN_EXTERNAL_RATE_EVENTS: ${{ runner.temp }}/daily-scan-rates.json
           INPUT_KIND: ${{ inputs.kind }}
           INPUT_DATE: ${{ inputs.replay_date }}
           INPUT_SYMBOLS: ${{ inputs.symbols }}
@@ -54,7 +63,7 @@ jobs:
           set -euo pipefail
           umask 077
           case "$GITHUB_EVENT_NAME" in
-            push) python upstox_owner_research.py smoke ;;
+            push) python upstox_owner_research.py learning ;;
             schedule) python upstox_owner_research.py learning ;;
             workflow_dispatch)
               flags=()
