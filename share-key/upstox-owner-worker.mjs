@@ -1,3 +1,4 @@
+import {researchInput,resolveNseFuture} from './upstox-research-input.mjs';
 const enc=new TextEncoder();
 const cookieName='__Host-screener_access', lifetime=4*60*60;
 const guard=/^(?:[A-Za-z0-9]{6}|[0-9]{7})$/;
@@ -223,7 +224,30 @@ async function activityPage(db,method){
  return reply(method==='HEAD'?null:body,200,'text/html; charset=utf-8',{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Referrer-Policy':'no-referrer'});
 }
 
-export function createApp({limit=limiter,newsFetch=fetch,upstoxFetch=(url,opts)=>fetch(url,opts)}={}){return {async fetch(req,env,ctx){
+// Distinct global bucket. A single SQL update serializes uncached research reads.
+const researchBucket='upstox-owner-research-feed-v1';
+const researchReserve="INSERT INTO auth_limits (bucket, slot, hits) VALUES (?1, ?3, 1) ON CONFLICT(bucket) DO UPDATE SET slot=excluded.slot, hits=1 WHERE auth_limits.slot<=?2 RETURNING hits";
+const researchCooldown="INSERT INTO auth_limits (bucket, slot, hits) VALUES (?1, ?2, 1) ON CONFLICT(bucket) DO UPDATE SET slot=MAX(auth_limits.slot,excluded.slot)";
+function researchDeps(env,fetch,now){
+ const cacheKey=id=>'owner-upstox/research/inputs-v1/'+encodeURIComponent(id);
+ return {owner:true,now,fetch,
+  async cacheGet(id){return env.PRIVATE.get(cacheKey(id),'json');},
+  async cachePut(id,data,ttl){await env.PRIVATE.put(cacheKey(id),JSON.stringify(data),{expirationTtl:ttl});},
+  async reserve(stamp){
+   const at=Math.floor(stamp/1000);
+   const r=await env.ACCESS_DB.prepare(researchReserve).bind(researchBucket,at,at+60).first();
+   return r?.hits===1;
+  },
+  async cooldown(stamp,ms){await env.ACCESS_DB.prepare(researchCooldown).bind(researchBucket,Math.ceil((stamp+ms)/1000)).run();},
+  async resolveContract(key){
+   const stamp=now();
+   const catalog=await env.PRIVATE.get('owner-upstox/research/bod-futures-v1.json','json');
+   if(catalog?.session!==dateKey(stamp)||!Array.isArray(catalog.rows))return null;
+   return resolveNseFuture(catalog.rows,key,stamp);
+  }};
+}
+
+export function createApp({limit=limiter,newsFetch=fetch,upstoxFetch=(url,opts)=>fetch(url,opts),researchNow=Date.now}={}){return {async fetch(req,env,ctx){
  try{
  const u=new URL(req.url),p=u.pathname;
  if(env.ENABLE_ACCESS!=='yes'||u.origin!==env.SITE_ORIGIN||u.protocol!=='https:'||!cfg(env)||!env.ACCESS_DB?.prepare)return reply('Access is not configured.',503);
@@ -234,6 +258,16 @@ export function createApp({limit=limiter,newsFetch=fetch,upstoxFetch=(url,opts)=
  const mode=accounts?'accounts':env.ACCESS_KEY.length===7;
  const key=await signing(env);
  if(p==='/_owner/pin')return accounts?await ownerIssue(req,env,key):reply('Not found.',404);
+ if(p==='/owner'&&u.searchParams.get('data')==='upstox-research-input'){
+  if(env.ENABLE_OWNER_RESEARCH_INPUTS!=='yes'||!activity||!env.PRIVATE?.get||!env.PRIVATE?.put)return reply('Not found.',404);
+  if(req.method!=='POST')return reply('Method not allowed.',405);
+  if(req.headers.get('Origin')!==u.origin)return reply('Forbidden.',403);
+  if(u.searchParams.size!==3)return reply('Invalid query.',400);
+  const signedIn=await validateAccount(req,env,key,u.origin);
+  if(!signedIn)return reply('Sign in to Daily Scan at the dashboard first.',401);
+  if(signedIn.username!==env.ACTIVITY_OWNER_USERNAME)return reply('Not found.',404);
+  return await researchInput(req,u,env,researchDeps(env,upstoxFetch,researchNow));
+ }
  if(req.method==='POST'){
   if(req.headers.get('Origin')!==u.origin)return reply('Forbidden.',403);
   if(p==='/logout'){
