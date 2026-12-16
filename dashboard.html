@@ -1200,8 +1200,12 @@ function ownerInputs(){
  $('stocks').append(block);update();
 }
 function ownerQuoteContext(s){
- if(s.context)return s.context;
  if(!s.candle_end||s.status==='WAIT')return {};
+ const br=obj(s.breadth),counts=[br.up??br.advances??br.advance,br.down??br.declines??br.decline,br.flat??br.unchanged];
+ const total=counts.every(n=>isNum(n)&&n>=0)?counts.reduce((sum,n)=>sum+Number(n),0):0;
+ const advancing=total>0?100*counts[0]/total:null,bias=s.metrics?.bias;
+ const regime=advancing===null?'Insufficient data':['LONG','BULLISH'].includes(bias)&&advancing>=60?'Broad uptrend':['SHORT','BEARISH'].includes(bias)&&advancing<=40?'Broad downtrend':'Mixed';
+ if(s.context)return isNum(s.context.advancing)||advancing===null?s.context:{...s.context,advancing,regime};
  const quotes=obj(model.indices);
  const move=k=>{
   const q=obj(quotes[k]);
@@ -1213,9 +1217,6 @@ function ownerQuoteContext(s){
   const v=move(key);if(v!==null)sectors.push({name,edge:v-nifty});
  }
  sectors.sort((a,b)=>b.edge-a.edge);
- const br=obj(s.breadth),total=Number(br.up)+Number(br.down)+Number(br.flat);
- const advancing=total>0?100*br.up/total:null,bias=s.metrics?.bias;
- const regime=advancing===null?'Insufficient data':['LONG','BULLISH'].includes(bias)&&advancing>=60?'Broad uptrend':['SHORT','BEARISH'].includes(bias)&&advancing<=40?'Broad downtrend':'Mixed';
  return {regime,advancing,vix_change:move('vix'),sectors};
 }
 
@@ -1272,6 +1273,49 @@ function ownerModelLines(p,c){
  return out;
 }
 
+function ownerTradeCosts(x){
+ const [entry,stop,target]=[x.enter??x.entry,x.stop,x.t1??x.target1].map(Number);
+ if(![entry,stop,target].every(Number.isFinite)||!(0<stop&&stop<entry&&entry<target))return {};
+ function ratio(n){
+  const buy=entry*(1+n*.0005)*(1+n*.001),sell=(1-n*.0005)*(1-n*.001);
+  return (target*sell-buy)/(buy-stop*sell);
+ }
+ const net=ratio(1);
+ return {net_rr:net,stress_rr:ratio(2),break_even:net>0?100/(1+net):null};
+}
+function ownerQualityLines(s,p,outcomes){
+ const info=obj(p.learning?.comparison),groups=Object.entries(obj(info.groups));
+ const out=[el('h3','Stricter BUY filter · paper test'),empty(info.stage||'Tracking starts with the next recorded BUY. Earlier trades have no filter result.')];
+ const grid=(headers,rows)=>{
+  const wrap=el('div',null,'scroll');wrap.style.maxHeight='23rem';
+  wrap.append(table(headers,rows,''));out.push(wrap);
+ };
+ const stocks=list(s.signals).filter(x=>x.side==='BUY');
+ const latest=outcomes.reduce((a,x)=>x.session>a?x.session:a,'');
+ const rows=stocks.length?stocks:outcomes.filter(x=>x.session===latest);
+ if(rows.length){
+  out.push(empty((stocks.length?'Current snapshot':'Latest outcomes · '+latest)+' · The filter keeps the first recorded decision for each stock and session. Earlier trades show illustrative costs only.'));
+  grid(['Stock','Paper filter','Reward / risk','At 2× costs','Break-even wins','Checks'],rows.map(x=>{
+   const q=obj(x.screen_v1),levels=q.version==='confirmation-1'?q:ownerTradeCosts(x);
+   const reasons=[list(q.missing).length?'Missing '+q.missing.join(', '):'',list(q.failed).length?'Failed '+q.failed.join(', '):''].filter(Boolean).join(' · ');
+   return [x.sym,q.decision||'Untracked',num(levels.net_rr,2),num(levels.stress_rr,2),
+    isNum(levels.break_even)?num(levels.break_even,1)+'%':isNum(levels.net_rr)&&levels.net_rr<=0?'T1 below costs':'—',
+    reasons||(q.decision==='Kept'?'Passed all checks':'—')];
+  }));
+ }
+ out.push(empty('Requires '+(isDelivery()?'positive 5- and 20-day returns':'completed 5, 15 and 30 minute bars closing above their opens')+', outperformance versus Nifty, positive CMF and OBV change, a breakout inside the ATR zone, at least 50% advancing and reward at least equal to risk at double costs. Incomplete signals stay visible. Live rules are unchanged.'),
+  empty('Reward and risk use the signal entry, first target and stop after estimated fees and slippage. Break-even assumes only those two exits. It does not predict the win rate.'));
+ if(groups.length){
+  grid(['Group','Tracked','Closed','Positive / closed','Mean net','At 2× costs','Worst','No fill','Ambiguous','Unresolved'],
+   groups.map(([name,r])=>[name,r.count,r.closed,r.closed?r.positive+' / '+r.closed+' ('+num(100*r.positive/r.closed,1)+'%)':'—',pct(r.avg),pct(r.stress),pct(r.worst),r.no_fill,r.ambiguous,r.count-r.closed-r.no_fill-r.ambiguous]));
+  out.push(empty('Compare Kept with Complete inputs. Each closed trade has equal weight. The stress test doubles fees and slippage on the same simulated exits. Unresolved trades, ambiguous bars and missed fills are reported separately.'));
+ }
+ if(list(info.blocks).length)grid(['Test','First signal','Last signal','Kept / complete exits','Complete net','Kept net','Complete at 2×','Kept at 2×'],
+  info.blocks.map(x=>[x.name,x.start,x.end,x.kept.closed+' / '+x.base.closed,pct(x.base.avg),pct(x.kept.avg),pct(x.base.stress),pct(x.kept.stress)]));
+ out.push(empty('Review requires two separate blocks of 20 signal dates. Each must show positive average net returns above the comparison group at both cost levels. The later test starts after validation exits. No automatic promotion.'));
+ return out;
+}
+
 function ownerResearchTables(s){
  const out=[],basket=obj(s.basket),r=obj(s.replay),x=obj(s.extras),b=obj(s.bse);
  const block=(label,headers,rows,info)=>{
@@ -1289,17 +1333,20 @@ function ownerResearchTables(s){
  if(!x.asof)return out;
  const o=obj(x.options);
  out.push(el('h3','Additional Upstox feeds'),empty(timestr(x.asof)+' · '+x.status+' · Read-only sample. Missing fields are unknown.'));
- if(x.books?.length)block('Depth and futures',['Venue','Symbol','Quote time','Price','From open %','Spread bp','Book imbalance','Open interest'],
-  x.books.map(y=>[y.exchange,y.symbol,timestr(y.at),money(y.price),pct(y.from_open),num(y.spread_bp,2),num(y.imbalance,3),num(y.oi)]),
-  'Displayed five-level bid minus ask quantity divided by their sum. Snapshot only. It cannot identify participants or executed order flow.');
+ if(x.books?.length)block('Depth and futures',['Venue','Symbol','Quote time','Price','From open %','Spread bp','Book imbalance','Bid qty','Ask qty','Test shares','Crossing cost bp','Open interest'],
+  x.books.map(y=>[y.exchange,y.symbol,timestr(y.at),money(y.price),pct(y.from_open),num(y.spread_bp,2),num(y.imbalance,3),num(y.bid_qty),num(y.ask_qty),num(y.test_qty),isNum(y.cross_bp)?num(y.cross_bp,2):y.test_qty?'Thin book':'—',num(y.oi)]),
+  'Imbalance is bid minus ask quantity divided by their sum. Crossing cost estimates a purchase and immediate sale near ₹20,000 using up to five displayed levels, in basis points of the midpoint before fees. Thin book means insufficient displayed volume. Quotes cannot identify participants or prove fills.');
  if(o.expiry)block('Nifty options',['Expiry','Call OI','Change','Put OI','Change','Put / call'],
   [[o.expiry,num(o.call),num(o.call_delta),num(o.put),num(o.put_delta),num(o.pcr,3)]],'Nearest listed expiry. Changes use previous open interest. No directional signal.');
+ if(o.nearest)block('Nifty options · nearest strike',['Side','Spot','Strike','IV','Delta','Gamma','Theta','Vega'],
+  ['call','put'].map(side=>{const a=o.nearest,g=obj(a[side]);return [side==='call'?'Call':'Put',num(a.spot,2),num(a.strike),num(g.iv,2),num(g.delta,4),num(g.gamma,4),num(g.theta,3),num(g.vega,3)]}),
+  'Upstox option sensitivities for '+o.expiry+'. The selected strike is closest to the reported spot. Missing values stay blank.');
  if(b.day)block('BSE · change from open',['Symbol','As of','Price','From open %','Volume'],
   list(b.leaders).filter(y=>isNum(y.from_open)).map(y=>[y.symbol,timestr(y.at),money(y.price),pct(y.from_open),num(y.volume)]),
   b.received+' / '+b.universe+' matched by ISIN on '+b.day+'. Ranked by price change since the BSE open. No ranking when all returns match. Partial coverage can bias rankings.');
- if(x.accounts?.length)block('Consolidated accounts and ratios',['Stock','P/E','P/B','ROE %','ROCE %','Year to','Sales growth %','Profit ₹ cr','Operating cash ₹ cr','Cash / profit','Liabilities / assets %'],
-  x.accounts.map(y=>[y.symbol,num(y['P/E'],2),num(y['P/B'],2),num(y.ROE,2),num(y.ROCE,2),y.period||'—',pct(y.growth),num(y.profit,2),num(y.cfo,2),num(y.conversion,2),pct(y.liabilities_pct)]),
-  'Up to eight signals and liquid names. Latest ratios and latest common annual period across statements. Historical tests exclude these figures.');
+ if(x.accounts?.length)block('Consolidated accounts and ratios',['Stock','P/E','P/B','ROE %','ROCE %','Year to','Sales growth %','Profit ₹ cr','Profit growth %','Net margin %','Operating cash ₹ cr','Cash less profit ₹ cr','Cash / profit','Liabilities / assets %'],
+  x.accounts.map(y=>[y.symbol,num(y['P/E'],2),num(y['P/B'],2),num(y.ROE,2),num(y.ROCE,2),y.period||'—',pct(y.growth),num(y.profit,2),pct(y.profit_growth),pct(y.margin),num(y.cfo,2),num(y.cash_gap,2),num(y.conversion,2),pct(y.liabilities_pct)]),
+  'Up to eight signals and liquid names. Latest ratios and common annual reporting period. Growth compares with the prior year when its value was positive. Negative cash less profit means operating cash trailed earnings. Historical tests exclude these figures.');
  return out;
 }
 
@@ -1331,11 +1378,11 @@ function ownerResearch(d,c){
  }
  const p=obj(s.paper_summary), outcomes=list(d.outcomes);
  const paper=el('div',null,'scroll');
- paper.replaceChildren(table(['Stock','Session','First event','Fill','Exit','Costs','Net / share','Net %','Event bar (IST)'],
-  outcomes.map(x=>{const y=obj(x.paper);return [x.sym,x.session??d.outcome_date,y.first??y.state??'Unmeasured',money(y.fill),money(y.exit),money(y.fees),money(y.net),pct(y.pct),y.ended?timestr(y.ended):'—']}),
+ paper.replaceChildren(table(['Stock','Session','Paper filter','First event','Fill','Exit','Fees','Net / share','Net %','Event bar (IST)'],
+  outcomes.map(x=>{const y=obj(x.paper);return [x.sym,x.session??d.outcome_date,x.screen_v1?.decision||'Untracked',y.first??y.state??'Unmeasured',money(y.fill),money(y.exit),money(y.fees),money(y.net),pct(y.pct),y.ended?timestr(y.ended):'—']}),
   'Waiting for private outcomes.'));
  const lines=[el('h3',(isDelivery()?'Delivery':'Intraday')+' paper trades'),empty('Assumes one share at the next full bar open, 0.05% slippage and 0.10% fees each way. Exit at stop, first target or time limit. Ambiguous bars are unmeasured. Hit rates measure price moves separately.'),
-  el('p',isNum(p.closed)?p.closed+' of '+p.count+' closed · Mean net return '+pct(p.avg):'Awaiting paper results.'),paper,
+  el('p',isNum(p.closed)?p.closed+' of '+p.count+' closed · Mean net return '+pct(p.avg):'Awaiting paper results.'),paper,...ownerQualityLines(s,p,outcomes),
   el('h3','Rule review'),empty([p.rule,p.stage||'Collecting evidence','No automatic rule changes'].filter(Boolean).join(' · '))];
  for(const key of ['validation','forward']){
   const r=p[key];if(r)lines.push(el('p',key+' · '+r.start+' to '+r.end+' · baseline '+pct(r.base)+' · proposal '+pct(r.candidate)+' · '+r.kept+'/'+r.total+' retained'));
