@@ -6,9 +6,10 @@ import json
 import os
 import re
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener
-from urllib.error import HTTPError, URLError
-from upstox_data import FeedError, NoRedirect, ROOT, MASTER, download
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from upstox_data import FeedError, ROOT, MASTER, download
 
 ORIGIN = "https://scan-k7m4q9.pages.dev"
 
@@ -25,27 +26,31 @@ class OwnerJob:
         if path not in ("read","result"):
             raise ValueError("Unknown owner job route")
         data=json.dumps(payload,separators=(",",":"),allow_nan=False).encode()
-        request=Request(ORIGIN+"/_publish/upstox/"+path,data=data,headers={
-            "Authorization":"Bearer "+self._proof,"Content-Type":"application/json","Accept":"application/json"},
-            method="POST")
         try:
-            with build_opener(NoRedirect()).open(request,timeout=22) as response:
-                if response.status!=expect:
-                    raise FeedError("Owner-only feed bridge returned an unexpected status.")
-                if expect==204:
-                    return None
-                buf=response.read(4_000_001)
-                if len(buf)>4_000_000:
-                    raise FeedError("Upstox response exceeded the allowed size.")
-                return json.loads(buf)
-        except HTTPError as exc:
-            if exc.code in (401,403):
-                raise FeedError("Feed bridge or Upstox rejected the token.") from None
-            if exc.code==429:
-                raise FeedError("Upstox rate limit reached; no Yahoo fallback.") from None
-            raise FeedError(f"Owner-only feed bridge returned HTTP {exc.code}.") from None
-        except (TimeoutError,URLError,OSError,ValueError):
-            raise FeedError("Owner-only feed bridge unavailable.") from None
+            with TemporaryDirectory(prefix="daily-scan-owner-job-") as folder:
+                cfg, out=Path(folder)/"auth",Path(folder)/"reply"
+                cfg.write_text('header = "Authorization: Bearer '+self._proof+'"\n',encoding="ascii")
+                command=["curl","-q","-K",str(cfg),"--proto","=https","--silent","--max-time","30",
+                    "--max-filesize","4000000","--output",str(out),"--write-out","%{http_code}",
+                    "--request","POST","--header","Content-Type: application/json",
+                    "--data-binary","@-",ORIGIN+"/_publish/upstox/"+path]
+                response=subprocess.run(command,input=data,capture_output=True,check=False)
+                if response.returncode or not re.fullmatch(rb"\d{3}",response.stdout):
+                    raise FeedError(f"Owner-only transport failure on {path} (curl {response.returncode}).")
+                status=int(response.stdout)
+                buf=out.read_bytes() if out.exists() else b""
+                if status!=expect:
+                    label="portal authorization" if buf==b"Forbidden." else "remote response"
+                    if status==429:
+                        raise FeedError("Upstox rate limit reached; no Yahoo fallback.")
+                    if status==401:
+                        raise FeedError(f"Feed bridge or Upstox rejected the token on {path} (HTTP 401).")
+                    if status==403:
+                        raise FeedError(f"Owner-only bridge denied {path}: {label} (HTTP 403).")
+                    raise FeedError(f"Owner-only bridge {path} returned HTTP {status}.")
+                return None if expect==204 else json.loads(buf)
+        except (TimeoutError,OSError,ValueError):
+            raise FeedError(f"Owner-only feed bridge could not complete {path}.") from None
 
     def read(self,url,token=None):
         if url==MASTER:
