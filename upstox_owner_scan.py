@@ -1,0 +1,212 @@
+"""Owner-only Upstox NSE research scanner. No orders, Yahoo calls, or site publishing."""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from getpass import getpass
+import json
+from pathlib import Path
+import os
+from tempfile import NamedTemporaryFile
+
+import pandas as pd
+import delivery_screener as delivery
+import nse_live_screener as intra
+from session_calendar import session_status
+from upstox_data import Client, FeedError
+
+COLUMNS = ["open", "high", "low", "close", "volume"]
+NIFTY = "NSE_INDEX|Nifty 50"
+SOURCE = "Upstox V3 OHLCV"
+ROOT = Path(__file__).resolve().parent
+
+
+def frame(rows):
+    return pd.DataFrame([r[1:] for r in rows], columns=COLUMNS,
+        index=pd.to_datetime([r[0] for r in rows], utc=True).tz_convert(intra.IST))
+
+
+def batch(names, fetch):
+    def read(sym):
+        try:
+            return sym, fetch(sym)
+        except FeedError as exc:
+            if ("token" in str(exc) or "rate limit" in str(exc)
+                    or "budget" in str(exc)):
+                raise
+            return sym, None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return {sym: bars for sym, bars in pool.map(read, names)
+                if bars is not None and not bars.empty}
+
+
+def wait(mode, now, reason, **metrics):
+    return {"mode": mode, "time_ist": now.isoformat(), "status": "WAIT",
+            "data_source": SOURCE, "signals": [], "watches": [], "lookup": [],
+            "metrics": {"reason": reason, **metrics}}
+
+
+def intraday_pass(feed, universe, keys, now, holidays, *, clock=None):
+    day = now.date()
+    open_day, reason = session_status(day, holidays)
+    if not open_day:
+        return wait("intraday", now, reason)
+    if not intra.FIRST_SIGNAL <= now.floor("min").time() <= intra.LAST_ENTRY:
+        return wait("intraday", now, "Outside the 09:20–14:30 IST entry window.")
+    early = now.time() < intra.ORB_FIRST_SIGNAL
+    universe = universe[:intra.EARLY_SHORTLIST if early else 300]
+    allowed = [s for s in universe if s in keys]
+    expected_end = now.floor("5min")
+    if len(allowed) < len(universe) * intra.MIN_DATA_COVERAGE or not allowed:
+        return wait("intraday", now, "Upstox instrument coverage is too low.", universe=len(universe), received=0)
+
+    def fetch(key):
+        today = frame(feed.candles(key, "minutes", 5))
+        completed = intra.completed_session(today, expected_end)
+        if intra.has_session_gaps(completed) or completed.index[-1] + intra.CANDLE != expected_end:
+            return None
+        history = frame(feed.candles(key, "minutes", 5, day - timedelta(days=29), day - timedelta(days=1)))
+        history = history.loc[history.index.date < day]
+        if history.empty:
+            return None
+        return pd.concat([history, completed]).sort_index()
+
+    benchmark = fetch(NIFTY)
+    if benchmark is None:
+        return wait("intraday", now, "No fresh, complete Nifty 50 candles for this 5-minute boundary.", universe=len(universe), received=0)
+    if not early and expected_end.time() < intra.ORB_FIRST_SIGNAL:
+        return wait("intraday", now, "Waiting for opening-range confirmation.")
+    data = batch(allowed, lambda symbol: fetch(keys[symbol]))
+    for sym, raw in list(data.items()):
+        pv = raw[["volume"]].copy()
+        pv["day"] = raw.index.date
+        if intra.rel_volume(pv, day, (expected_end - intra.CANDLE).time()) is None:
+            del data[sym]
+    metrics = {"universe": len(universe), "received": len(data), "missing": len(universe)-len(data)}
+    if len(data) < len(universe) * intra.MIN_DATA_COVERAGE:
+        return wait("intraday", now, "Too few fresh matched candles with a usable volume baseline.", **metrics)
+
+    if clock is not None and clock().floor("5min") != expected_end:
+        return wait("intraday", clock(), "The scan missed its 5-minute window; no stale signal published.", **metrics)
+    bias = intra.market_bias(benchmark, expected_end, None)
+    if bias == "UNKNOWN":
+        return wait("intraday", now, "Nifty market bias could not be verified.", **metrics)
+    results = []
+    if bias == "LONG":
+        for sym, raw in data.items():
+            if row := intra.evaluate(sym, raw, expected_end, {"BUY"}):
+                if row.get("side") == "BUY":
+                    results.append(row)
+    results.sort(key=lambda row: (-row["score"], row["sym"]))
+    return {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
+            "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": results[:10],
+            "watches": [], "lookup": [], "metrics": {**metrics, "bias": bias, "buy_count": len(results)}}
+
+
+def delivery_pass(feed, members, keys, now, holidays):
+    day = delivery.latest_session(now, holidays)
+    open_day, reason = session_status(day, holidays)
+    if not open_day:
+        return wait("delivery", now, reason)
+    universe = sorted(sym for sym,row in members.items() if row["series"] == "EQ")
+    allowed = [s for s in universe if s in keys]
+    if not allowed or len(allowed) < len(universe)*delivery.MIN_COVERAGE:
+        return wait("delivery", now, "Upstox instrument coverage is too low.", universe=len(universe), received=0)
+
+    def fetch(key):
+        return frame(feed.candles(key, "days", 1, day - timedelta(days=540), day))
+    benchmark = fetch(NIFTY)
+    frames = batch(allowed, lambda sym: fetch(keys[sym]))
+    amounts = {}
+    for sym, raw in frames.items():
+        v = delivery.preceding_turnover(delivery.validate(raw, day), day, holidays)
+        if v is not None:
+            amounts[sym] = v
+    shortlist = sorted((s for s,v in amounts.items() if v >= delivery.MIN_TURNOVER),
+                       key=lambda s: (-amounts[s],s))
+    names = {sym: row["name"] for sym,row in members.items()}
+    result = delivery.scan(universe, shortlist, frames, benchmark, day, holidays, now,
+                          liquidity_received=len(amounts), source="Nifty 500 EQ",
+                          turnover_by_symbol=amounts, company_names=names)
+    result["data_source"] = SOURCE
+    result["metrics"]["reason"] = result["metrics"]["reason"].replace("Yahoo delivered", "Upstox delivered")
+    if len(members)==500:
+        delivery.add_nifty500_lookup_entries(result,members)
+    return result
+
+
+def write_private(path, result):
+    path = Path(path)
+    parent = path.parent
+    if not path.is_absolute() or not parent.is_dir() or path.is_symlink():
+        raise ValueError("Use an absolute output filename in an existing private directory.")
+    root = ROOT.resolve()
+    dest = path.resolve()
+    if dest == root or root in dest.parents:
+        raise ValueError("Output must be outside the repository, never in a Git or Pages tree.")
+    for directory in (dest.parent,*dest.parent.parents):
+        marker = directory/".git"
+        if marker.is_file() or (marker/"HEAD").is_file():
+            raise ValueError("Output cannot be saved under a Git checkout.")
+    blob = json.dumps(result, default=lambda value: value.item() if hasattr(value,"item") else value.isoformat(),
+                      separators=(",", ":"), allow_nan=False)
+    temp = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=dest.parent, delete=False) as out:
+            temp = Path(out.name)
+            out.write(blob)
+            out.flush()
+        temp.replace(dest)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("mode", choices=["intraday","delivery"])
+    p.add_argument("--out", type=Path, required=True, help="Absolute JSON output path outside every Git checkout")
+    p.add_argument("--symbols", help="Optional pilot-only comma-delimited NSE symbols")
+    p.add_argument("--cloud-owner", action="store_true", help="Use the encrypted owner-only Cloudflare bridge")
+    a = p.parse_args()
+    now=pd.Timestamp.now(tz=intra.IST)
+    holidays=json.loads((ROOT/"exchange_holidays.json").read_text())
+    requested=sorted({x.strip().upper() for x in (a.symbols or "").split(",") if x.strip()})
+    if len(requested)>500:
+        p.error("Supply at most 500 symbols")
+    job=None
+    try:
+        if a.cloud_owner:
+            from upstox_owner_job import OwnerJob
+            job=OwnerJob()
+            feed=Client("owner-bridge-placeholder-unused",reader=job.read)
+        else:
+            token=os.getenv("UPSTOX_ANALYTICS_TOKEN") or getpass("Upstox Analytics Token (hidden): ").strip()
+            feed=Client(token)
+        keys=feed.instruments()
+        if a.mode=="intraday":
+            universe=requested or intra.opening_fallback_symbols()
+            result=intraday_pass(feed,universe,keys,now,holidays,clock=lambda: pd.Timestamp.now(tz=intra.IST))
+        else:
+            members={x:{"name":x,"series":"EQ"} for x in requested} if requested else delivery.fetch_nifty500()
+            result=delivery_pass(feed,members,keys,now,holidays)
+    except (FeedError,OSError,ValueError) as exc:
+        # Do not log raw prices or upstream response bodies from an authenticated request.
+        result=wait(a.mode,now,str(exc) if isinstance(exc,FeedError) else "Upstox or the index roster is unavailable.")
+    write_private(a.out,result)
+    if a.cloud_owner:
+        if job is None:
+            print("Owner-only cloud bridge is not configured.")
+            return 3
+        try:
+            job.publish(result)
+        except FeedError as exc:
+            print(exc)
+            return 3
+    print("Owner-only",a.mode,result["status"],result["metrics"].get("received",0),"evaluated")
+    return 0 if result["status"]!="WAIT" else 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
