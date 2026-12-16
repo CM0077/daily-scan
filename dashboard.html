@@ -477,7 +477,7 @@ function clock(){const v=session(),s=$('session');
   plain('countdown','Delivery · Daily close only. Positions can span multiple sessions.');
   return;
  }
- s.textContent=v.label;s.className='badge '+(v.open?'good':'neutral');plain('clock',v.p.day+'/'+v.p.month+'/'+v.p.year+' · '+v.p.hour+':'+v.p.minute+' IST');const next=300-(v.m%5)*60-Number(v.p.second);plain('countdown',v.entries?'Next 5-minute candle boundary: '+Math.floor(next/60)+':'+String(next%60).padStart(2,'0')+' · Actual scan can run later.':'Intraday · Entry window 09:20–14:30 IST.')}
+ s.textContent=v.label;s.className='badge '+(v.open?'good':'neutral');plain('clock',v.p.day+'/'+v.p.month+'/'+v.p.year+' · '+v.p.hour+':'+v.p.minute+' IST');const next=300-(v.m%5)*60-Number(v.p.second);plain('countdown',v.entries&&v.m===870?'Final entry candle · Tracking follows.':v.entries?'Next 5-minute candle boundary: '+Math.floor(next/60)+':'+String(next%60).padStart(2,'0')+' · Actual scan can run later.':'Intraday · Entry window 09:20–14:30 IST.')}
 const colorFor=status=>['BUY','TARGET1','TARGET2','REPORT_READY','START'].includes(status)?'good':['SELL','STOP','ERROR','DO_NOT_BUY'].includes(status)?'bad':['WAIT','WATCH','DATA_WARNING'].includes(status)?'wait':'neutral';
 const norm=x=>String(x||'').trim().toUpperCase().replace(/[\s-]+/g,'_');
 function decisionBadge(status){
@@ -660,6 +660,16 @@ const eventAliases={SYSTEM_ONLINE:'START',TARGET_1:'TARGET1',TARGET_2:'TARGET2'}
 const eventTitles={START:'System online',BUY:'BUY signal',WATCH:'Watchlist candidate',DO_NOT_BUY:'No qualifying BUY',TARGET1:'Target 1 reached',TARGET2:'Target 2 reached',STOP:'Stop loss reached',DATA_WARNING:'Data warning',ERROR:'Scanner error',REPORT_READY:'Report ready'};
 function events(d,strategy=mode){return list(d.events??d.alert_events).map(e=>({...e,strategy,key:eventAliases[norm(e.type??e.kind)]??norm(e.type??e.kind),at:e.time_ist??e.time,message:e.message??e.body})).filter(e=>e.id&&e.at).sort((a,b)=>timestamp(b.at)-timestamp(a.at))}
 function eventRows(data){return data.length?data.map(e=>{const n=el('div',null,'rowline');n.append(b(eventTitles[e.key]||e.key||'Event',colorFor(e.key)),el('span',(e.title||e.symbol||'')+(e.message?' · '+e.message:'')),el('small',' · '+timestr(e.at)));return n}):[empty('No events have been published.')]}
+function notificationEvents(strategy){
+ const d=currentModel(strategy),c=scans(d,strategy);
+ return events(d,strategy).filter(e=>{
+  if(!['BUY','DO_NOT_BUY','WATCH'].includes(e.key))return true;
+  if(!c.live||timestamp(e.at)<timestamp(c.snap.candle_end))return false;
+  if(e.key==='WATCH')return list(c.snap.watches).some(w=>!e.symbol||e.symbol===(w.symbol??w.sym));
+  if(e.key==='DO_NOT_BUY')return c.decision==='DO NOT BUY';
+  return c.decision==='BUY'&&list(c.snap.signals).some(s=>s.side==='BUY'&&(!e.symbol||e.symbol===s.sym));
+ });
+}
 const seen=new Set((()=>{try{return list(JSON.parse(cache.get('nse-alert-seen')||'[]'))}catch{return []}})());
 const canNotify=()=>('Notification' in window)&&window.isSecureContext;
 function notice(){const supported=canNotify();$('notify').disabled=!supported||Notification.permission==='denied';const active=supported&&Notification.permission==='granted'&&cache.get('nse-browser-alerts')==='on';$('notify').textContent=(active?'Turn off':'Enable')+' browser alerts';plain('notificationState',!supported?'This browser or page does not support secure desktop notifications. Scanner events are still visible in the dashboard.':Notification.permission==='denied'?'Browser permission is blocked. Update the site permission in your browser to enable alerts.':active?'Browser alerts are enabled on this device.':'Browser alerts are off on this device.')}
@@ -673,15 +683,21 @@ const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h
   const reason=failed?'Refresh failed.':!expected?'Calendar not verified.':!ready?(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.'):status==='WATCH'?'Near breakout. No confirmed BUY.':'Completed daily scan.';
   return {snap,m,h,local,ready,live:ready,decision,candles,expected,evaluated,lastBar,reason};
  }
- const ownerFresh=!ownerView()||(!snap.replay&&!pastOwnerDeadline(snap,local)&&status!=='WAIT'&&
-  snap.mode==='intraday'&&snap.data_source==='Upstox V3 OHLCV'&&candles>=0&&candles<5&&
-  timestamp(snap.time_ist)>=timestamp(snap.candle_end)&&snapshotAge>=0&&m.received>0&&
-  (status!=='BUY'||list(snap.signals).some(x=>x.side==='BUY'&&x.sym)));
- const ready=!failed&&local.entries&&ownerFresh&&validAge(snapshotAge,15)&&validAge(candles,25)&&String(snap.time_ist||'').startsWith(local.day);
- const opening=local.m<575;
- const phaseOk=opening?(m.phase==='EARLY'&&validAge(candles,5)):m.phase!=='EARLY';
- const live=ready&&phaseOk&&['BUY','DO_NOT_BUY'].includes(status), decision=live?(status==='BUY'?'BUY':'DO NOT BUY'):'WAIT';
- const reason=failed?'Refresh failed.':!local.entries?'Outside the 09:20–14:30 entry window.':ownerView()&&!ownerFresh&&status!=='WAIT'?'Waiting for a verified scan of the latest completed candle.':!live?(m.reason||(opening?'Waiting for a fresh 09:20 or later candle.':'Waiting for a confirmed opening-range scan.')):opening?'Early momentum · completed 5-minute candle.':'Confirmed-phase scan · completed 5-minute candle.';
+ const owner=ownerView(),opening=local.m<575;
+ const bar=timestamp(snap.candle_end),published=timestamp(snap.time_ist);
+ const latest=bar===Math.floor(Date.now()/300000)*300000&&published>=bar&&snapshotAge>=0;
+ const receipt=owner?ownerSlot(local):null;
+ const overdue=receipt?.missing&&receipt.due===Math.floor(local.m/5)*5;
+ const sourceOk=!owner||(snap.mode==='intraday'&&snap.data_source==='Upstox V3 OHLCV');
+ const phaseOk=m.phase===(opening?'EARLY':'OPENING_RANGE');
+ const validResult=status==='DO_NOT_BUY'||(status==='BUY'&&list(snap.signals).some(x=>x.side==='BUY'&&x.sym));
+ const ready=!failed&&local.entries&&latest&&!overdue&&sourceOk&&!historicalScan(snap)&&
+  phaseOk&&m.received>0&&validResult&&dateKey(snap.time_ist)===local.day;
+ const live=ready,decision=live?(status==='BUY'?'BUY':'DO NOT BUY'):'WAIT';
+ const reason=failed?'Refresh failed.':!local.entries?'Outside the 09:20–14:30 entry window.':
+  overdue?'No on-time confirmation for this candle. Waiting for the next scan.':
+  !live?(status==='WAIT'&&m.reason?m.reason:'Waiting for a verified scan of the latest completed candle.'):
+  (opening?'Early momentum':'Confirmed phase')+(owner?' · Completed 5-minute candle.':' · Yahoo data may be delayed.');
  return {snap,m,h,local,ready,live,decision,candles,reason};
 };
 const ranked=c=>list(c.snap.signals).filter(x=>x.side==='BUY').map(x=>signalRow(x,x.time_ist??c.snap.time_ist,c.evaluated)).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
@@ -1127,12 +1143,11 @@ if(typeof ResizeObserver==='function'){
  for(const element of [$('dashboard'),$('marketImpact'),document.querySelector('body>header'),document.querySelector('.navwrap')])if(element)observer.observe(element);
 }
 
-let overviewDay='',ownerMinute='';
-function ownerTimeChanged(){
- if(!ownerView())return false;
+let overviewDay='',dashboardMinute='';
+function dashboardTimeChanged(){
  const v=session(),key=v.day+'-'+v.m;
- if(ownerMinute===key)return false;
- ownerMinute=key;
+ if(dashboardMinute===key)return false;
+ dashboardMinute=key;
  return true;
 }
 // Used exclusively by the private Upstox owner rendering of this template.
@@ -1181,13 +1196,14 @@ function ownerHealth(){
   $('dashboardHealth').after(line);
  }
  const attempt=v.entries&&s.status==='WAIT'&&String(s.time_ist||'').slice(0,10)===v.day?String(s.time_ist).slice(11,16):'';
- const late=Boolean(attempt)||(due!==null&&(missing||failed||pastOwnerDeadline(s,v)||s.status==='WAIT'));
+ const priorMissing=missing&&due<Math.floor(v.m/5)*5;
+ const late=Boolean(attempt)||(due!==null&&((missing&&!priorMissing)||failed||pastOwnerDeadline(s,v)||s.status==='WAIT'));
  const opening=slots['560']||(v.holiday||['Saturday','Sunday'].includes(v.p.weekday)?'market closed':v.m<563?'pending':'unverified');
  const minutes=Number.isFinite(age(s.candle_end))?Math.floor(age(s.candle_end)):null;
  const counts=Object.values(slots).filter(x=>x==='ok').length;
  const hhmm=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0');
  const alert=failed?'WAIT · Refresh failed. Last scan may be out of date.':attempt?'WAIT · '+attempt+' IST · '+(s.metrics?.reason||'Incomplete scan'):late?'WAIT · '+hhmm(due)+(missing?' receipt '+(slots[String(due)]||'unverified'):' overdue or incomplete')+' · '+(minutes===null?'No verified candle':minutes+' min since candle'):'';
- const note=[alert,'09:20 IST '+opening,a.days?counts+'/63 acknowledged on time':'Receipt tracking starts with the upgraded scanner',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
+ const note=[alert,priorMissing?'Earlier '+hhmm(due)+' receipt '+(slots[String(due)]||'unverified'):'','09:20 IST '+opening,a.days?counts+'/63 acknowledged on time':'Receipt tracking starts with the upgraded scanner',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
  if(line.textContent!==note)line.textContent=note;
  line.style.color=(failed||late)?'var(--red)':'var(--muted)';
  const warningId='owner-late-'+v.day+'-'+(attempt||due);
@@ -1437,7 +1453,7 @@ function ownerResearch(d,c){
 
 function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);ownerResearch(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
- const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
+ const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...notificationEvents('intraday'),...notificationEvents('delivery')]);}
 const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';
 const local=['127.0.0.1','localhost','::1','[::1]'].includes(location.hostname);
 const DASHBOARD_REFRESH_MS=15000;
@@ -1446,6 +1462,7 @@ const refreshClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour
 const INTRADAY_CYCLE_SECONDS=300;
 function scanCycle(local,delivery){
  if(delivery)return {show:false,label:'Delivery scans after market close',value:0};
+ if(local.entries&&local.m===870)return {show:false,label:'Final entry candle',value:0};
  if(!local.open||local.m>=870)return {show:false,label:local.m>=870&&local.open?'Intraday entry window ended':'Intraday scan countdown paused',value:0};
  const elapsed=(local.m%5)*60+Number(local.p.second);
  const left=INTRADAY_CYCLE_SECONDS-elapsed;
@@ -1472,7 +1489,7 @@ function armRefresh(){
  clearTimeout(refreshTimeout);
  if(!document.hidden&&!loading)refreshTimeout=setTimeout(()=>{if(!document.hidden)refresh()},Math.max(0,nextRefreshAt-Date.now()));
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ownerTimeChanged())render();clearExpiredBuyMarks();drawRefresh();armRefresh()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&dashboardTimeChanged())render();clearExpiredBuyMarks();drawRefresh();armRefresh()});
 async function refresh(){if(loading)return;clearTimeout(refreshTimeout);loading=true;nextRefreshAt=Date.now()+DASHBOARD_REFRESH_MS;drawRefresh();
  const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];
  let result=null;try{for(const endpoint of endpoints){try{const sep=endpoint.includes('?')?'&':'?';const response=await fetch(endpoint+sep+'_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(8000):undefined});if(!response.ok)continue;const data=obj(await response.json());if(Object.keys(data).length){result=data;break}}catch{/* Try the next source */}}
@@ -1490,7 +1507,7 @@ $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentMo
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
 for(const id of ['historyFilter','historyDate','historySide'])$(id).addEventListener('input',()=>{outcomePage=0;drawHistory(currentModel())});
- render();setInterval(()=>{if(overviewDate(session())!==overviewDay||ownerTimeChanged())render();else clock();ownerHealth();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
+ render();setInterval(()=>{if(overviewDate(session())!==overviewDay||dashboardTimeChanged())render();else clock();ownerHealth();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
 </script>
 </body>
 </html>

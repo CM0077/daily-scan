@@ -57,7 +57,7 @@ test('fresh opening appears and expires on the next candle',()=>{
 });
 test('regular intraday cannot show a stale BUY while the next scan is loading',()=>{
  const r={...intra,candle_end:time('10:00'),time_ist:time('10:01'),metrics:{phase:'OPENING_RANGE',received:270}};
- assert.equal(run(r,{at:'10:03'}).scan.live,true);
+ assert.equal(run(r,{at:'10:03',slots:{600:'ok'}}).scan.live,true);
  assert.equal(run(r,{at:'10:05'}).scan.live,false);
  assert.equal(run(r,{at:'10:00'}).scan.live,false);
 });
@@ -71,4 +71,44 @@ test('receipt status is distinct from fresh price data',()=>{
 });
 test('CHOICEIN owner destination is the stock page',()=>{
  assert.equal(run(daily).link.url,'https://groww.in/stocks/choice-international-ltd');
+});
+
+test('a late, missing or failed current receipt cannot contradict the WAIT banner',()=>{
+ for(const status of [undefined,'WAIT','late','publish error']){
+  const r=run(intra,{at:'09:23',slots:{560:status}});
+  assert.equal(r.scan.decision,'WAIT');
+  assert.equal(r.scan.ready,false);
+ }
+ assert.equal(run(intra,{at:'09:23',slots:{560:'ok'}}).scan.decision,'BUY');
+ const next={...intra,candle_end:time('09:25'),time_ist:time('09:26')};
+ assert.equal(run(next,{at:'09:26',slots:{560:'late'}}).scan.decision,'BUY');
+});
+test('both dashboards reject expired bars, wrong phases and replayed or incomplete snapshots',()=>{
+ for(const owner of [true,false]){
+  assert.equal(run(intra,{at:'09:22',owner}).scan.live,true);
+  assert.equal(run(intra,{at:'09:25',owner}).scan.decision,'WAIT');
+  for(const extra of [{replay:true},{signals:[]},{candle_end:time('09:19')},
+      {time_ist:time('09:19')},{time_ist:time('09:23')},{metrics:{phase:'EARLY',received:0}}]){
+   assert.equal(run({...intra,...extra},{at:'09:22',owner}).scan.live,false);
+  }
+  const r={...intra,candle_end:time('10:00'),time_ist:time('10:01'),metrics:{phase:'OPENING_RANGE',received:270}};
+  assert.equal(run(r,{at:'10:02',owner}).scan.live,true);
+  assert.equal(run(r,{at:'10:06',owner}).scan.live,false);
+  assert.equal(run({...r,metrics:{phase:'EARLY',received:60}},{at:'10:02',owner}).scan.live,false);
+ }
+});
+test('browser alerts exclude old or unverified BUY signals and preserve warnings',()=>{
+ const filter = new Function('currentModel','scans','events','timestamp','list',
+    section('function notificationEvents(', 'const seen=new Set((()=>')+
+    'return notificationEvents("intraday").map(e=>e.id);');
+ const received=[
+  {key:'BUY',at:time('09:21'),id:1,symbol:'TEST'},
+  {key:'BUY',at:time('09:19'),id:2,symbol:'TEST'},
+  {key:'BUY',at:time('09:21'),id:3,symbol:'OTHER'},
+  {key:'DATA_WARNING',at:time('09:21'),id:4},
+ ];
+ const alerts=scan=>filter(()=>({}),()=>scan,()=>received,Date.parse,x=>x||[]);
+ assert.deepEqual(alerts(run(intra,{at:'09:22'}).scan),[1,4]);
+ assert.deepEqual(alerts(run(intra,{at:'09:23',slots:{560:'late'}}).scan),[4]);
+ assert.deepEqual(alerts(run(intra,{at:'09:25',owner:false}).scan),[4]);
 });

@@ -22,6 +22,8 @@ jobs:
 
       - run: python dashboard.py --export
       - run: test -s site/index.html && test -s site/snapshot.json
+      - name: Test both dashboards and backup decisions
+        run: node --test ops/test-upstox-dashboard.mjs ops/opening-backup/worker.test.mjs
       - name: Validate dashboard JavaScript
         run: |
           python -c "from dashboard import PAGE; from pathlib import Path; Path('/tmp/dashboard.js').write_text(PAGE.split('<script>')[1].split('</script>')[0])"

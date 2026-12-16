@@ -38,3 +38,29 @@ jobs:
                    'PUT', 'index.html', page.encode('utf-8'))
           print('Published the protected dashboard layout. Scanner state and reports are unchanged.')
           PY
+      - name: Read back shared report inventory and opening cache dates
+        env:
+          DAILY_SCAN_PRIVATE_ORIGIN: https://scan-k7m4q9.pages.dev
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, re, sys
+          from datetime import date
+          sys.path.insert(0, 'share-key')
+          from publish_private import transfer
+          raw = transfer(os.environ['DAILY_SCAN_PRIVATE_ORIGIN'], os.environ['DAILY_SCAN_PUBLISH_TOKEN'],
+                         'GET', 'runtime/state.json')
+          state = json.loads(raw)
+          if state.get('schema') != 1:
+              sys.exit('Unrecognized shared scanner state.')
+          for prefix in ('signals_report', 'delivery_report'):
+              dates = [m[1] for name in state.get('reports', [])
+                       if (m := re.fullmatch(prefix + r'_(\d{4}-\d\d-\d\d)\.pdf', name))]
+              print(prefix, 'latest private receipt', max(dates, default='missing'))
+          cache = state['files'].get('session_shortlist.json')
+          if cache:
+              day = date.fromisoformat(json.loads(base64.b64decode(cache))['date'])
+              print('Shared opening shortlist date', day)
+          else:
+              print('::warning::No shared opening cache. The opening shortlist will use the fallback.')
+          PY
