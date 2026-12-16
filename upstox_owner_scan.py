@@ -19,6 +19,7 @@ from upstox_data import Client, FeedError
 
 COLUMNS = ["open", "high", "low", "close", "volume"]
 NIFTY = "NSE_INDEX|Nifty 50"
+INDICES = {"bank": "NSE_INDEX|Nifty Bank", "vix": "NSE_INDEX|India VIX"}
 SOURCE = "Upstox V3 OHLCV"
 ROOT = Path(__file__).resolve().parent
 
@@ -40,6 +41,38 @@ def batch(names, fetch):
     with ThreadPoolExecutor(max_workers=4) as pool:
         return {sym: bars for sym, bars in pool.map(read, names)
                 if bars is not None and not bars.empty}
+
+
+def index_quote(raw, day, *, candle=False):
+    if raw is None or raw.empty:
+        return None
+    sample=raw[raw.index.date<=day]
+    if sample.empty:
+        return None
+    last=sample.iloc[-1]
+    last_time=sample.index[-1]
+    earlier=sample[sample.index.date<last_time.date()]
+    if earlier.empty:
+        return None
+    base=float(earlier.close.iloc[-1])
+    if base<=0:
+        return None
+    t=last_time+intra.CANDLE if candle else delivery.session_stamp(last_time.date())
+    return {"price":float(last.close),"session_change":100*(float(last.close)/base-1),
+            "time":t.isoformat(),"delayed":last_time.date()!=day}
+
+
+def report_status(result, history, out, mode):
+    """Attach isolated Upstox history and outcomes; no Yahoo files are read."""
+    if result.get("private_pdf"):
+        return result
+    if mode=="delivery" and result["status"]!="WAIT":
+        from upstox_owner_report import pdf
+        rows=[{"sym":x["sym"],"time":str(x.get("signal_time") or result["time_ist"])[11:19],
+               "entry":x.get("enter"),"peak":None,"end_price":None,"score":x.get("score")}
+              for x in result.get("signals",[])]
+        result["private_pdf"]=pdf("delivery",result["session"],rows)
+    return result
 
 
 def wait(mode, now, reason, **metrics):
@@ -100,12 +133,33 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None):
                 if row.get("side") == "BUY":
                     results.append(row)
     results.sort(key=lambda row: (-row["score"], row["sym"]))
+    featured=results
+    for row in featured:
+        row.setdefault("time_ist",now.isoformat())
+    watches=intra.watch_candidates(data,list(data),expected_end,bias,featured,30)
+    charts={}
+    for symbol in {x.get("sym") or x.get("symbol") for x in featured[:30]+watches}:
+        if symbol in data:
+            session=intra.completed_session(data[symbol],expected_end)
+            charts[symbol]=[{"time":(stamp+intra.CANDLE).isoformat(),"price":float(value)}
+                            for stamp,value in session.close.items()]
+    indices={}
+    if q:=index_quote(benchmark,day,candle=True):
+        indices["nifty"]=q
+    for label,key in INDICES.items():
+        try:
+            if q:=index_quote(fetch(key),day,candle=True):
+                indices[label]=q
+        except FeedError:
+            continue
     return {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
-            "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": results[:10],
-            "watches": [], "lookup": [], "metrics": {**metrics, "bias": bias, "buy_count": len(results)}}
+            "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": featured,
+            "watches": watches, "lookup": [], "charts": charts, "indices": indices, "chart_time_basis":"candle_end",
+            "metrics": {**metrics, "bias": bias, "buy_count": len(results),
+             "watch_count":len(watches),"phase":"EARLY" if early else "OPENING_RANGE"}}
 
 
-def delivery_pass(feed, members, keys, now, holidays):
+def delivery_pass(feed, members, keys, now, holidays, prior=None):
     day = delivery.latest_session(now, holidays)
     open_day, reason = session_status(day, holidays)
     if not open_day:
@@ -134,6 +188,50 @@ def delivery_pass(feed, members, keys, now, holidays):
     result["metrics"]["reason"] = result["metrics"]["reason"].replace("Yahoo delivered", "Upstox delivered")
     if len(members)==500:
         delivery.add_nifty500_lookup_entries(result,members)
+    result["indices"]={}
+    if q:=index_quote(benchmark,day):
+        result["indices"]["nifty"]=q
+    for label,key in INDICES.items():
+        try:
+            if q:=index_quote(fetch(key),day):
+                result["indices"][label]=q
+        except FeedError:
+            continue
+    if result["status"]!="WAIT" and prior is not None:
+        from dashboard import delivery_entry_hit_rate
+        history=list(prior.get("dashboard_history",[]))
+        seen={(x["symbol"],x["session"]) for x in history}
+        for buy in result["signals"]:
+            sym=buy["sym"]
+            if (sym,result["session"]) not in seen:
+                history.append({"symbol":sym,"session":result["session"],"time_ist":buy.get("signal_time",result["time_ist"]),
+                    "side":"BUY","entry":buy["enter"],"stop":buy["stop"],"target1":buy["t1"],"target2":buy["t2"],"score":buy["score"]})
+        older=prior.get("outcomes",[])
+        result["outcomes"]=delivery.compute_outcomes(history,older,frames,day,holidays)
+        result["entry_hit_rate"]=delivery_entry_hit_rate(history,result["outcomes"],day.isoformat())
+        result["performance"]=delivery.performance(result["outcomes"],day)
+        result["events"]=delivery.make_events(prior.get("events",[]),result,result["outcomes"],older)[-200:]
+    return result
+
+
+def closing_pass(feed, keys, now, holidays, prior):
+    from upstox_owner_report import intraday_outcome,hit_rate,pdf,intraday_performance
+    day=now.date()
+    active, reason=session_status(day,holidays)
+    if not active or now.time()<pd.Timestamp("2000-01-01 15:32").time():
+        return wait("intraday",now,reason if not active else "Waiting for the 15:30 Intraday close.")
+    daykey=day.isoformat()
+    active_signals=[x for x in prior.get("dashboard_history",[]) if x.get("session")==daykey and x.get("side")=="BUY"]
+    if not active_signals and prior.get("healthy_scan_session")!=daykey:
+        return wait("intraday",now,"No completed Intraday scan is available for a closing report.")
+    wanted=sorted({x["symbol"] for x in active_signals if x["symbol"] in keys})
+    data=batch(wanted,lambda sym:frame(feed.candles(keys[sym],"minutes",5)))
+    outcomes=[intraday_outcome(x,data.get(x["symbol"]),day) for x in active_signals]
+    sessions={**prior.get("outcome_sessions",{}),daykey:outcomes}
+    sessions=dict(sorted(sessions.items())[-90:])
+    result=wait("intraday",now,"Session ended. The independent Upstox closing report is available.")
+    result.update(session=daykey,outcome_date=daykey,outcomes=outcomes,outcome_sessions=sessions,entry_hit_rate=hit_rate(sessions),
+                  private_pdf=pdf("intraday",daykey,outcomes),performance=intraday_performance(sessions,day))
     return result
 
 
@@ -230,7 +328,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["intraday","delivery"])
+    p.add_argument("mode", choices=["intraday","delivery","close"])
     p.add_argument("--out", type=Path, required=True, help="Absolute JSON output path outside every Git checkout")
     p.add_argument("--symbols", help="Optional pilot-only comma-delimited NSE symbols")
     p.add_argument("--cloud-owner", action="store_true", help="Use the encrypted owner-only Cloudflare bridge")
@@ -260,12 +358,17 @@ def main():
         if a.mode=="intraday":
             universe=requested or intra.opening_fallback_symbols()
             result=intraday_pass(feed,universe,keys,now,holidays,clock=lambda: pd.Timestamp.now(tz=intra.IST))
+        elif a.mode=="close":
+            if job is None:
+                raise FeedError("The closing scan requires private published history.")
+            result=closing_pass(feed,keys,now,holidays,job.state("intraday"))
         else:
             members={x:{"name":x,"series":"EQ"} for x in requested} if requested else delivery.fetch_nifty500()
-            result=delivery_pass(feed,members,keys,now,holidays)
+            result=delivery_pass(feed,members,keys,now,holidays,job.state("delivery") if job is not None else None)
+            result=report_status(result,None,a.out,"delivery")
     except (FeedError,OSError,ValueError) as exc:
         # Do not log raw prices or upstream response bodies from an authenticated request.
-        result=wait(a.mode,now,str(exc) if isinstance(exc,FeedError) else "Upstox or the index roster is unavailable.")
+        result=wait("intraday" if a.mode=="close" else a.mode,now,str(exc) if isinstance(exc,FeedError) else "Upstox or the index roster is unavailable.")
     write_private(a.out,result)
     if a.cloud_owner:
         if job is None:
