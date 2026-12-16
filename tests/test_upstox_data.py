@@ -1,4 +1,6 @@
 import unittest
+from unittest.mock import patch
+import upstox_data
 from datetime import date
 from urllib.request import Request
 from upstox_data import Client, FeedError, NoRedirect, equity_map, parse
@@ -51,6 +53,26 @@ class UpstoxTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.candles("NSE_EQ|../orders","days",1)
         self.assertEqual(len(calls),3)
+
+    def test_rolling_budget_fits_six_full_slots_and_reserves_provider_margin(self):
+        t=[0.0]
+        def sleep(delay):
+            t[0] += delay
+        client=Client("synthetic_" + "a"*30, lambda *args: reply())
+        with patch.object(upstox_data, "monotonic", side_effect=lambda: t[0]), \
+             patch.object(upstox_data, "sleep", side_effect=sleep):
+            for slot in range(6):
+                t[0]=slot*300
+                for _ in range(310):
+                    client.check_token()
+            self.assertEqual(len(client._recent),1860)
+            for _ in range(upstox_data.CANDLE_WINDOW_BUDGET-1860):
+                client.check_token()
+            self.assertLess(upstox_data.CANDLE_WINDOW_BUDGET,2000)
+            with self.assertRaisesRegex(FeedError,"rolling request budget"):
+                client.check_token()
+            t[0]=1800.1
+            client.check_token()
 
     def test_never_follows_auth_redirect(self):
         req = Request("https://api.upstox.com", headers={"Authorization":"dummy"})

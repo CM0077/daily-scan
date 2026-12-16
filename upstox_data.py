@@ -94,6 +94,12 @@ def parse(payload):
     return [(stamp, *normalized[stamp]) for stamp in sorted(normalized.keys() - conflicts)]
 
 
+# Upstox's standing API ceiling is 2,000 requests per rolling 30 minutes.
+# Six 300-equity scans plus ten indices consume 1,860 requests at steady state.
+CANDLE_WINDOW_SECONDS = 1800
+CANDLE_WINDOW_BUDGET = 1950
+
+
 class Client:
     def __init__(self, token, reader=download):
         if not token or not re.fullmatch(r"[A-Za-z0-9_.~+/-]{20,4096}={0,2}", token):
@@ -124,9 +130,9 @@ class Client:
                 raise ValueError("Historical range is too long for this adapter.")
         with self._quota_lock:
             now = monotonic()
-            while self._recent and now - self._recent[0] >= 1800:
+            while self._recent and now - self._recent[0] >= CANDLE_WINDOW_SECONDS:
                 self._recent.popleft()
-            if len(self._recent) >= 1850:
+            if len(self._recent) >= CANDLE_WINDOW_BUDGET:
                 raise FeedError("Owner-only rolling request budget reached.")
             if self._last is not None:
                 sleep(max(0, 0.16 - (now - self._last)))

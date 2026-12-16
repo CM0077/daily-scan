@@ -94,6 +94,54 @@ class OwnerScanTests(unittest.TestCase):
         f.candles(scan.NIFTY,"minutes",5,date(2026,12,12),date(2026,12,15))
         self.assertEqual(len(actual.calls),3)
 
+    def test_warmup_only_loads_completed_history_and_respects_cutoff(self):
+        actual=Market()
+        f=scan.SessionHistory(actual)
+        cutoff=stamp("2026-12-16 09:19:30")
+        scan.warm_history(f, list(KEYS), KEYS, DAY, cutoff, lambda: cutoff)
+        self.assertFalse(actual.calls)
+        scan.warm_history(f, list(KEYS), KEYS, DAY, cutoff, lambda: stamp("2026-12-16 09:14"))
+        self.assertEqual(len(actual.calls), 11)
+        self.assertTrue(all(c[-1]==date(2026,12,15) for c in actual.calls))
+        scan.completed_history(f, KEYS["RELIANCE"], DAY)
+        self.assertEqual(len(actual.calls), 11)
+        f.candles(KEYS["RELIANCE"],"minutes",5)
+        self.assertIsNone(actual.calls[-1][-1])
+
+    def test_valid_empty_history_stays_missing_without_crash_or_retry(self):
+        with patch.object(Market, "candles", return_value=[]) as reader:
+            f=scan.SessionHistory(Market())
+            self.assertEqual(scan.completed_history(f, scan.NIFTY, DAY), [])
+            self.assertEqual(scan.completed_history(f, scan.NIFTY, DAY), [])
+            self.assertEqual(reader.call_count, 1)
+
+    def test_market_loop_uses_warm_cache_and_preserves_first_slot(self):
+        now=[stamp("2026-12-16 09:14")]
+        market=Market()
+        market.instruments=lambda: KEYS
+        def delay(seconds):
+            now[0]+=pd.Timedelta(seconds=seconds)
+        reports=[]
+        def capture(job, mode, path, result):
+            reports.append(result)
+            now[0]=stamp("2026-12-16 14:31")
+        with patch.object(scan, "publish_result", side_effect=capture), \
+             patch.object(scan.intra,"market_bias",return_value="NEUTRAL"):
+            scan.watch_intraday(None,None,lambda:market,list(KEYS),HOLIDAYS,clock=lambda:now[0],delay=delay)
+        self.assertEqual(len(reports),1)
+        self.assertEqual(reports[0]["time_ist"],"2026-12-16T09:20:08+05:30")
+        self.assertEqual(reports[0]["status"],"DO NOT BUY")
+        self.assertTrue(all(c[-1]==date(2026,12,15) for c in market.calls[:11]))
+        self.assertTrue(all(c[-1] is None for c in market.calls[11:]))
+
+    def test_scan_that_overruns_in_optional_work_still_fails_closed(self):
+        times=iter([stamp("2026-12-16 09:21")]*11+[stamp("2026-12-16 09:26")])
+        with patch.object(scan.intra,"market_bias",return_value="NEUTRAL"):
+            result=scan.intraday_pass(Market(),list(KEYS),KEYS,stamp("2026-12-16 09:21"),
+                                     HOLIDAYS,clock=lambda:next(times))
+        self.assertEqual(result["status"],"WAIT")
+        self.assertIn("missed",result["metrics"]["reason"])
+
     def test_never_write_in_checkout(self):
         with self.assertRaises(ValueError):
             scan.write_private(scan.ROOT/"public_result.json",{})

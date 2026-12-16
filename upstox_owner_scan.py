@@ -24,6 +24,9 @@ INDICES = {k:"NSE_INDEX|"+v for k,v in {
     "pharma":"Nifty Pharma","fmcg":"Nifty FMCG","metal":"Nifty Metal",
     "realty":"Nifty Realty","energy":"Nifty Energy"}.items()}
 SOURCE = "Upstox V3 OHLCV"
+REGULAR_SHORTLIST = 300
+# The private bridge allows 30 seconds per request; leave a small margin.
+BRIDGE_RESERVE_SECONDS = 36
 ROOT = Path(__file__).resolve().parent
 
 
@@ -92,18 +95,23 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
     if not intra.FIRST_SIGNAL <= now.floor("min").time() <= intra.LAST_ENTRY:
         return wait("intraday", now, "Outside the 09:20–14:30 IST entry window.")
     early = now.time() < intra.ORB_FIRST_SIGNAL
-    universe = universe[:intra.EARLY_SHORTLIST if early else 300]
+    universe = universe[:intra.EARLY_SHORTLIST if early else REGULAR_SHORTLIST]
     allowed = [s for s in universe if s in keys]
     expected_end = now.floor("5min")
     if len(allowed) < len(universe) * intra.MIN_DATA_COVERAGE or not allowed:
         return wait("intraday", now, "Upstox instrument coverage is too low.", universe=len(universe), received=0)
+
+    deadline = expected_end + intra.CANDLE
+
+    def near_boundary():
+        return clock is not None and (deadline - clock()).total_seconds() <= BRIDGE_RESERVE_SECONDS
 
     def fetch(key):
         today = frame(feed.candles(key, "minutes", 5))
         completed = intra.completed_session(today, expected_end)
         if intra.has_session_gaps(completed) or completed.index[-1] + intra.CANDLE != expected_end:
             return None
-        history = frame(feed.candles(key, "minutes", 5, day - timedelta(days=29), day - timedelta(days=1)))
+        history = frame(completed_history(feed, key, day))
         history = history.loc[history.index.date < day]
         if history.empty:
             return None
@@ -144,7 +152,8 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
         row["current_price"]=float(data[row["sym"]].close.iloc[-1])
         if row.get("setup")==intra.EARLY_SETUP and "opening_high" in row:
             row.setdefault("breakout",row["opening_high"])
-    add_instrument_news(featured,keys,news)
+    if not near_boundary():
+        add_instrument_news(featured,keys,news)
     movers=[]
     breadth={"up":0,"down":0,"flat":0,"universe":len(data)}
     for sym,bars in data.items():
@@ -170,11 +179,16 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
     if q:=index_quote(benchmark,day,candle=True):
         indices["nifty"]=q
     for label,key in INDICES.items():
+        if near_boundary():
+            break
         try:
             if q:=index_quote(fetch(key),day,candle=True):
                 indices[label]=q
         except FeedError:
             continue
+    finished = clock() if clock is not None else now
+    if finished.floor("5min") != expected_end:
+        return wait("intraday", finished, "The scan missed its 5-minute window; no stale signal published.", **metrics)
     return {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
             "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": featured,
             "watches": watches, "lookup": [], "charts": charts, "indices": indices,"breadth":breadth,"chart_time_basis":"candle_end",
@@ -348,11 +362,34 @@ class SessionHistory:
             return self.feed.candles(key, unit, interval)
         tag=(key,unit,interval,start,end)
         if tag not in self.data:
-            values=self.feed.candles(key,unit,interval,start,end)
-            if values:
-                self.data[tag]=values
-            return values
+            # A valid empty result for this fixed, completed date range means
+            # no baseline. Reuse it rather than repeatedly hitting the provider.
+            # FeedError isn't cached, so transient failures can be rechecked.
+            self.data[tag] = self.feed.candles(key, unit, interval, start, end)
         return self.data[tag]
+
+
+def completed_history(feed, key, day):
+    return feed.candles(key, "minutes", 5, day - timedelta(days=29), day - timedelta(days=1))
+
+
+def warm_history(client, universe, keys, session, cutoff, clock):
+    """Preload fixed previous-session bars only; never preload today's bars."""
+    priority = [NIFTY, *INDICES.values(), *(keys[s] for s in universe[:REGULAR_SHORTLIST] if s in keys)]
+    stop = False
+
+    def warm(key):
+        nonlocal stop
+        if stop or clock() >= cutoff:
+            return
+        try:
+            completed_history(client, key, session)
+        except FeedError as exc:
+            if any(t in str(exc).lower() for t in ("token", "rate limit", "budget", "authorization")):
+                stop = True
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(warm, dict.fromkeys(priority)))
 
 
 def next_slot(now):
@@ -380,6 +417,22 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
         publish_result(job,"intraday",out,wait("intraday",clock(),reason))
         return
     client, keys=None, None
+    # Opening work otherwise stacks cold history requests into the first
+    # half hour. Warm them before an early slot, without delaying that scan.
+    started = clock()
+    first_slot = next_slot(started)
+    if first_slot is not None and first_slot.time() < intra.ORB_FIRST_SIGNAL:
+        cutoff = first_slot - pd.Timedelta(seconds=BRIDGE_RESERVE_SECONDS)
+        if (cutoff - started).total_seconds() > BRIDGE_RESERVE_SECONDS:
+            try:
+                direct = client_factory()
+                keys = direct.instruments()
+                client = SessionHistory(direct)
+                warm_history(client, universe, keys, session, cutoff, clock)
+            except (FeedError, OSError, ValueError):
+                # The normal scan retries initialization as needed and fails
+                # closed on auth, transport or coverage failures.
+                pass
     while clock().date()==session:
         target=next_slot(clock())
         if target is None:
