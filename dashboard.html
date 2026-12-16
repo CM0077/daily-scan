@@ -669,7 +669,7 @@ const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h
   const reason=failed?'Refresh failed.':!expected?'Calendar not verified.':!ready?(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.'):status==='WATCH'?'Near breakout. No confirmed BUY.':'Completed daily scan.';
   return {snap,m,h,local,ready,live:ready,decision,candles,expected,evaluated,lastBar,reason};
  }
- const ready=!failed&&local.entries&&validAge(snapshotAge,15)&&validAge(candles,25)&&String(snap.time_ist||'').startsWith(local.day);
+ const ready=!failed&&local.entries&&(!ownerView()||!pastOwnerDeadline(snap,local))&&validAge(snapshotAge,15)&&validAge(candles,25)&&String(snap.time_ist||'').startsWith(local.day);
  const opening=local.m<575;
  const phaseOk=opening?(m.phase==='EARLY'&&validAge(candles,5)):m.phase!=='EARLY';
  const live=ready&&phaseOk&&['BUY','DO_NOT_BUY'].includes(status), decision=live?(status==='BUY'?'BUY':'DO NOT BUY'):'WAIT';
@@ -1117,7 +1117,93 @@ if(typeof ResizeObserver==='function'){
 }
 
 let overviewDay='';
-function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);
+// Used exclusively by the private Upstox owner rendering of this template.
+function ownerView(){
+ return model.market_data_source==='Upstox' && location.pathname==='/owner' &&
+        new URLSearchParams(location.search).get('data')==='upstox-scan';
+}
+function receiptDue(v){
+ if(!v.open||v.m<563||v.m>=875)return null;
+ return Math.min(870,Math.floor((v.m-3)/5)*5);
+}
+function pastOwnerDeadline(s,v){
+ const due=receiptDue(v);
+ if(due===null)return false;
+ const mark=timestamp(v.day+'T00:00:00+05:30')+due*60000;
+ return !(timestamp(s.candle_end)>=mark && timestamp(s.time_ist)>=mark);
+}
+function ownerHealth(){
+ if(!ownerView())return;
+ const v=session(), s=obj(model.snapshot), a=list(model.events).find(x=>x.type==='OWNER_AUDIT')||{};
+ let line=$('ownerReceipt');
+ if(!line){
+  line=el('div');line.id='ownerReceipt';line.setAttribute('role','status');
+  line.style.cssText='padding:6px 10px;border-left:3px solid currentColor;background:var(--panel-2);font-size:.82rem';
+  $('dashboardHealth').after(line);
+ }
+ const slots=obj(obj(a.days)[v.day]),due=receiptDue(v);
+ const late=due!==null&&(failed||pastOwnerDeadline(s,v)||s.status==='WAIT');
+ const opening=slots['560']||(v.m<563?'pending':'unverified');
+ const minutes=Number.isFinite(age(s.candle_end))?Math.floor(age(s.candle_end)):null;
+ const counts=Object.values(slots).filter(x=>x==='ok').length;
+ const hhmm=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0');
+ const alert=late?'WAIT · '+hhmm(due)+' overdue or incomplete · '+(minutes===null?'No verified candle':minutes+' min since candle'):'';
+ const note=[alert,'09:20 IST '+opening,counts+'/63 acknowledged on time',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
+ if(line.textContent!==note)line.textContent=note;
+ line.style.color=late?'var(--red)':'var(--muted)';
+ if(late)notifyEvents([{id:'owner-late-'+v.day+'-'+due,strategy:'intraday',key:'DATA_WARNING',at:new Date().toISOString(),title:'Upstox scan overdue',message:'Open your owner dashboard to review the scan.'}]);
+}
+function ownerResearch(d,c){
+ if(!ownerView())return;
+ ownerHealth();
+ const s=c.snap;
+ if(!$('ownerPaper')){
+  const box=el('div');box.id='ownerPaper';$('performanceRows').before(box);
+  const pane=el('div');pane.id='ownerChecks';$('watchRows').after(pane);
+  const note=el('p',null,'muted');note.id='ownerTrend';$('ownerReceipt').after(note);
+ }
+ const diagnostics=list(s.technical_rows);
+ plain('ownerTrend',c.live?(s.metrics?.reason||('Nifty '+(s.metrics?.bias||'unavailable'))):'');
+ const checks=$('ownerChecks');checks.hidden=isDelivery();
+ if(!isDelivery()){
+  const q=$('ownerSymbol')||el('input');q.id='ownerSymbol';q.placeholder='Filter by symbol or reason';q.setAttribute('aria-label',q.placeholder);
+  const grid=el('div',null,'scroll');grid.style.maxHeight='25rem';
+  const paint=()=>{
+   const filter=q.value.trim().toUpperCase();
+   const rows=diagnostics.filter(x=>(x.symbol+' '+x.reason).toUpperCase().includes(filter)).sort((a,b)=>(b.edge??-Infinity)-(a.edge??-Infinity));
+   grid.replaceChildren(table(['Stock','vs Nifty (pp)','BUY checks failed','RVOL','RSI','ADX','VWAP','EMA 9 / 20 / 50','MACD hist.','ATR','Opening high','Prior high'],
+     rows.map(x=>[x.symbol,num(x.edge,2),x.reason,num(x.rvol,2),num(x.rsi,1),num(x.adx,1),money(x.vwap),[x.ema9,x.ema20,x.ema50].map(y=>num(y,2)).join(' / '),num(x.macd_hist,3),num(x.atr,2),money(x.breakout),money(x.pdh)]),
+     diagnostics.length?'No matching stock.':'Awaiting a scan with technical detail.'));
+  };
+  q.oninput=paint;paint();
+  checks.replaceChildren(el('h3','Technical checks · '+timestr(s.candle_end)),empty('Stock change minus Nifty change in percentage points since the prior close. WATCH can appear in any trend. Verify price bands, trading restrictions and corporate actions separately.'),q,grid);
+ }
+ const p=obj(s.paper_summary), outcomes=list(d.outcomes);
+ const paper=el('div',null,'scroll');
+ paper.replaceChildren(table(['Stock','Session','First event','Fill','Exit','Costs','Net / share','Net %','Event bar (IST)'],
+  outcomes.map(x=>{const y=obj(x.paper);return [x.sym,x.session??d.outcome_date,y.first??y.state??'Unmeasured',money(y.fill),money(y.exit),money(y.fees),money(y.net),pct(y.pct),y.ended?timestr(y.ended):'—']}),
+  'Waiting for private outcomes.'));
+ const lines=[el('h3',(isDelivery()?'Delivery':'Intraday')+' paper trades'),empty('Assumes one share at the next full bar open, 0.05% slippage and 0.10% fees each way. Exit at stop, first target or time limit. Ambiguous bars are unmeasured. Hit rates measure price moves separately.'),
+  el('p',isNum(p.closed)?p.closed+' of '+p.count+' closed · Mean net return '+pct(p.avg):'Awaiting paper results.'),paper,
+  el('h3','Rule review'),empty([p.rule,p.stage||'Collecting evidence','No automatic rule changes'].filter(Boolean).join(' · '))];
+ for(const key of ['validation','forward']){
+  const r=p[key];if(r)lines.push(el('p',key+' · '+r.start+' to '+r.end+' · baseline '+pct(r.base)+' · proposal '+pct(r.candidate)+' · '+r.kept+'/'+r.total+' retained'));
+ }
+ if(!isDelivery()){
+  const a=list(d.events).find(x=>x.type==='OWNER_AUDIT')||{};
+  const candidates=Object.values(obj(a.trials));
+  lines.push(el('h3','Paper candidates only'),empty('Neutral requires ≥1 pp vs Nifty and ≥2× volume. Bearish requires ≥2 pp, ≥2.5× volume and ADX ≥25. All normal stock checks still apply.'),
+   table(['Stock','Trend','First seen','Result','Net %'],candidates.map(r=>[r.sym,r.bias,timestr(r.time_ist),r.paper?.first||r.paper?.state||'Pending',pct(r.paper?.pct)]),'No paper candidates recorded.'),
+   el('h3','Automated publication history'),table(['Session','09:20','On time','Late / WAIT','No receipt'],Object.entries(obj(a.days)).reverse().map(([day,slots])=>{
+   const vals=Object.values(slots),ok=vals.filter(x=>x==='ok').length;
+   const due=day===c.local.day?Math.min(63,Math.max(0,Math.floor((c.local.m-563)/5)+1)):63;
+   return [day,slots['560']||'Unverified',ok,vals.length-ok,Math.max(0,due-vals.length)];
+   }),'No publication receipts yet.'));
+ }
+ $('ownerPaper').replaceChildren(...lines);
+}
+
+function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);ownerResearch(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
  const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
 const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';
@@ -1172,7 +1258,7 @@ $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentMo
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
 for(const id of ['historyFilter','historyDate','historySide'])$(id).addEventListener('input',()=>{outcomePage=0;drawHistory(currentModel())});
- render();setInterval(()=>{if(overviewDate(session())!==overviewDay)render();else clock();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
+ render();setInterval(()=>{if(overviewDate(session())!==overviewDay)render();else clock();ownerHealth();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
 </script>
 </body>
 </html>
