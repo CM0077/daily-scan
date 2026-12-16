@@ -1,8 +1,17 @@
 {
   "version": 1,
-  "checked_at": "2026-12-16T19:29:41.242+05:30",
+  "checked_at": "2026-12-16T20:59:31.281+05:30",
   "status": "verified",
   "items": [
+    {
+      "category": "TRADE",
+      "status": "confirmed",
+      "headline": "India and the EU sign free trade agreement in Brussels",
+      "impact": "The deal would cut tariffs across many sectors and expand access for Indian exporters. Ratification and implementation are still pending; tariff cuts are not yet in effect.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/world/india/eu-india-sign-free-trade-agreement-2026-12-16/",
+      "published_at": "2026-12-16T15:14:09Z"
+    },
     {
       "category": "CRUDE",
       "status": "market_move",
@@ -29,15 +38,6 @@
       "source": "India PIB",
       "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2350011&lang=2&reg=48",
       "published_at": "2026-12-15T19:50:00+05:30"
-    },
-    {
-      "category": "TRADE",
-      "status": "confirmed",
-      "headline": "India–EU trade signing stays on track as separate investment pact stalls",
-      "impact": "Reuters reports unresolved tax and arbitration issues held up investor protections. The delay does not postpone the free-trade agreement signing scheduled for 16 December.",
-      "source": "Reuters",
-      "url": "https://www.reuters.com/world/india/india-eu-fail-conclude-investment-pact-coincide-with-trade-deal-2026-12-15/",
-      "published_at": "2026-12-15T13:21:49Z"
     }
   ]
 }
