@@ -523,11 +523,11 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
         previous=qa.audit_event(prior.get("events",[]))
         if "summary" in previous:
             audit["summary"]=previous["summary"]
-    # Opening work otherwise stacks cold history requests into the first
-    # half hour. Warm them before an early slot, without delaying that scan.
+    # Opening and mid-session starts otherwise stack cold requests into the first
+    # five-minute slot. Use idle time before the next boundary to load history.
     started = clock()
     first_slot = next_slot(started)
-    if first_slot is not None and first_slot.time() < intra.ORB_FIRST_SIGNAL:
+    if first_slot is not None:
         cutoff = first_slot - pd.Timedelta(seconds=BRIDGE_RESERVE_SECONDS)
         if (cutoff - started).total_seconds() > BRIDGE_RESERVE_SECONDS:
             try:

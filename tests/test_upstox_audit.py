@@ -126,3 +126,17 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(received[0]['events'][0]['days'][str(DAY)],{})
         self.assertEqual(received[1]['events'][0]['days'][str(DAY)],{'560':'ok'})
         self.assertEqual(received[1]['candle_end'],str(DAY)+'T09:20:00+05:30')
+
+    def test_restart_preloads_without_using_a_partial_candle(self):
+        now=[stamp('2026-12-16 10:51:20')]
+        feed=Market()
+        feed.instruments=lambda:KEYS
+        def delay(seconds):now[0]+=pd.Timedelta(seconds=seconds)
+        def capture(*args):
+            self.assertEqual(now[0],stamp('2026-12-16 10:55:08'))
+            now[0]=stamp('2026-12-16 14:31')
+        with patch.object(scan,'publish_result',side_effect=capture) as dispatch:
+            scan.watch_intraday(None,None,lambda:feed,list(KEYS),HOLIDAYS,clock=lambda:now[0],delay=delay)
+        self.assertEqual(dispatch.call_count,1)
+        self.assertTrue(all(call[-1] is not None for call in feed.calls[:11]))
+        self.assertIsNone(feed.calls[11][-1])
