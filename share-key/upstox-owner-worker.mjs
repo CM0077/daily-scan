@@ -223,7 +223,7 @@ async function activityPage(db,method){
  return reply(method==='HEAD'?null:body,200,'text/html; charset=utf-8',{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Referrer-Policy':'no-referrer'});
 }
 
-export function createApp({limit=limiter,newsFetch=fetch,upstoxFetch=fetch}={}){return {async fetch(req,env,ctx){
+export function createApp({limit=limiter,newsFetch=fetch,upstoxFetch=(url,opts)=>fetch(url,opts)}={}){return {async fetch(req,env,ctx){
  try{
  const u=new URL(req.url),p=u.pathname;
  if(env.ENABLE_ACCESS!=='yes'||u.origin!==env.SITE_ORIGIN||u.protocol!=='https:'||!cfg(env)||!env.ACCESS_DB?.prepare)return reply('Access is not configured.',503);
@@ -338,21 +338,27 @@ async function upstoxPage(req,env,u,request) {
   const api='https://api.upstox.com/v3/historical-candle';
   const path=mode==='intraday'?'/intraday/'+key+'/minutes/5':
    '/'+key+'/days/1/'+dateKey(now-86400000)+'/'+dateKey(now-20*86400000);
+  let step='request';
   try{
-   const result=await request(api+path,{method:'GET',headers:{Accept:'application/json',Authorization:'Bearer '+secret},
-    redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7500)});
+   const controller=new AbortController();
+   const timer=setTimeout(()=>controller.abort(),12000);
+   let result;
+   try {result=await request(api+path,{method:'GET',headers:{Accept:'application/json',Authorization:'Bearer '+secret,'Cache-Control':'no-store',Pragma:'no-cache'},
+    redirect:'manual',cf:{cacheTtl:0,cacheEverything:false},signal:controller.signal});}
+   finally{clearTimeout(timer);}
+   step='response';
    if(result.status===401||result.status===403){
     status=503;message='Upstox rejected the credential. Check that it is an active Analytics Token.';
    }else if(result.status===429){
     status=503;message='Upstox rate limit reached. Try again in a minute.';
    }else if(!result.ok){
-    status=503;message='The Upstox feed did not respond successfully.';
+    status=503;message='Upstox returned HTTP '+result.status+'.';
    }else{
     bars=upstoxBars(await result.json(),now,mode);
     message=bars.length?'Connection verified. Most recent completed bar shown first.':
      mode==='intraday'?'Connection verified. No completed 5-minute candle for today yet.':'Connection verified. No recent completed daily candles returned.';
    }
-  }catch{status=503;message='Upstox is temporarily unavailable.';}
+  }catch{status=503;message=step==='request'?'Cloudflare could not reach the Upstox API.':'Upstox returned a response the feed could not read.';}
  }
  const option=(value,label,active)=>'<option value="'+esc(value)+'"'+(active?' selected':'')+'>'+esc(label)+'</option>';
  const opts=[...upstoxAllow].map(([s,[label]])=>option(s,label,s===symbol)).join('');
