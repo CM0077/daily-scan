@@ -78,6 +78,9 @@ class SessionChecks(TestCase):
             candles.return_value = [(stamp('2026-12-15 00:00'),)]
             with self.assertRaisesRegex(FeedError,'benchmark'):
                 release_check(job, now, HOLIDAYS)
+            candles.side_effect = [[(stamp('2026-12-15 00:00'),)], [(stamp('2026-12-16 00:00'),)]]
+            release_check(job, now, HOLIDAYS)
+            self.assertEqual(len(candles.call_args.args), 3)
             reports.pop()
             with self.assertRaisesRegex(FeedError,'delivery'):
                 release_check(job, now, HOLIDAYS)

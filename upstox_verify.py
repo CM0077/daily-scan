@@ -1,5 +1,6 @@
 """Check private publication health without logging prices, symbols or credentials."""
 import json
+from datetime import timedelta
 from pathlib import Path
 import sys
 from time import sleep
@@ -80,10 +81,18 @@ def release_check(job, now, holidays):
     # Avoid competing with the active scanner for candle quota.
     if now.hour < 8 or now.hour >= 18:
         client = Client("owner-bridge-placeholder-unused", reader=job.read)
-        bars = client.candles("NSE_INDEX|Nifty 50", "days", 1, session, session)
-        if not any(pd.Timestamp(r[0]).tz_convert("Asia/Kolkata").date() == session for r in bars):
-            raise FeedError("No completed benchmark bar for the report date.")
-        print("Read-only Upstox benchmark check passed.")
+        key = "NSE_INDEX|Nifty 50"
+        history = client.candles(key, "days", 1, session - timedelta(days=10), session)
+        def recent(rows):
+            return any(pd.Timestamp(row[0]).tz_convert("Asia/Kolkata").date() == session
+                       for row in rows)
+
+        if recent(history):
+            print("Read-only Upstox daily history verified for the report date.")
+        elif recent(client.candles(key, "days", 1)):
+            print("::warning::Daily history is delayed. Verified the exact report date on the daily session feed.")
+        else:
+            raise FeedError("No completed benchmark bar for the report date on either daily feed.")
 
 
 def main(check):
