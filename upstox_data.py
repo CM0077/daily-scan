@@ -8,6 +8,7 @@ import json
 import math
 import re
 from time import monotonic, sleep
+from threading import Lock
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -98,6 +99,7 @@ class Client:
         if not token or not re.fullmatch(r"[A-Za-z0-9_.~+/-]{20,4096}={0,2}", token):
             raise FeedError("A valid read-only Upstox Analytics Token is required.")
         self._token, self._reader, self._last, self._count = token, reader, None, 0
+        self._quota_lock = Lock()
 
     def check_token(self):
         """Use one market-data-only call; never import the owner's account."""
@@ -117,14 +119,15 @@ class Client:
         if not intraday:
             if type(start) is not date or type(end) is not date or start > end:
                 raise ValueError("Invalid historical range.")
-            if (end - start).days > (30 if unit == "minutes" else 366):
+            if (end - start).days > (30 if unit == "minutes" else 750):
                 raise ValueError("Historical range is too long for this adapter.")
-        if self._count >= 1200:
-            raise FeedError("Owner-only validation request budget reached.")
-        if self._last is not None:
-            sleep(max(0, 0.12 - (monotonic() - self._last)))
-        self._last = monotonic()
-        self._count += 1
+        with self._quota_lock:
+            if self._count >= 1200:
+                raise FeedError("Owner-only validation request budget reached.")
+            if self._last is not None:
+                sleep(max(0, 0.12 - (monotonic() - self._last)))
+            self._last = monotonic()
+            self._count += 1
         path = ("/intraday" if intraday else "") + "/" + quote(key, safe="") + f"/{unit}/{interval}"
         if not intraday:
             path += f"/{end.isoformat()}/{start.isoformat()}"
