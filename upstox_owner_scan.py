@@ -341,6 +341,10 @@ def daily_bars(feed, key, now, day):
             or history.index[-1].date()>=day or not isinstance(feed,Client)):
         return history
     current=frame(feed.candles(key,"days",1))
+    if current.empty:
+        # The intraday route can be empty during archive handover. Keep
+        # this date-specific retry inside the same post-close and quota gates.
+        current=frame(feed.candles(key,"days",1,day,day))
     if len(current)!=1 or current.index[0].date()!=day:
         return history
     bar=delivery.validate(current,day,benchmark=key.startswith("NSE_INDEX|"))
@@ -588,6 +592,7 @@ class SessionHistory:
         self.feed, self.data = feed, {}
         self.previous = previous
         self.retried = set()
+        self.incomplete = {}
         self.clock = clock
         self.recheck = {}
         self.retry_lock = Lock()
@@ -617,9 +622,23 @@ class SessionHistory:
             return self.feed.candles(key, unit, interval)
         tag=(key,unit,interval,start,end)
         if tag not in self.data or self.recheck_due(tag):
-            rows = self.feed.candles(key, unit, interval, start, end)
+            prior = self.incomplete.pop(tag, None)
+            if prior is not None:
+                # Use the existing retry slot for a targeted request. A fresh
+                # single-day result replaces the entire partial day. Do not
+                # splice partial responses, or substitute a different date.
+                single = self.feed.candles(key, unit, interval, self.previous, self.previous)
+                day_rows = [r for r in single if pd.Timestamp(r[0]).tz_convert(intra.IST).date() == self.previous]
+                rows = prior + day_rows if history_ready(day_rows, self.previous, key) else []
+            else:
+                rows = self.feed.candles(key, unit, interval, start, end)
             if self.previous is not None and unit == "minutes":
                 if not history_ready(rows, self.previous, key):
+                    if prior is None and start < self.previous <= end and rows:
+                        midnight = pd.Timestamp(self.previous,tz=intra.IST)
+                        earlier = [r for r in rows if r[0] < midnight]
+                        if earlier:
+                            self.incomplete[tag] = earlier
                     if key == NIFTY or tag not in self.retried:
                         self.retried.add(tag)
                         return rows

@@ -74,7 +74,8 @@ class SessionChecks(TestCase):
         with patch('upstox_verify.Client') as client, redirect_stdout(StringIO()):
             candles = client.return_value.candles
             candles.return_value = [(stamp('2026-12-16 00:00'),)]
-            release_check(job, now, HOLIDAYS)
+            with self.assertRaisesRegex(FeedError,'benchmark'):
+                release_check(job, now, HOLIDAYS)
             candles.return_value = [(stamp('2026-12-15 00:00'),)]
             with self.assertRaisesRegex(FeedError,'benchmark'):
                 release_check(job, now, HOLIDAYS)
@@ -83,12 +84,18 @@ class SessionChecks(TestCase):
             full = [(stamp(f'2026-12-16 {m//60:02d}:{m%60:02d}'),) for m in range(555,930,5)]
             candles.side_effect = [prior, daily, full]
             release_check(job, now, HOLIDAYS)
-            candles.side_effect = [prior, [], full]
+            candles.side_effect = [prior, [], daily, full]
             release_check(job, now, HOLIDAYS)
-            candles.side_effect = [prior, [], full[:-1], []]
+            candles.side_effect = [prior, [], [], full]
             with self.assertRaisesRegex(FeedError, 'benchmark'):
                 release_check(job, now, HOLIDAYS)
-            candles.side_effect = [daily, [], []]
+            candles.side_effect = [daily, full[:-1], [], full[-1:]]
+            with self.assertRaisesRegex(FeedError, 'benchmark'):
+                release_check(job, now, HOLIDAYS)
+            candles.side_effect = [daily, [], full]
+            release_check(job, now, HOLIDAYS)
+            self.assertEqual(candles.call_args.args[-2:],(DAY,DAY))
+            candles.side_effect = [daily, [], [], full]
             release_check(job, now, HOLIDAYS)
             self.assertEqual(len(candles.call_args.args), 3)
             reports.pop()

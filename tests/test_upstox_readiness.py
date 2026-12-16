@@ -151,3 +151,26 @@ class Readiness(TestCase):
         self.assertNotEqual(report['status'],'WAIT')
         self.assertEqual(set(report['indices']),{'nifty'})
         self.assertEqual(len(market.calls),4)
+
+    def test_single_date_replaces_incomplete_day_and_preserves_earlier_history(self):
+        source=Market()
+        full=scan.completed_history(source,scan.NIFTY,DAY)
+        reader=Mock()
+        reader.candles.side_effect=[full[:-1],full[-75:]]
+        cache=scan.SessionHistory(reader,PREVIOUS)
+        self.assertFalse(scan.history_ready(scan.completed_history(cache,scan.NIFTY,DAY),PREVIOUS,scan.NIFTY))
+        self.assertEqual(scan.completed_history(cache,scan.NIFTY,DAY),full)
+        self.assertEqual(reader.candles.call_args.args[-2:],(PREVIOUS,PREVIOUS))
+        self.assertEqual(scan.completed_history(cache,scan.NIFTY,DAY),full)
+        self.assertEqual(reader.candles.call_count,2)
+
+    def test_single_day_retry_cannot_combine_partial_results(self):
+        source=Market()
+        full=scan.completed_history(source,scan.NIFTY,DAY)
+        reader=Mock()
+        reader.candles.side_effect=[full[:-1],full[-1:],full]
+        cache=scan.SessionHistory(reader,PREVIOUS)
+        scan.completed_history(cache,scan.NIFTY,DAY)
+        self.assertFalse(scan.completed_history(cache,scan.NIFTY,DAY))
+        self.assertEqual(scan.completed_history(cache,scan.NIFTY,DAY),full)
+        self.assertLess(reader.candles.call_args.args[-2],PREVIOUS)

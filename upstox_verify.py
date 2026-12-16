@@ -87,25 +87,43 @@ def release_check(job, now, holidays):
             times = [pd.Timestamp(row[0]).tz_convert("Asia/Kolkata") for row in rows]
             latest = times[-1].date() if times else "no data"
             print(f"Upstox {label}: {len(times)} validated bars, latest date {latest}.")
-            return {t.strftime("%H:%M") for t in times if t.date() == session}
+            return {t.strftime("%H:%M") for t in times if t.date() == session
+                    and not (t.second or t.microsecond or t.nanosecond)}
 
         # A missing daily archive entry is independent of the 5-minute feed.
         # Test both, including all 75 timestamps used by the intraday scanner.
         dates = (session - timedelta(days=10), session)
-        daily = stamps("daily history", "days", 1, *dates)
-        if not daily:
-            daily = stamps("daily session", "days", 1)
-        minutes = stamps("5-minute history", "minutes", 5, *dates)
         required = {f"{i//60:02d}:{i%60:02d}" for i in range(555, 930, 5)}
-        if not required <= minutes:
-            minutes |= stamps("5-minute session", "minutes", 5)
+        def series(label, unit, interval, expected=None):
+            best = set()
+            for source, span in (("history", dates), ("exact date", (session,session)), ("session", ())):
+                try:
+                    sample = stamps(f"{label} {source}", unit, interval, *span)
+                except FeedError as exc:
+                    if source=="exact date" and "HTTP 400" in str(exc):
+                        continue
+                    raise
+                # Two different incomplete responses cannot establish that
+                # the scanner has a complete session available.
+                if expected is None:
+                    if sample:
+                        return sample
+                else:
+                    sample &= expected
+                    if sample == expected:
+                        return sample
+                    if len(sample) > len(best):
+                        best = sample
+            return best
+        daily = series("daily", "days", 1)
+        minutes = series("5-minute", "minutes", 5, required)
         if not daily:
             print(f"::warning::No daily benchmark for {session}. Delivery requires a verified daily bar.")
         if not required <= minutes:
             print(f"::warning::{len(required & minutes)}/75 benchmark bars for {session}.")
-        if not daily and not required <= minutes:
-            raise FeedError("No complete benchmark series available for the report date.")
         print(f"Report date {session}: daily verified={bool(daily)}, intraday complete={required <= minutes}.")
+        if not daily or not required <= minutes:
+            raise FeedError("Incomplete benchmark data for the report date. Daily and 5-minute checks must both pass.")
 
 
 def main(check):

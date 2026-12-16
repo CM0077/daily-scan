@@ -141,8 +141,11 @@ class Extra(unittest.TestCase):
         def bar(t,v=1):return (stamp(t),100,102,99,101,v)
         prev=bar('2026-12-15')
         for bad in ([],[prev],[bar('2026-12-17')],[bar('2026-12-16',0)],[bar('2026-12-16'),bar('2026-12-16')]):
-            with patch.object(feed,'candles',side_effect=[[prev],bad]):
+            with patch.object(feed,'candles',side_effect=[[prev],bad,[]]):
                 self.assertEqual(len(scan.daily_bars(feed,KEYS['RELIANCE'],stamp('2026-12-16 16:00'),DAY)),1)
+        with patch.object(feed,'candles',side_effect=[[prev],[],[bar('2026-12-16')]]) as get:
+            self.assertEqual(len(scan.daily_bars(feed,scan.NIFTY,stamp('2026-12-16 16:00'),DAY)),2)
+            self.assertEqual(get.call_args.args[-2:],(DAY,DAY))
         with patch.object(feed,'candles',return_value=[prev,bar('2026-12-16')]) as get:
             self.assertEqual(len(scan.daily_bars(feed,scan.NIFTY,stamp('2026-12-16 16:00'),DAY)),2)
             get.assert_called_once()
