@@ -1,7 +1,10 @@
 name: Upstox owner scanner
-run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
+run-name: Upstox owner scanner (${{ github.event_name == 'push' && 'read-only verification' || github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
+  push:
+    branches: [professional-upgrade]
+    paths: ['.github/workflows/upstox-owner.yml']
   schedule:
     - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
@@ -32,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
+  group: daily-scan-upstox-owner-${{ github.event_name == 'push' && 'check' || inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
   cancel-in-progress: false
 
 jobs:
@@ -43,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e49529585130b469e7d92fc9ce879c0b9d17bf38
+          ref: d94f80fce84ba9bd06dcbf976c14bb71c82c6811
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -52,7 +55,76 @@ jobs:
         run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
       - name: Validate rules without live credentials
         run: python -m unittest discover -s tests -p 'test_upstox*.py' -v
+      - name: Confirm owner data and coverage without publishing
+        if: github.event_name == 'push'
+        timeout-minutes: 18
+        env:
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+        run: |
+          python - <<'VERIFY'
+          import contextlib
+          import io
+          import json
+          from pathlib import Path
+          import pandas as pd
+          import upstox_owner_scan as scan
+          from upstox_owner_job import OwnerJob
+          from upstox_data import Client
+          from upstox_verify import verify
+
+          now=pd.Timestamp.now(tz='Asia/Kolkata')
+          if str(now.date())!='2026-12-16' or now.hour<16:
+              raise SystemExit("Outside the dated after-close check")
+          holidays=json.loads(Path('exchange_holidays.json').read_text())
+          class ReadOnly(OwnerJob):
+              def _post(self,path,payload,expect):
+                  if path not in ('state','read'):
+                      raise RuntimeError("Read-only diagnostic")
+                  return super()._post(path,payload,expect)
+          job=ReadOnly()
+          states={mode:job.state(mode) for mode in ('delivery','intraday')}
+          for mode,state in states.items():
+              print("Owner diagnostic",mode,"report recorded",f"upstox_{mode}_{now.date()}.pdf" in state.get("report_files",[]),flush=True)
+          print("Owner diagnostic opening on time",verify(states['intraday'],now,True),flush=True)
+          feed=Client("owner-bridge-placeholder-unused",reader=job.read)
+          keys=feed.instruments()
+          pool=states['delivery'].get('opening_liquidity_symbols',[])[:270]
+          if len(pool)<270:
+              raise SystemExit("Insufficient data in the opening shortlist")
+          def check(result,label):
+              m=result['metrics']
+              print("Owner diagnostic",label,m.get("received",0),"of",m.get("universe",0),"complete",result['status']!='WAIT',flush=True)
+              if result['status']=='WAIT':
+                  raise SystemExit('Incomplete after-close diagnostic')
+              scan.insights.compact(result)
+              assert len(json.dumps(result,separators=(',',':'),allow_nan=False).encode())<=1500000
+              assert all(s.get('side')=='BUY' and s.get('sym') for s in result.get('signals',[]))
+
+          # Today's time slices exercise parsing, warm history, coverage and both indicator paths.
+          # The latest roster is for transport testing only. Never measure historical performance.
+          client=scan.SessionHistory(feed)
+          for hour,minute in [(9,20),(9,35)]:
+              t=now.normalize()+pd.Timedelta(hours=hour,minutes=minute,seconds=8)
+              result=scan.intraday_pass(client,pool,keys,t,holidays)
+              check(result,'candle %02d%02d'%(hour,minute))
+              assert result.get('candle_end')==t.floor("5min").isoformat()
+              assert len(result['technical_rows'])==result['metrics']['universe']
+              if minute==20:
+                  assert not any('15m' in row or '30m' in row for row in result['technical_rows'])
+          sample=scan.extra.supplemental(job,keys,pool[:2],now,False)
+          print("Owner diagnostic supplemental books",len(sample['books']),"accounts",len(sample['accounts']),"chain",bool(sample.get('options')),"greeks",bool(sample.get("options",{}).get("nearest",{}).get("call")),flush=True)
+          members=scan.delivery.fetch_nifty500()
+          daily=scan.delivery_pass(feed,members,keys,now,holidays,states['delivery'])
+          scan.report_status(daily,None,None,"delivery")
+          check(daily,"daily")
+          assert daily.get('historical_sample') and not daily.get('replay')
+          assert len(daily['lookup'])==len(members)
+          assert daily['private_pdf']['name']==f"upstox_delivery_{now.date()}.pdf"
+          print("Owner diagnostic delivery cards",len(daily['lookup']),"date matches",daily["session"]==str(now.date()),flush=True)
+          print("Owner diagnostic finished without publishing.",flush=True)
+          VERIFY
       - name: Run and publish to the owner-only view
+        if: github.event_name != 'push'
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
           SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
@@ -107,7 +179,7 @@ jobs:
           from upstox_owner_job import OwnerJob
           result=json.loads(Path(sys.argv[1]).read_text())
           m=result["metrics"]
-          print("Owner verification",result["mode"],result.get("session"),m.get("liquidity_received"),m.get("eligibility_universe"),m.get("received"),m.get("universe"),len(result.get("replay",{}).get("groups",{})))
+          print("Owner verification",result["mode"],result.get("session"),m.get("liquidity_received"),m.get("eligibility_universe"),m.get("received"),m.get("universe"),len(result.get("historical_sample",{}).get("groups",{})))
           if result.get("private_pdf"):
               from time import sleep
               for pause in (1,10,25,30):
