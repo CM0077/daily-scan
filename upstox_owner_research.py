@@ -26,7 +26,7 @@ def payload_pdf(path, name):
 
 
 def learning(job, asof):
-    research={}
+    research, histories={}, {}
     for mode in ("intraday","delivery"):
         s=job.state(mode)
         rows=[]
@@ -48,10 +48,13 @@ def learning(job, asof):
             for x in s.get("outcomes",[]):
                 day=date.fromisoformat(x["session"])
                 rows.append(learner.example(x,mode,day,scores.get((x["session"],x.get("sym"))),asof))
-        research[mode]=learner.evaluate([x for x in rows if x is not None],len(rows),asof,30)
+        valid=[x for x in rows if x is not None]
+        histories[mode]=(valid,len(rows))
+        research[mode]=learner.evaluate(valid,len(rows),asof,30)
     with TemporaryDirectory() as tmp:
         path=Path(tmp)/"learning.pdf"
-        learner.pdf(path,research,asof,30)
+        context=learner.external_context(histories,asof,30)
+        learner.pdf(path,research,asof,30,context)
         return {"kind":"research","scope":"learning","asof":asof.isoformat(),
                 "private_pdf":payload_pdf(path,"upstox_learning_latest.pdf"),
                 "evidence":{m:v["status"] for m,v in research.items()}}
