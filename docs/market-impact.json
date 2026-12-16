@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "checked_at": "2026-12-17T00:29:36.331+05:30",
+  "checked_at": "2026-12-17T01:59:26.064+05:30",
   "status": "verified",
   "items": [
     {
@@ -15,8 +15,8 @@
     {
       "category": "CRUDE",
       "status": "market_move",
-      "headline": "Brent extends rebound to 3.7% as US crude stocks unexpectedly fall",
-      "impact": "Brent reached $86.23 at 23:25 IST. US crude stocks fell 2.1 million barrels; Gulf shipping risks also lifted prices. Sustained gains could raise India’s oil import bill.",
+      "headline": "Brent settles 3.6% higher at $86.18 after surprise US crude draw",
+      "impact": "US crude stocks fell by 2.1 million barrels, and Gulf shipping risks supported prices. If higher prices persist, India’s oil import bill could rise.",
       "source": "Reuters",
       "url": "https://www.reuters.com/business/energy/oil-prices-edge-higher-us-inventory-draw-2026-12-16/",
       "published_at": "2026-12-16T02:04:24Z"
