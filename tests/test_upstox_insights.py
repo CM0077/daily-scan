@@ -58,6 +58,7 @@ class Research(unittest.TestCase):
         lab.predict(buys,info,'2026-12-16')
         self.assertTrue(0<buys[0]['paper_probability']<1)
         self.assertNotIn('paper_probability',buys[1])
+        self.assertEqual(lab.forecast(buys[0])['model_version'],lab.MODEL_VERSION)
         for r in rows:
             r['paper']['ended']='2026-12-18'
         self.assertEqual(lab.walk(rows,asof)['closed'],0)
@@ -87,7 +88,7 @@ class Research(unittest.TestCase):
 
     def test_prospective_risk_summary(self):
         r=dict(session='2026-12-11',score=40,observed_regime='Mixed',model_through='2026-12-10',
-               paper_probability=.6,base_probability=.5,
+               paper_probability=.6,base_probability=.5,model_version=lab.MODEL_VERSION,
                paper=dict(pct=-3,net=-3,state='closed',version='owner-v1',ended='2026-12-15'))
         before=lab.evidence([r],'2026-12-14')
         self.assertNotIn('risk',before)
@@ -95,3 +96,28 @@ class Research(unittest.TestCase):
         self.assertEqual(after['risk']['downside'],3)
         self.assertEqual(after['by_regime'][0]['avg'],-3)
         self.assertEqual(after['prospective'],1)
+
+
+    def test_prospective_counts_only_valid_versioned_predictions(self):
+        current=dict(session='2026-12-11',score=40,model_through='2026-12-10',
+                     paper_probability=.85,base_probability=.5,model_version=lab.MODEL_VERSION,
+                     paper=dict(pct=-3,net=-3,state='closed',version='owner-v1',ended='2026-12-15'))
+        legacy=dict(current,model_version='legacy')
+        slippage=dict(current,model_through=current['session'])
+        orphan=dict(current)
+        orphan.pop('base_probability')
+        malformed=dict(current,score='not a number',paper_probability='bad')
+        revived=lab.evidence([current,legacy,slippage,orphan,malformed],'2026-12-15')
+        self.assertEqual(revived['prospective'],1)
+        self.assertEqual(revived['prospective_other_versions'],1)
+        self.assertEqual(revived['risk']['n'],5)
+
+    def test_prospective_pause_requires_thirty_resolved_current_predictions(self):
+        rows=[]
+        for d in pd.bdate_range('2026-11-02',periods=30):
+            day=str(d.date())
+            rows.append(dict(session=day,score=40,model_through='2026-10-30',
+                             paper_probability=.85,base_probability=.5,model_version=lab.MODEL_VERSION,
+                             paper=dict(pct=-3,net=-3,state='closed',version='owner-v1',ended=day)))
+        self.assertNotIn('Paused',lab.evidence(rows[:29],'2026-12-15')['stage'])
+        self.assertIn('Paused',lab.evidence(rows,'2026-12-15')['stage'])
