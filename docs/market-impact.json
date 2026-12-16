@@ -1,8 +1,17 @@
 {
   "version": 1,
-  "checked_at": "2026-12-16T10:30:52.717+05:30",
+  "checked_at": "2026-12-16T11:29:40.525+05:30",
   "status": "verified",
   "items": [
+    {
+      "category": "INFLATION",
+      "status": "confirmed",
+      "headline": "India flash PMI jumps to 58.2 as selling-price inflation picks up",
+      "impact": "Business growth beat the 56.5 forecast as manufacturing and services strengthened. Selling prices rose at their fastest pace in four months, adding to RBI inflation concerns.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/markets/asia/india-business-growth-hits-7-month-high-confidence-dips-pmi-shows-2026-12-16/",
+      "published_at": "2026-12-16T05:05:00Z"
+    },
     {
       "category": "CRUDE",
       "status": "market_move",
@@ -29,15 +38,6 @@
       "source": "Reuters",
       "url": "https://www.reuters.com/world/india/india-eu-fail-conclude-investment-pact-coincide-with-trade-deal-2026-12-15/",
       "published_at": "2026-12-15T13:21:49Z"
-    },
-    {
-      "category": "CRUDE",
-      "status": "announced",
-      "headline": "Saudi energy minister flags delay in new OPEC+ oil quotas",
-      "impact": "Uncertainty over oil supply and Gulf shipping can affect India’s import costs and margins at airlines, refiners and other fuel-intensive companies.",
-      "source": "Reuters",
-      "url": "https://www.reuters.com/business/energy/opec-set-output-quotas-when-security-issues-resolved-saudi-arabia-says-2026-12-15/",
-      "published_at": "2026-12-15T10:38:27Z"
     }
   ]
 }
