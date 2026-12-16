@@ -19,7 +19,10 @@ from upstox_data import Client, FeedError
 
 COLUMNS = ["open", "high", "low", "close", "volume"]
 NIFTY = "NSE_INDEX|Nifty 50"
-INDICES = {"bank": "NSE_INDEX|Nifty Bank", "vix": "NSE_INDEX|India VIX"}
+INDICES = {k:"NSE_INDEX|"+v for k,v in {
+    "bank":"Nifty Bank","vix":"India VIX","it":"Nifty IT","auto":"Nifty Auto",
+    "pharma":"Nifty Pharma","fmcg":"Nifty FMCG","metal":"Nifty Metal",
+    "realty":"Nifty Realty","energy":"Nifty Energy"}.items()}
 SOURCE = "Upstox V3 OHLCV"
 ROOT = Path(__file__).resolve().parent
 
@@ -81,7 +84,7 @@ def wait(mode, now, reason, **metrics):
             "metrics": {"reason": reason, **metrics}}
 
 
-def intraday_pass(feed, universe, keys, now, holidays, *, clock=None):
+def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None):
     day = now.date()
     open_day, reason = session_status(day, holidays)
     if not open_day:
@@ -136,7 +139,27 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None):
     featured=results
     for row in featured:
         row.setdefault("time_ist",now.isoformat())
-    watches=intra.watch_candidates(data,list(data),expected_end,bias,featured,30)
+        row["checklist"]={k:True for k in ("vwap","ema","rvol","rsi","macd","adx","nifty")}
+        row["checklist"]["opening_move" if row.get("setup")==intra.EARLY_SETUP else "orb"]=True
+        row["current_price"]=float(data[row["sym"]].close.iloc[-1])
+        if row.get("setup")==intra.EARLY_SETUP and "opening_high" in row:
+            row.setdefault("breakout",row["opening_high"])
+    add_instrument_news(featured,keys,news)
+    movers=[]
+    breadth={"up":0,"down":0,"flat":0,"universe":len(data)}
+    for sym,bars in data.items():
+        matching=intra.completed_session(bars,expected_end)
+        before=bars[bars.index.date<day]
+        if matching.empty or before.empty or before.close.iloc[-1]<=0:
+            continue
+        price=float(matching.close.iloc[-1]); delta=100*(price/float(before.close.iloc[-1])-1)
+        breadth["up" if delta>0 else "down" if delta<0 else "flat"]+=1
+        movers.append({"symbol":sym,"change":delta,"price":price,
+                       "turnover":float((matching.close*matching.volume).sum())})
+    metrics.update(completion_pct=round(100*len(data)/max(len(universe),1),1),
+      gainers=sorted(movers,key=lambda v:-v["change"])[:5],losers=sorted(movers,key=lambda v:v["change"])[:5],
+      active=sorted(movers,key=lambda v:-v["turnover"])[:5])
+    watches=intra.watch_candidates(data,list(data),expected_end,bias,featured,len(data))
     charts={}
     for symbol in {x.get("sym") or x.get("symbol") for x in featured[:30]+watches}:
         if symbol in data:
@@ -154,12 +177,54 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None):
             continue
     return {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
             "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": featured,
-            "watches": watches, "lookup": [], "charts": charts, "indices": indices, "chart_time_basis":"candle_end",
+            "watches": watches, "lookup": [], "charts": charts, "indices": indices,"breadth":breadth,"chart_time_basis":"candle_end",
             "metrics": {**metrics, "bias": bias, "buy_count": len(results),
-             "watch_count":len(watches),"phase":"EARLY" if early else "OPENING_RANGE"}}
+             "watch_count":len(watches),"rejected_count":max(0,len(data)-len(watches)-len(featured)),"phase":"EARLY" if early else "OPENING_RANGE"}}
 
 
-def delivery_pass(feed, members, keys, now, holidays, prior=None):
+def add_instrument_news(rows,keys,news):
+    if news is None:
+        return
+    symbols=[(x.get("sym") or x.get("symbol")) for x in rows[:10]]
+    chosen={sym:keys[sym] for sym in symbols if sym in keys}
+    if not chosen:
+        return
+    try:
+        items=news(list(dict.fromkeys(chosen.values())))
+    except FeedError:
+        return
+    block=items.get("data",{}) if isinstance(items,dict) and items.get("status")=="success" else {}
+    if not isinstance(block,dict):
+        return
+    for x in rows[:10]:
+        row = x.get("sym") or x.get("symbol")
+        articles=[]
+        draft=block.get(chosen.get(row),[])
+        for a in (draft if isinstance(draft,list) else [])[:8]:
+            if not isinstance(a,dict):
+                continue
+            from urllib.parse import urlsplit
+            link=str(a.get("article_link",""))
+            try:
+                parsed=urlsplit(link)
+            except ValueError:
+                continue
+            if parsed.scheme!="https" or parsed.hostname!="upstox.com" or not parsed.path.startswith("/news/"):
+                continue
+            try:
+                stamp=pd.to_datetime(a["published_time"],unit="ms",utc=True)
+            except (KeyError,ValueError,TypeError,OverflowError):
+                continue
+            title=str(a.get("heading","")).strip()[:170]
+            now=pd.Timestamp.now(tz="UTC")
+            if not title or not now-pd.Timedelta(days=7)<=stamp<=now:
+                continue
+            articles.append({"title":title,"publisher":"Upstox","published":stamp.isoformat(),"link":link})
+        if articles:
+            x["news"]={"articles":articles[:3]}
+
+
+def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
     day = delivery.latest_session(now, holidays)
     open_day, reason = session_status(day, holidays)
     if not open_day:
@@ -197,6 +262,17 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None):
                 result["indices"][label]=q
         except FeedError:
             continue
+    if result["status"]!="WAIT":
+        add_instrument_news(result["signals"],keys,news)
+        rank=[]
+        for sym,data in frames.items():
+            bar=delivery.validate(data,day)
+            if delivery.has_recent(bar,day,holidays,20):
+                traded=float((bar.close*bar.volume).tail(20).mean()/10_000_000)
+                if traded>=delivery.MIN_TURNOVER:
+                    rank.append((traded,sym))
+        result["opening_liquidity_session"]=result["session"]
+        result["opening_liquidity_symbols"]=[sym for _,sym in sorted(rank,key=lambda x:(-x[0],x[1]))[:300]]
     if result["status"]!="WAIT" and prior is not None:
         from dashboard import delivery_entry_hit_rate
         history=list(prior.get("dashboard_history",[]))
@@ -316,7 +392,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 direct=client_factory()
                 keys=direct.instruments()
                 client=SessionHistory(direct)
-            result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock)
+            result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock,news=job.news if job is not None else None)
         except (FeedError,OSError,ValueError) as exc:
             reason=str(exc) if isinstance(exc,FeedError) else "Upstox instruments or candles were unavailable."
             result=wait("intraday",clock(),reason)
@@ -347,8 +423,15 @@ def main():
             from upstox_owner_job import OwnerJob
             job=OwnerJob()
             if a.watch:
+
+                try:
+                    prior=job.state("delivery")
+                except FeedError:
+                    prior={}
+                previous=delivery.latest_session(now,holidays).isoformat()
+                ranked=prior.get("opening_liquidity_symbols",[]) if prior.get("opening_liquidity_session")==previous else []
                 watch_intraday(job,a.out,lambda:Client("owner-bridge-placeholder-unused",reader=job.read),
-                               requested or intra.opening_fallback_symbols(),holidays)
+                               requested or ranked or intra.opening_fallback_symbols(),holidays)
                 return 0
             feed=Client("owner-bridge-placeholder-unused",reader=job.read)
         else:
@@ -357,14 +440,14 @@ def main():
         keys=feed.instruments()
         if a.mode=="intraday":
             universe=requested or intra.opening_fallback_symbols()
-            result=intraday_pass(feed,universe,keys,now,holidays,clock=lambda: pd.Timestamp.now(tz=intra.IST))
+            result=intraday_pass(feed,universe,keys,now,holidays,clock=lambda: pd.Timestamp.now(tz=intra.IST),news=job.news if job is not None else None)
         elif a.mode=="close":
             if job is None:
                 raise FeedError("The closing scan requires private published history.")
             result=closing_pass(feed,keys,now,holidays,job.state("intraday"))
         else:
             members={x:{"name":x,"series":"EQ"} for x in requested} if requested else delivery.fetch_nifty500()
-            result=delivery_pass(feed,members,keys,now,holidays,job.state("delivery") if job is not None else None)
+            result=delivery_pass(feed,members,keys,now,holidays,job.state("delivery") if job is not None else None,job.news if job is not None else None)
             result=report_status(result,None,a.out,"delivery")
     except (FeedError,OSError,ValueError) as exc:
         # Do not log raw prices or upstream response bodies from an authenticated request.
