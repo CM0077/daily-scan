@@ -5,7 +5,6 @@ const REF = "professional-upgrade";
 const WORKFLOW = "/workflows/screener.yml";
 const CRON = "42 3 * * MON-FRI"; // 09:12 IST; primary remains 09:05.
 const UPSTOX_WORKFLOW = "/workflows/upstox-owner.yml";
-const UPSTOX_CRON = "47 3 * * MON-FRI"; // 09:17 IST; owner primary remains 09:14.
 const UPSTOX_PRIMARY_TITLE = "Upstox owner scanner (intraday)";
 const UPSTOX_BACKUP_TITLE = "Upstox owner scanner (intraday backup)";
 const UPSTOX_NOT_OPENING = new Set([
@@ -32,18 +31,17 @@ async function request(fetcher, url, label, init = {}) {
   return res;
 }
 
-export async function decide(event, env, fetcher = fetch, clock = () => new Date()) {
+async function decideFor(event, env, fetcher, clock, upstox) {
   const cron = event.cron?.trim().toUpperCase();
-  const upstox = [UPSTOX_CRON, "47 3 * * 2-6"].includes(cron);
-  if (!upstox && ![CRON, "42 3 * * 2-6"].includes(cron)) return { result: "unexpected_trigger" };
+  if (![CRON, "42 3 * * 2-6"].includes(cron)) return { result: "unexpected_trigger" };
   const workflow = upstox ? UPSTOX_WORKFLOW : WORKFLOW;
   const scheduled = session(new Date(event.scheduledTime));
   const current = session(clock());
   const goodWindow = () => {
     const now = session(clock());
-    return now.day === scheduled.day && now.minute >= (upstox ? 557 : 552) && now.minute < 560;
+    return now.day === scheduled.day && now.minute >= 552 && now.minute < 560;
   };
-  if (scheduled.week === 0 || scheduled.week === 6 || (upstox && scheduled.minute !== 557) || !goodWindow()) return { result: "outside_opening_window", day: current.day };
+  if (scheduled.week === 0 || scheduled.week === 6 || (upstox && scheduled.minute !== 552) || !goodWindow()) return { result: "outside_opening_window", day: current.day };
 
   const day = scheduled.day;
   if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
@@ -102,8 +100,36 @@ export async function decide(event, env, fetcher = fetch, clock = () => new Date
   return { result: "backup_dispatched", day, ...(Number.isSafeInteger(info.workflow_run_id) ? { run_id: info.workflow_run_id } : {}) };
 }
 
+// Keep the original Yahoo decision contract for callers and regression tests.
+export function decide(event, env, fetcher = fetch, clock = () => new Date()) {
+  return decideFor(event, env, fetcher, clock, false);
+}
+
+export function decideOwner(event, env, fetcher = fetch, clock = () => new Date()) {
+  return decideFor(event, env, fetcher, clock, true);
+}
+
+export async function openingChecks(event, env, fetcher = fetch, clock = () => new Date()) {
+  const results = await Promise.allSettled([
+    decide(event, env, fetcher, clock),
+    decideOwner(event, env, fetcher, clock),
+  ]);
+  return results.map((r, i) => {
+    const scanner = i === 0 ? "yahoo" : "upstox";
+    if (r.status === "fulfilled") return { scanner, ...r.value };
+    const reason = r.reason?.message ?? "";
+    // Log only known internal status messages. A rejected fetch may contain
+    // sensitive details and an ambiguous POST must not trigger a retry.
+    const safe = /^(?:(?:Resolve scanner repository|NSE calendar|List workflow runs|List workflow jobs|Dispatch workflow) returned HTTP \d{3}|Cannot verify the complete (?:run|job) list|Unexpected scanner repository identity|Invalid workflow run ID|Missing NSE_GITHUB_TOKEN Worker secret)$/.test(reason);
+    return { scanner, result: "check_failed", reason: safe ? reason : "GitHub or network verification failed" };
+  });
+}
+
 export default {
   async scheduled(event, env) {
-    console.log(JSON.stringify(await decide(event, env)));
+    for (const result of await openingChecks(event, env)) {
+      const log = result.result === "check_failed" ? console.error : console.log;
+      log(JSON.stringify(result));
+    }
   }
 };
