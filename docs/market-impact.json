@@ -1,8 +1,17 @@
 {
   "version": 1,
-  "checked_at": "2026-12-16T17:30:32.936+05:30",
+  "checked_at": "2026-12-16T19:29:41.242+05:30",
   "status": "verified",
   "items": [
+    {
+      "category": "CRUDE",
+      "status": "market_move",
+      "headline": "Brent rebounds 2.8% to $85.52 as Gulf shipping risks rise",
+      "impact": "Brent rose to $85.52 at 19:00 IST after settling at a four-month low. If the rebound holds, it could raise India’s oil import costs.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/business/energy/oil-prices-edge-higher-us-inventory-draw-2026-12-16/",
+      "published_at": "2026-12-16T02:04:24Z"
+    },
     {
       "category": "INFLATION",
       "status": "confirmed",
@@ -11,15 +20,6 @@
       "source": "Reuters",
       "url": "https://www.reuters.com/markets/asia/india-business-growth-hits-7-month-high-confidence-dips-pmi-shows-2026-12-16/",
       "published_at": "2026-12-16T05:05:00Z"
-    },
-    {
-      "category": "CRUDE",
-      "status": "market_move",
-      "headline": "Brent crude settles 1.9% lower at $83.17, its lowest close in four months",
-      "impact": "Brent finished at $83.17 a barrel, down from $84.78 on Monday. If lower prices persist, they could ease India’s oil import bill and fuel costs.",
-      "source": "The Wall Street Journal",
-      "url": "https://www.wsj.com/business/energy-oil/oil-slips-as-global-surplus-prospects-outweigh-hormuz-risks-e8965a3d",
-      "published_at": "2026-12-15T20:57:00Z"
     },
     {
       "category": "TRADE",
