@@ -106,9 +106,12 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
         return wait("intraday", now, "Upstox instrument coverage is too low.", universe=len(universe), received=0)
 
     deadline = expected_end + intra.CANDLE
+    previous = delivery.latest_session(now, holidays)
 
     def near_boundary():
         return clock is not None and (deadline - clock()).total_seconds() <= BRIDGE_RESERVE_SECONDS
+
+    missing_history = set()
 
     def fetch(key):
         today = frame(feed.candles(key, "minutes", 5))
@@ -116,19 +119,25 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
         if completed.empty or intra.has_session_gaps(completed) or completed.index[-1] + intra.CANDLE != expected_end:
             return None
         history = frame(completed_history(feed, key, day))
-        history = history.loc[history.index.date < day]
-        if history.empty:
+        history = history.loc[history.index.date < day].between_time("09:15", "15:25")
+        if history.empty or history.index[-1].date() != previous:
+            missing_history.add(key)
             return None
         return pd.concat([history, completed]).sort_index()
 
     benchmark = fetch(NIFTY)
+    if NIFTY in missing_history:
+        return wait("intraday", now, f"Waiting for Nifty 50 history for {previous}. No older baseline used.",
+                    universe=len(universe), received=0)
     if benchmark is None:
         return wait("intraday", now, "No fresh, complete Nifty 50 candles for this 5-minute boundary.", universe=len(universe), received=0)
     if not early and expected_end.time() < intra.ORB_FIRST_SIGNAL:
         return wait("intraday", now, "Waiting for opening-range confirmation.")
     data = batch(allowed, lambda symbol: fetch(keys[symbol]))
     volumes={}
-    missing={sym:("No EQ instrument" if sym not in keys else "Candle gap or missing history") for sym in universe if sym not in data}
+    missing={sym:("No EQ instrument" if sym not in keys else
+                  f"Missing history for {previous}" if keys[sym] in missing_history else
+                  "Candle gap or missing history") for sym in universe if sym not in data}
     for sym, raw in list(data.items()):
         pv = raw[["volume"]].copy()
         pv["day"] = raw.index.date
@@ -528,18 +537,25 @@ def write_private(path, result):
 
 class SessionHistory:
     """Only cache completed historical input during one unattended session."""
-    def __init__(self, feed):
+    def __init__(self, feed, previous=None):
         self.feed, self.data = feed, {}
+        self.previous = previous
+        self.retried = set()
 
     def candles(self, key, unit, interval, start=None, end=None):
         if end is None:
             return self.feed.candles(key, unit, interval)
         tag=(key,unit,interval,start,end)
         if tag not in self.data:
-            # A valid empty result for this fixed, completed date range means
-            # no baseline. Reuse it rather than repeatedly hitting the provider.
-            # FeedError isn't cached, so transient failures can be rechecked.
-            self.data[tag] = self.feed.candles(key, unit, interval, start, end)
+            rows = self.feed.candles(key, unit, interval, start, end)
+            if self.previous is not None and unit == "minutes":
+                # The archive can lag across midnight. Retry the benchmark on
+                # each scan and an individual missing baseline only once.
+                last = pd.Timestamp(rows[-1][0]).tz_convert(intra.IST).date() if rows else None
+                if last != self.previous and (key == NIFTY or tag not in self.retried):
+                    self.retried.add(tag)
+                    return rows
+            self.data[tag] = rows
         return self.data[tag]
 
 
@@ -621,7 +637,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             try:
                 direct = client_factory()
                 keys = direct.instruments()
-                client = SessionHistory(direct)
+                client = SessionHistory(direct, delivery.latest_session(started, holidays))
                 warm_history(client, universe, keys, session, cutoff, clock)
             except (FeedError, OSError, ValueError):
                 # The normal scan retries initialization as needed and fails
@@ -657,7 +673,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             if client is None:
                 direct=client_factory()
                 keys=direct.instruments()
-                client=SessionHistory(direct)
+                client=SessionHistory(direct, delivery.latest_session(started, holidays))
             result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock,news=job.news if job is not None else None)
             if result["status"] != "WAIT" and isinstance(client.feed,Client):
                 client.feed.completed_scan()

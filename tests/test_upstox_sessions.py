@@ -95,3 +95,34 @@ class SessionChecks(TestCase):
             with self.assertRaisesRegex(FeedError,'delivery'):
                 release_check(job, now, HOLIDAYS)
         job.publish.assert_not_called()
+
+    def test_delayed_archive_cannot_become_yesterdays_baseline(self):
+        now = stamp('2026-12-16 09:20')
+        previous = stamp('2026-12-15').date()
+        class Lagged(Market):
+            ready = False
+            def candles(self, key, unit, interval, start=None, end=None):
+                rows = super().candles(key, unit, interval, start, end)
+                if end and not self.ready:
+                    return [r for r in rows if r[0].date() < previous]
+                return rows
+        upstream = Lagged()
+        client = scan.SessionHistory(upstream, previous)
+        scan.warm_history(client, list(KEYS), KEYS, DAY, now, lambda: now-scan.intra.CANDLE)
+        result = scan.intraday_pass(client, list(KEYS), KEYS, now, HOLIDAYS)
+        self.assertEqual(result['status'], 'WAIT')
+        self.assertIn('2026-12-15', result['metrics']['reason'])
+        self.assertFalse(result['signals'])
+        upstream.ready = True
+        result = scan.intraday_pass(client, list(KEYS), KEYS, now, HOLIDAYS)
+        self.assertEqual(result['status'], 'DO NOT BUY')
+        self.assertEqual(result['metrics']['received'], 1)
+
+    def test_missing_equity_history_has_bounded_retry(self):
+        previous = stamp('2026-12-15').date()
+        reader = Mock()
+        reader.candles.return_value = []
+        feed = scan.SessionHistory(reader, previous)
+        for _ in range(8):
+            self.assertEqual(scan.completed_history(feed, KEYS["RELIANCE"], DAY), [])
+        self.assertEqual(reader.candles.call_count, 2)
