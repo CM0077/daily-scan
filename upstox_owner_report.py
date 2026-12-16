@@ -19,7 +19,7 @@ def price(value):
         return "--"
 
 
-def pdf(mode, session, rows, measured=(), shadow=()):
+def pdf(mode, session, rows, measured=(), shadow=(), *, coverage=None):
     title=f"Daily Scan | Upstox {mode.title()} | {session}"
     out=BytesIO()
     doc=SimpleDocTemplate(out,pagesize=landscape(A4),leftMargin=29,rightMargin=29,topMargin=28,bottomMargin=28,title=title)
@@ -39,8 +39,18 @@ def pdf(mode, session, rows, measured=(), shadow=()):
         detail="Daily signals follow the close. Prices are in INR. Paper outcomes start from the next session."
     story=[Paragraph(title,styles["Title"]),Paragraph(
         "Research only. "+detail+" Dashes indicate missing observations.",styles["Normal"]),Spacer(1,14)]
+    partial = False
+    if mode == "intraday" and coverage:
+        total = sum(coverage.values())
+        partial = coverage["timely"] != total
+        label = "Partial coverage" if partial else "Complete coverage"
+        story.append(Paragraph(
+            f"{label} | {coverage['timely']}/{total} on time, {coverage['late']} late, "
+            f"{coverage['wait']} WAIT, {coverage['missing']} unconfirmed.", styles["Heading3"]))
     if not data:
-        story.append(Paragraph("No BUY signals were recorded in this completed scan.",styles["Normal"]))
+        note = ("No BUY was recorded. Incomplete coverage prevents a full-session conclusion."
+                if partial else "No BUY signals were recorded in this completed scan.")
+        story.append(Paragraph(note, styles["Normal"]))
     else:
         table=LongTable([header,*data],colWidths=widths,repeatRows=1)
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#183350")),

@@ -64,6 +64,17 @@ def audit_event(events):
     return next((r for r in events if r.get('type')=='OWNER_AUDIT'), {})
 
 
+def receipt_counts(event, session, opening=False):
+    """Count only the expected candle boundaries for this session."""
+    slots = event.get("days", {}).get(str(session), {})
+    counts = dict(timely=0, late=0, wait=0, missing=0)
+    for minute in range(OPEN, (OPEN if opening else LAST) + 1, 5):
+        key = {"ok": "timely", "late": "late", "WAIT": "wait"}.get(
+            slots.get(str(minute)), "missing")
+        counts[key] += 1
+    return counts
+
+
 def audit(events, now, holidays):
     """Use acknowledged publications only. Count missing intervening sessions."""
     prior = audit_event(events)

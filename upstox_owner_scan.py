@@ -474,6 +474,12 @@ def closing_pass(feed, keys, now, holidays, prior):
     sessions={**prior.get("outcome_sessions",{}),daykey:outcomes}
     sessions=dict(sorted(sessions.items())[-90:])
     result=wait("intraday",now,"Session ended. The independent Upstox closing report is available.")
+    coverage = qa.receipt_counts(audit, daykey)
+    result["metrics"]["coverage"] = coverage
+    if coverage["timely"] < qa.SLOTS:
+        result["metrics"]["reason"] = (
+            f"Partial session. {coverage['timely']}/{qa.SLOTS} scans confirmed on time. "
+            "The closing report covers recorded signals only.")
     summary=qa.evidence([r for group in sessions.values() for r in group if r.get("session")],"intraday")
     summary["learning"]=insights.evidence([r for group in sessions.values() for r in group if r.get("session")],daykey)
     summary["shadow"]=qa.shadow_history(audit,daykey,trials)
@@ -489,7 +495,7 @@ def closing_pass(feed, keys, now, holidays, prior):
         except (FeedError,ValueError,OSError):
             result['historical_sample']={}
     result.update(events=[audit],paper_summary=summary,paper_candidates=trials,session=daykey,outcome_date=daykey,outcomes=outcomes,outcome_sessions=sessions,entry_hit_rate=hit_rate(sessions),
-                  private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials),performance=intraday_performance(sessions,day))
+                  private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials,coverage=coverage),performance=intraday_performance(sessions,day))
     return result
 
 

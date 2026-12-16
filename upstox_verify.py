@@ -1,45 +1,113 @@
-"""Independent private receipt check. Only generic health messages leave the runner."""
+"""Check private publication health without logging prices, symbols or credentials."""
 import json
+from pathlib import Path
 import sys
 from time import sleep
-from upstox_data import FeedError
-from pathlib import Path
+
 import pandas as pd
-from upstox_owner_job import OwnerJob
+
 from session_calendar import session_status
-from upstox_audit import audit_event, OPEN, LAST
+from upstox_audit import audit_event, receipt_counts
+from upstox_data import Client, FeedError
+from upstox_owner_job import OwnerJob
+
+
+def due_session(now, opening):
+    """Use the latest elapsed weekday check in IST, even after a midnight delay."""
+    local = now.tz_convert("Asia/Kolkata")
+    deadline = local.normalize() + pd.Timedelta(hours=9 if opening else 14,
+                                               minutes=24 if opening else 38)
+    if local < deadline:
+        deadline -= pd.Timedelta(days=1)
+    while deadline.weekday() >= 5:
+        deadline -= pd.Timedelta(days=1)
+    return deadline
 
 
 def verify(state, now, opening):
-    event=audit_event(state.get('events',[]))
-    slots=event.get('days',{}).get(str(now.date()),{})
-    return all(slots.get(str(i))=='ok' for i in range(OPEN, (OPEN if opening else LAST)+1,5))
+    event = audit_event(state.get("events", []))
+    counts = receipt_counts(event, now.date(), opening)
+    return counts["timely"] == sum(counts.values())
 
 
-def confirmed(job,now,opening,delay=sleep):
+def summary(state, session, opening=False):
+    counts = receipt_counts(audit_event(state.get("events", [])), session, opening)
+    return (f"{session} IST: {counts['timely']}/{sum(counts.values())} on time, "
+            f"{counts['late']} late, {counts['wait']} WAIT, "
+            f"{counts['missing']} unconfirmed.")
+
+
+def confirmed(job, now, opening, delay=sleep, report=None):
     """Allow a newly persisted receipt to propagate, keeping the original deadline."""
-    for pause in (0,10,20):
+    last = None
+    for pause in (0, 10, 20):
         if pause:
             delay(pause)
         try:
-            state=job.state('intraday')
+            last = job.state("intraday")
         except FeedError as exc:
-            if any(x in str(exc).lower() for x in ('token','authorization','403','rate limit')):
+            if any(x in str(exc).lower() for x in ("token", "authorization", "403", "rate limit")):
                 raise
             continue
-        if verify(state,now,opening):
+        if verify(last, now, opening):
+            if report:
+                report(summary(last, now.date(), opening))
             return True
+    if report:
+        report(summary(last, now.date(), opening) if last is not None
+               else f"{now.date()} IST: private receipt storage unavailable.")
     return False
 
 
-if __name__=='__main__':
-    now=pd.Timestamp.now(tz='Asia/Kolkata')
-    holidays=json.loads(Path('exchange_holidays.json').read_text())
-    ok,reason=session_status(now.date(),holidays)
-    if not ok:
-        if 'verified' in reason:
-            sys.exit('Calendar requires verification.')
-        sys.exit(0)
-    if not confirmed(OwnerJob(),now,sys.argv[1]=='open'):
-        sys.exit('Upstox publication missing, late or incomplete. Check the private owner dashboard.')
-    print('Verified owner publication receipts.')
+def release_check(job, now, holidays):
+    """Read the last completed report inventory. Never publish or replay a scan."""
+    from delivery_screener import latest_session
+    session = latest_session(now, holidays)
+    if not session_status(session, holidays)[0]:
+        raise FeedError("Calendar requires verification.")
+    missing = []
+    for mode in ("intraday", "delivery"):
+        state = job.state(mode)
+        if mode == "intraday":
+            print(summary(state, session))
+            if not verify(state, pd.Timestamp(session), False):
+                print("::warning::Previous session has incomplete receipt coverage.")
+        if f"upstox_{mode}_{session}.pdf" not in state.get("report_files", []):
+            missing.append(mode)
+    if missing:
+        raise FeedError(f"{session} missing report receipts: {', '.join(missing)}")
+    print(f"{session} IST: both private report receipts verified.")
+    # Avoid competing with the active scanner for candle quota.
+    if now.hour < 8 or now.hour >= 18:
+        client = Client("owner-bridge-placeholder-unused", reader=job.read)
+        bars = client.candles("NSE_INDEX|Nifty 50", "days", 1, session, session)
+        if not any(pd.Timestamp(r[0]).tz_convert("Asia/Kolkata").date() == session for r in bars):
+            raise FeedError("No completed benchmark bar for the report date.")
+        print("Read-only Upstox benchmark check passed.")
+
+
+def main(check):
+    if check not in ("open", "full", "release"):
+        sys.exit("Unknown publication check.")
+    now = pd.Timestamp.now(tz="Asia/Kolkata")
+    holidays = json.loads(Path("exchange_holidays.json").read_text())
+    if check == "release":
+        release_check(OwnerJob(), now, holidays)
+        return
+    opening = check == "open"
+    target = due_session(now, opening)
+    active, reason = session_status(target.date(), holidays)
+    if not active:
+        if "verified" in reason:
+            sys.exit("Calendar requires verification.")
+        print(f"{target.date()} IST: no regular session scheduled.")
+        return
+    if not confirmed(OwnerJob(), target, opening, report=print):
+        sys.exit(f"{target.date()} IST: Upstox publications missing, late or incomplete.")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1])
+    except FeedError as exc:
+        sys.exit(str(exc))
