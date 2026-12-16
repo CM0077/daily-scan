@@ -1,7 +1,7 @@
 """Owner research, calculated from existing data. Never submit or promote a signal."""
-from math import isfinite
 import numpy as np
 import pandas as pd
+import upstox_quality as quality
 
 SECTORS = {'bank':'Banks','it':'IT','auto':'Auto','pharma':'Pharma','fmcg':'FMCG',
            'metal':'Metals','realty':'Real estate','energy':'Energy'}
@@ -86,8 +86,11 @@ def environment(indices, breadth, bias):
         return q.get('session_change') if not q.get('delayed') else None
     ref=pct('nifty')
     vix=pct('vix')
-    total=sum(breadth.get(k,0) for k in ('up','down','flat'))
-    advancing=round(100*breadth['up']/total,1) if total else None
+    # The two scanner modes use different names for the same breadth counts.
+    counts=[next((breadth[k] for k in names if k in breadth),None)
+            for names in [('up','advances','advance'),('down','declines','decline'),('flat','unchanged')]]
+    total=sum(counts) if all(quality.finite(x) and x>=0 for x in counts) else 0
+    advancing=round(100*counts[0]/total,1) if total else None
     label='Insufficient data'
     if ref is not None and total:
         label=('Broad uptrend' if bias in ('LONG','BULLISH') and advancing>=60
@@ -149,17 +152,26 @@ def estimate(model,score):
     return float(1/(1+np.exp(-np.clip(model['intercept']+model['slope']*z,-20,20))))
 
 
+def settled_trades(rows,asof):
+    seen=set()
+    for r in rows:
+        p=r.get('paper') or {}
+        session=r.get('session')
+        end=str(p.get('ended',''))[:10]
+        key=(session,r.get('sym'))
+        if (p.get('state')!='closed' or p.get('version')!='owner-v1' or not quality.day(session)
+                or not quality.day(end) or not session<=end<=asof or not quality.finite(p.get('net'))):
+            continue
+        if r.get('sym') and key in seen:
+            continue
+        seen.add(key)
+        yield r
+
+
 def walk(rows,asof):
     """Exclude same-day exits from each training window. Freeze for each 5-date fold."""
-    data=[]
-    for r in rows:
-        p=r.get('paper',{})
-        end=str(p.get('ended',''))[:10]
-        if (p.get('state')!='closed' or p.get('version')!='owner-v1' or r.get('score') is None
-              or not r.get('session') or not r['session']<=end<=asof or p.get('net') is None):
-            continue
-        if isfinite(float(r['score'])) and isfinite(float(p['net'])):
-            data.append((r['session'],float(r['score']),int(p['net']>0),end))
+    data=[(r['session'],float(r['score']),int(r['paper']['net']>0),r['paper']['ended'][:10])
+          for r in settled_trades(rows,asof) if quality.finite(r.get('score'))]
     dates=sorted({r[0] for r in data})
     predictions=[]
     folds=0
@@ -196,27 +208,27 @@ def predict(signals,info,session):
 
 
 def forecast(row):
-    return {k:row[k] for k in ('paper_probability','model_through','base_probability','observed_regime') if k in row}
+    return {k:row[k] for k in ('paper_probability','model_through','base_probability','observed_regime','screen_v1') if k in row}
 
 
 def evidence(rows,asof):
     info=walk(rows,asof)
-    settled=[r for r in rows if r.get('paper',{}).get('state')=='closed'
-             and r['paper'].get('version')=='owner-v1' and r['paper']['ended'][:10]<=asof]
+    info['comparison']=quality.compare(rows,asof)
+    settled=list(settled_trades(rows,asof))
     if settled:
-        values=np.array([r['paper']['pct'] for r in settled if r['paper'].get('pct') is not None])
+        values=np.array([r['paper']['pct'] for r in settled if quality.finite(r['paper'].get('pct'))])
         if len(values):
             info['risk']=dict(n=len(values),win_pct=round(float(np.mean(values>0)*100),2),
                               median=round(float(np.median(values)),3),worst=round(float(min(values)),3),
                               downside=round(float(np.sqrt(np.mean(np.minimum(values,0)**2))),3))
     info['by_regime']=[]
     for regime in ('Broad uptrend','Broad downtrend','Mixed'):
-        subset=[r['paper']['pct'] for r in settled if r.get('observed_regime')==regime and r['paper'].get('pct') is not None]
+        subset=[r['paper']['pct'] for r in settled if r.get('observed_regime')==regime and quality.finite(r['paper'].get('pct'))]
         if subset:
             info['by_regime'].append(dict(name=regime,n=len(subset),avg=round(float(np.mean(subset)),3)))
-    measured=[r for r in rows if r.get('paper',{}).get('state')=='closed'
-              and 'paper_probability' in r and r.get('model_through','')<r['session']
-              and r['paper']['ended'][:10]<=asof]
+    measured=[r for r in settled if quality.day(r.get('model_through'))
+              and r['model_through']<r['session']
+              and all(quality.finite(r.get(k)) and 0<=r[k]<=1 for k in ('paper_probability','base_probability'))]
     info['prospective']=len(measured)
     if measured:
         for key in ('paper_probability','base_probability'):

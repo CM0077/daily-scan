@@ -40,3 +40,24 @@ The owner workflow requests an 08:49 IST start to allow for scheduler delays. It
 The Performance section uses two independent historical samples. The 16 symbols are fixed in upstox_extra.py. Delivery checks up to 60 sessions ending 20 sessions before the latest close. Intraday checks the previous four available dates at 10:30, with an assumed publication delay of 100 seconds. The sample is not historical index membership. The replay is descriptive and excluded from training and prospective validation. Portfolio limits use a fictional ₹100,000 basket at each scan, with 20% allocation per name, 0.5% planned risk per name and 1.5% aggregate. Positive return correlations of 0.75 or more and missing history exclude candidates. This is not an account exposure monitor.
 
 Additional data requires the scoped owner Worker in share-key/upstox-owner-worker.mjs. Its authenticated read route allows only fixed GET endpoints. It does not accept a caller URL. After opening, quote snapshots cover up to eight signals, watches and active names plus the nearest Nifty future. Options use nearest expiry every 15 minutes and after close. Annual consolidated data uses common reporting periods for up to eight Delivery names. BSE compares returned positive-volume quotes by ISIN across up to 270 NSE names. This is not an all-BSE universe. Quote imbalance is displayed liquidity only. Failed or absent feeds cannot alter the NSE rules. No account, holdings or orders are requested.
+
+## Prospective BUY filter
+
+The owner Performance view compares the existing BUY list with a fixed, experimental filter. Version `confirmation-1` is stored at the first acknowledged Intraday BUY or first new Delivery record per symbol and date. A repeated signal retains that assessment. Earlier records remain untracked. Results are kept separate by mode, and no rule is automatically promoted.
+
+The filter requires all of these conditions.
+
+- Intraday needs the latest completed 5, 15 and 30 minute candles to close above their opens. Delivery needs positive 5- and 20-session returns.
+- The stock must outperform Nifty over the session for Intraday or over 20 sessions for Delivery. At least half of the evaluated shares must have advanced.
+- Chaikin money flow and the change in on-balance volume must both be positive. The close must be above resistance within the existing ATR zone.
+- The estimated gain at target one must cover the estimated loss at the stop after doubling the assumed 0.05% slippage and 0.10% fees on each side.
+
+A missing input produces an incomplete assessment. For instance, the 09:20 scan cannot yet have a completed 30-minute candle. Reward and risk use the signal levels. Break-even is the stop loss divided by the sum of the loss and the target gain, assuming only those two possible exits. A target that fails to cover costs has no profitable break-even point. These estimates exclude gaps and time exits.
+
+The actual paper result uses the existing next-bar model. Cost sensitivity reprices the same exits using double friction and leaves the event order unchanged. The comparison lists all tracked BUYs, complete records, retained records, exclusions and incomplete assessments. The means weight closed trades equally. No fills, ambiguous bars and unresolved outcomes remain visible. Model evaluation excludes duplicate symbol-days, invalid training cutoffs, invalid probabilities and results from a different paper simulator.
+
+Within retained history, the first 20 signal dates form validation. The next 20 start strictly after validation exits. Each block needs at least 30 closed assessments with complete inputs, including 10 retained across five or more dates and 10 excluded. Unresolved comparable rows defer review. The retained average must be positive and beat the full comparable average at both cost levels in both blocks. Review also needs scrutiny of coverage, ambiguous bars, market regimes and correlated positions. These thresholds are research choices. They establish neither statistical significance nor future profitability.
+
+## Supplemental observations
+
+The nearest Nifty strike uses the common spot quote for the selected expiry. Missing sensitivities stay unavailable. The equity depth check estimates crossing both sides of up to five displayed levels using whole shares based on ₹20,000 at the best ask. Costs are in basis points of the midpoint, before fees. It never assumes undisplayed liquidity. Profit growth uses a positive prior annual profit, net margin uses positive revenue and the cash gap is operating cash flow less net profit. These observations use existing read-only snapshots. They do not feed historical training or the live BUY conditions.

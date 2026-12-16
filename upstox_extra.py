@@ -127,6 +127,9 @@ def accounts(ratios,income,balance,cash):
         a=assets[p]
         result.update(period=p,profit=profit[p],cfo=operating[p],
             growth=round(100*(sales[p]/sales[prior]-1),2) if sales.get(prior,0)>0 else None,
+            profit_growth=round(100*(profit[p]/profit[prior]-1),2) if profit.get(prior,0)>0 else None,
+            margin=round(100*profit[p]/sales[p],2) if sales[p]>0 else None,
+            cash_gap=round(operating[p]-profit[p],2),
             conversion=round(operating[p]/profit[p],2) if profit[p]>0 else None,
             liabilities_pct=round(100*a['total_liability']/a['total_asset'],2) if a['total_asset']>0 else None)
     return result
@@ -144,24 +147,82 @@ def book(q,now,live):
     opening=num(q.get('ohlc',{}).get('open'))
     if opening and opening>0:
         out['from_open']=round(100*(px/opening-1),2)
-    if bid and ask and 0<bid[0]['price']<ask[0]['price']:
-        b,s=[sum(float(v['quantity']) for v in side if v['price']>0 and v['quantity']>0) for side in (bid,ask)]
-        if b+s:
-            out.update(spread_bp=num(20000*(ask[0]['price']-bid[0]['price'])/(ask[0]['price']+bid[0]['price'])),
-                       imbalance=num((b-s)/(b+s)))
+    # Ignore empty exchange padding. Do not infer fills for missing or invalid depth.
+    def levels(side):
+        result=[]
+        for item in side:
+            if not isinstance(item,dict):
+                return []
+            price,qty=num(item.get('price')),num(item.get('quantity'))
+            if price==0 and qty==0:
+                continue
+            if not price or not qty or min(price,qty)<=0 or not qty.is_integer():
+                return []
+            result.append((price,int(qty)))
+        return result
+    bid,ask=levels(bid),levels(ask)
+    if (not bid or not ask or bid[0][0]>=ask[0][0] or bid!=sorted(bid,reverse=True)
+            or ask!=sorted(ask) or any(len(dict(x))!=len(x) for x in (bid,ask))):
+        return out
+    b,s=[sum(qty for _,qty in side) for side in (bid,ask)]
+    mid=(ask[0][0]+bid[0][0])/2
+    out.update(spread_bp=num(10000*(ask[0][0]-bid[0][0])/mid),
+               imbalance=num((b-s)/(b+s)),bid_qty=b,ask_qty=s)
+    if str(q.get('instrument_token','')).startswith(('NSE_EQ|','BSE_EQ|')):
+        qty=int(20000/ask[0][0])
+        if qty:
+            out['test_qty']=qty
+            if qty<=min(b,s):
+                def sweep(side):
+                    remaining,total=qty,0
+                    for price,available in side:
+                        filled=min(remaining,available)
+                        total+=filled*price
+                        remaining-=filled
+                    return total/qty
+                out['cross_bp']=num(10000*(sweep(ask)-sweep(bid))/mid)
     return out
 
 
 def chain(rows, expiry):
+    selected=[r for r in rows if isinstance(r,dict) and r.get('expiry')==expiry]
+    if not selected:
+        return {}
     totals={}
     for side in ('call','put'):
-        data=[r[side+'_options']['market_data'] for r in rows if r['expiry']==expiry]
-        if not data or any(num(x.get('oi')) is None or x['oi']<0 for x in data):
+        data=[(r.get(side+'_options') or {}).get('market_data') or {} for r in selected]
+        oi=[num(x.get('oi')) for x in data]
+        previous=[num(x.get('prev_oi')) for x in data]
+        if any(x is None or x<0 for x in oi):
             return {}
-        totals[side]=num(sum(x['oi'] for x in data))
-        if all(num(x.get('prev_oi')) is not None for x in data):
-            totals[side+'_delta']=num(totals[side]-sum(x['prev_oi'] for x in data))
-    return dict(totals,expiry=expiry,pcr=round(totals['put']/totals['call'],3) if totals['call'] else None)
+        totals[side]=num(sum(oi))
+        if all(x is not None and x>=0 for x in previous):
+            totals[side+'_delta']=num(totals[side]-sum(previous))
+    result=dict(totals,expiry=expiry,pcr=round(totals['put']/totals['call'],3) if totals['call'] else None)
+    strikes=[num(r.get('strike_price')) for r in selected]
+    spots={num(r.get('underlying_spot_price')) for r in selected}
+    if len(strikes)!=len(set(strikes)) and None not in strikes:
+        return {}
+    if len(spots)!=1 or any(not x or x<=0 for x in strikes+list(spots)):
+        return result
+    spot=spots.pop()
+    strike=min(strikes,key=lambda x:(abs(x-spot),x))
+    nearest=selected[strikes.index(strike)]
+    atm=dict(spot=spot,strike=strike)
+    for side in ('call','put'):
+        greeks=nearest[side+'_options'].get('option_greeks') or {}
+        values={}
+        if isinstance(greeks,dict):
+            for key in ('delta','gamma','vega','theta','iv'):
+                value=num(greeks.get(key))
+                if value is None or (key in ('gamma','vega','iv') and value<0):
+                    continue
+                if key=='delta' and not (0<=value<=1 if side=='call' else -1<=value<=0):
+                    continue
+                values[key]=value
+        atm[side]=values
+    result['nearest']=atm
+    return result
 
 
 def supplemental(job,keys,names,now,live):

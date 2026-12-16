@@ -15,6 +15,7 @@ import pandas as pd
 import upstox_audit as qa
 import upstox_extra as extra
 import upstox_insights as insights
+import upstox_quality as quality
 import delivery_screener as delivery
 import nse_live_screener as intra
 from session_calendar import session_status
@@ -225,13 +226,15 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
     finished = clock() if clock is not None else now
     if finished.floor("5min") != expected_end:
         return wait("intraday", finished, "The scan missed its 5-minute window; no stale signal published.", **metrics)
-    return {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
+    result = {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
             "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": featured,
             "context":insights.environment(indices,breadth,bias),
             "basket":basket,"technical_rows":diagnostics,"paper_candidates":trials,
             "watches": watches, "lookup": [], "charts": charts, "indices": indices,"breadth":breadth,"chart_time_basis":"candle_end",
             "metrics": {**metrics, "reason":technical_reason, "bias": bias, "buy_count": len(results),
              "watch_count":len(watches),"rejected_count":max(0,len(data)-len(watches)-len(featured)),"phase":"EARLY" if early else "OPENING_RANGE"}}
+    quality.attach(result)
+    return result
 
 
 def add_instrument_news(rows,keys,news):
@@ -345,6 +348,7 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
     if result["status"]!="WAIT":
         result["context"]=insights.environment(result["indices"],result["breadth"],result["metrics"].get("bias"))
         insights.daily_rows(result,frames,benchmark,day)
+        quality.attach(result)
         result['basket']=extra.risk(result['signals'],frames)
         if len(members)>=100:
             result['replay']=extra.safe_replay(frames,benchmark,day,holidays)
@@ -361,10 +365,12 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
     if result["status"]!="WAIT" and prior is not None:
         from dashboard import delivery_entry_hit_rate
         history=list(prior.get("dashboard_history",[]))
+        first_today=set()
         seen={(x["symbol"],x["session"]) for x in history}
         for buy in result["signals"]:
             sym=buy["sym"]
             if (sym,result["session"]) not in seen:
+                first_today.add(sym)
                 history.append({"symbol":sym,"session":result["session"],"time_ist":buy.get("signal_time",result["time_ist"]),
                     "side":"BUY","entry":buy["enter"],"stop":buy["stop"],"target1":buy["t1"],"target2":buy["t2"],"score":buy["score"]})
         older=prior.get("outcomes",[])
@@ -394,12 +400,13 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
         current={r["sym"]:r for r in result["signals"]}
         for row in result["outcomes"]:
             if row["session"]==day.isoformat() and row["sym"] in current:
-                if (row["sym"],row["session"]) not in by_key:
+                if row["sym"] in first_today and (row["sym"],row["session"]) not in by_key:
                     row.update(insights.forecast(current[row["sym"]]))
                 else:
                     for key in insights.forecast(current[row["sym"]]):
                         current[row["sym"]].pop(key,None)
                     current[row["sym"]].update(insights.forecast(row))
+        result["paper_summary"]["learning"]["comparison"]=quality.compare(result["outcomes"],day.isoformat())
         result["entry_hit_rate"]=delivery_entry_hit_rate(history,result["outcomes"],day.isoformat())
         result["performance"]=delivery.performance(result["outcomes"],day)
         result["events"]=delivery.make_events(prior.get("events",[]),result,result["outcomes"],older)[-200:]
@@ -620,6 +627,12 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             for signal in result["signals"]:
                 signal["observed_regime"]=result.get("context",{}).get("regime")
             insights.predict(result["signals"],result["paper_summary"].get("learning",{}),str(session))
+            # Repeated BUYs must display the original forecast from the first receipt.
+            for signal in result["signals"]:
+                if signal["sym"] in audit["forecasts"]:
+                    for key in insights.forecast(signal):
+                        signal.pop(key, None)
+                    signal.update(insights.forecast(audit["forecasts"][signal["sym"]]))
             finish=clock()
             if finish.floor("5min")!=slot:
                 result=wait("intraday",finish,"Missed the scan window. Waiting for a fresh candle.")
