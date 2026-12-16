@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decide } from "./worker.mjs";
+import { decide, decideOwner, openingChecks } from "./worker.mjs";
 
 const time = Date.parse("2026-12-16T09:12:00+05:30");
 const event = { cron: "42 3 * * MON-FRI", scheduledTime: time };
@@ -94,10 +94,10 @@ test("resolves the pre-rename name but never dispatches to a different repositor
   }
 });
 
-const ownerTime = Date.parse("2026-12-16T09:17:00+05:30");
-const ownerEvent = { cron: "47 3 * * MON-FRI", scheduledTime: ownerTime };
+const ownerTime = time;
+const ownerEvent = event;
 const owner = (extra = {}) => run({display_title:"Upstox owner scanner (intraday)", ...extra});
-const ownerCheck = (f, when = ownerTime, ev = ownerEvent) => decide(ev, env, f.fetcher, () => new Date(when));
+const ownerCheck = (f, when = ownerTime, ev = ownerEvent) => decideOwner(ev, env, f.fetcher, () => new Date(when));
 
 test("owner opening fallback targets only Upstox Intraday with watch input", async () => {
   const f = fixtures({runs:[
@@ -149,12 +149,12 @@ test("ambiguous owner mode, job result, or run list fails closed", async () => {
 });
 
 test("owner fallback never calls out for early, late, mismatched, or weekend cron", async () => {
-  const weekend=Date.parse("2026-12-19T09:17:00+05:30");
+  const weekend=Date.parse("2026-12-19T09:12:00+05:30");
   for (const [when,ev] of [
     [ownerTime-60000, ownerEvent],
-    [ownerTime+3*60000, ownerEvent],
+    [ownerTime+8*60000, ownerEvent],
     [ownerTime+24*60*60000,ownerEvent],
-    [ownerTime,{...ownerEvent,scheduledTime:time}],
+    [ownerTime,{...ownerEvent,scheduledTime:time+5*60000}],
     [weekend,{...ownerEvent,scheduledTime:weekend}],
   ]) {
     const f=fixtures();
@@ -170,7 +170,7 @@ test("an owner request that runs past 09:20 stops before lookup or dispatch",asy
     return f.fetcher(url,opts);
   };
   let late=false;
-  const result=await decide(ownerEvent,env,fetcher,()=>new Date(ownerTime+(late?3*60000:0)));
+  const result=await decideOwner(ownerEvent,env,fetcher,()=>new Date(ownerTime+(late?8*60000:0)));
   assert.equal(result.result,"outside_opening_window");
   assert.equal(f.calls.length,2);
   assert.equal(posts(f).length,0);
@@ -183,4 +183,49 @@ test("owner holiday and ambiguous POST do not retry",async()=>{
  const f=fixtures({post:503});
  await assert.rejects(()=>ownerCheck(f),/Dispatch workflow returned HTTP 503/);
  assert.equal(posts(f).length,1);
+});
+
+test("one 09:12 trigger checks both workflows in parallel and applies both independent decisions",async()=>{
+ const f=fixtures();
+ const requested=[];
+ let release;
+ const gate=new Promise(resolve=>{release=resolve});
+ const fetcher=async(url,opts)=>{
+   if(url.includes("/runs?")){
+     requested.push(url);
+     if(requested.length===2)release();
+     await gate;
+   }
+   return f.fetcher(url,opts);
+ };
+ const result=await openingChecks(event,env,fetcher,()=>new Date(time));
+ assert.deepEqual(result.map(({scanner,result})=>[scanner,result]),[["yahoo","backup_dispatched"],["upstox","backup_dispatched"]]);
+ assert.equal(posts(f).length,2);
+ assert.match(requested[0],/screener\.yml/);
+ assert.match(requested[1],/upstox-owner\.yml/);
+});
+
+test("either workflow lookup failure or partial list leaves the other independent",async()=>{
+ for(const broken of ["yahoo","upstox"]){
+   const f=fixtures();
+   const bad=broken==="yahoo"?"screener.yml":"upstox-owner.yml";
+   const good=broken==="yahoo"?"upstox-owner.yml":"screener.yml";
+   const fetcher=(url,opts)=>{
+     if(url.includes("/workflows/"+bad+"/runs?"))
+       return broken==="yahoo"?Response.json({total_count:51,workflow_runs:[]}):new Response(null,{status:503});
+     return f.fetcher(url,opts);
+   };
+   const result=await openingChecks(event,env,fetcher,()=>new Date(time));
+   assert.equal(result.find(x=>x.scanner===broken).result,"check_failed");
+   assert.equal(result.find(x=>x.scanner!==broken).result,"backup_dispatched");
+   assert.equal(posts(f).length,1);
+   assert(posts(f)[0][0].includes("/workflows/"+good+"/dispatches"));
+ }
+});
+
+test("retired 09:17 trigger is ignored on both paths even if still installed in the dashboard",async()=>{
+ const f=fixtures();
+ const result=await openingChecks({cron:"47 3 * * MON-FRI",scheduledTime:time+5*60000},env,f.fetcher,()=>new Date(time+5*60000));
+ assert.deepEqual(result.map(x=>x.result),["unexpected_trigger","unexpected_trigger"]);
+ assert.equal(f.calls.length,0);
 });
