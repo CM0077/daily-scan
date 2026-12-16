@@ -2,9 +2,6 @@ name: Upstox owner scanner
 run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
-  push:
-    branches: [professional-upgrade]
-    paths: ['.github/workflows/upstox-owner.yml']
   schedule:
     - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
@@ -60,25 +57,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$JOB_EVENT" == push ]]; then
-            if [[ "$(TZ=Asia/Kolkata date +%F)" != 2026-12-16 ]]; then exit 0; fi
-            python - <<'CHECK'
-          from upstox_owner_job import OwnerJob
-          from upstox_data import Client,FeedError
-          from upstox_owner_scan import NIFTY
-          import pandas as pd
-          from datetime import timedelta
-          c=Client("owner-bridge-placeholder-unused",reader=OwnerJob().read)
-          day=pd.Timestamp.now(tz="Asia/Kolkata").date()
-          for key in [NIFTY,'NSE_EQ|INE002A01018']:
-              for mode in ['history','current']:
-                  try:
-                      bars=c.candles(key,'days',1,*((day-timedelta(days=10),day) if mode=='history' else ()))
-                      print("Feed check",mode,len(bars),pd.Timestamp(bars[-1][0]).tz_convert("Asia/Kolkata").date() if bars else None)
-                  except FeedError as exc:
-                      print("Feed check",mode,str(exc))
-          CHECK
-          fi
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
