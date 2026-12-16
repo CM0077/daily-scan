@@ -33,7 +33,9 @@ class Market:
             return [(stamp(f"{DAY} {t}"), 108,111,107,110,1_500_000) for t in times]
         prior=scan.delivery.trading_days(start,end,HOLIDAYS)
         return [(stamp(f"{d} {t}"),100+i/10,101+i/10,99+i/10,100+i/10,200_000)
-                for i,d in enumerate(prior) for t in ("09:15","09:20","09:25","09:30")]
+                for i,d in enumerate(prior)
+                for t in ([f"{m//60:02d}:{m%60:02d}" for m in range(555,930,5)]
+                          if d==prior[-1] else ["09:15","09:20","09:25","09:30","15:25"])]
 
 
 class OwnerScanTests(unittest.TestCase):

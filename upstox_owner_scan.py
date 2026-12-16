@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import os
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from time import sleep
 
 import pandas as pd
@@ -39,13 +40,23 @@ def frame(rows):
         index=pd.to_datetime([r[0] for r in rows], utc=True).tz_convert(intra.IST))
 
 
+def feed_blocked(exc):
+    return any(t in str(exc).lower() for t in (
+        "token", "rate limit", "budget", "authorization", "http 401", "http 403", "http 429"))
+
+
+def retryable_read(exc):
+    return not feed_blocked(exc) and any(t in str(exc).lower() for t in (
+        "transport failure", "could not reach upstox", "could not complete read",
+        "http 500", "http 502", "http 503", "http 504"))
+
+
 def batch(names, fetch):
     def read(sym):
         try:
             return sym, fetch(sym)
         except FeedError as exc:
-            if ("token" in str(exc) or "rate limit" in str(exc)
-                    or "budget" in str(exc)):
+            if feed_blocked(exc):
                 raise
             return sym, None
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -91,7 +102,23 @@ def wait(mode, now, reason, **metrics):
             "metrics": {"reason": reason, **metrics}}
 
 
-def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None):
+def history_ready(rows, previous, key):
+    """Require the last regular close, and all 75 benchmark bars for that date."""
+    if not rows or previous is None:
+        return False
+    end = pd.Timestamp(previous, tz=intra.IST) + pd.Timedelta(hours=15, minutes=25)
+    # The feed adapter sorts, validates and de-duplicates timestamps in UTC.
+    for i in range(len(rows)-1, -1, -1):
+        if rows[i][0] <= end:
+            if rows[i][0] != end:
+                return False
+            if key != NIFTY:
+                return True
+            return i >= 74 and all(rows[i-j][0] == end - j*intra.CANDLE for j in range(75))
+    return False
+
+
+def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None, retry_delay=None):
     day = now.date()
     open_day, reason = session_status(day, holidays)
     if not open_day:
@@ -105,11 +132,12 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
     if len(allowed) < len(universe) * intra.MIN_DATA_COVERAGE or not allowed:
         return wait("intraday", now, "Upstox instrument coverage is too low.", universe=len(universe), received=0)
 
-    deadline = expected_end + intra.CANDLE
+    deadline = expected_end + pd.Timedelta(seconds=qa.GRACE)
     previous = delivery.latest_session(now, holidays)
 
     def near_boundary():
-        return clock is not None and (deadline - clock()).total_seconds() <= BRIDGE_RESERVE_SECONDS
+        # Reserve publication time and avoid starting optional calls late.
+        return clock is not None and (deadline - clock()).total_seconds() <= BRIDGE_RESERVE_SECONDS+15
 
     missing_history = set()
 
@@ -118,14 +146,32 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
         completed = intra.completed_session(today, expected_end)
         if completed.empty or intra.has_session_gaps(completed) or completed.index[-1] + intra.CANDLE != expected_end:
             return None
-        history = frame(completed_history(feed, key, day))
-        history = history.loc[history.index.date < day].between_time("09:15", "15:25")
-        if history.empty or history.index[-1].date() != previous:
+        rows = completed_history(feed, key, day)
+        if not history_ready(rows, previous, key):
             missing_history.add(key)
             return None
+        history = frame(rows)
+        history = history.loc[history.index.date < day].between_time("09:15", "15:25")
         return pd.concat([history, completed]).sort_index()
 
-    benchmark = fetch(NIFTY)
+    # Retry the benchmark alone, never a full regular shortlist. A delayed
+    # response must still belong to the original five-minute window.
+    def can_retry():
+        return (retry_delay is not None and clock is not None
+                and 0 <= (clock()-expected_end).total_seconds() <= 30)
+
+    try:
+        benchmark = fetch(NIFTY)
+    except FeedError as exc:
+        if not retryable_read(exc) or not can_retry():
+            raise
+        benchmark = None
+    if benchmark is None and can_retry():
+        retry_delay(12)
+        if not 0 <= (clock()-expected_end).total_seconds() <= 45:
+            return wait("intraday", clock(), "Benchmark retry exceeded its time window.")
+        missing_history.discard(NIFTY)
+        benchmark = fetch(NIFTY)
     if NIFTY in missing_history:
         return wait("intraday", now, f"Waiting for Nifty 50 history for {previous}. No older baseline used.",
                     universe=len(universe), received=0)
@@ -428,7 +474,7 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
                 row["paper"]=previous_paper
             else:
                 row["paper"]=qa.paper(src,frames.get(row["sym"]),"delivery",day,holidays)
-        result["paper_summary"]=qa.evidence(result["outcomes"],"delivery")
+        result["paper_summary"]=qa.evidence(result["outcomes"],"delivery",day.isoformat())
         by_key={(r["sym"],r["session"]):r for r in older}
         for row in result["outcomes"]:
             row.update(insights.forecast(by_key.get((row["sym"],row["session"]),{})))
@@ -489,8 +535,9 @@ def closing_pass(feed, keys, now, holidays, prior):
         result["metrics"]["reason"] = (
             f"Partial session. {coverage['timely']}/{qa.SLOTS} scans confirmed on time. "
             "The closing report covers recorded signals only.")
-    summary=qa.evidence([r for group in sessions.values() for r in group if r.get("session")],"intraday")
-    summary["learning"]=insights.evidence([r for group in sessions.values() for r in group if r.get("session")],daykey)
+    records=[r for group in sessions.values() for r in group if r.get("session")]
+    summary=qa.evidence(records,"intraday",daykey)
+    summary["learning"]=insights.evidence(records,daykey)
     summary["shadow"]=qa.shadow_history(audit,daykey,trials)
     audit["summary"]=summary
     audit["trials"]={t["sym"]:t for t in trials}
@@ -537,24 +584,50 @@ def write_private(path, result):
 
 class SessionHistory:
     """Only cache completed historical input during one unattended session."""
-    def __init__(self, feed, previous=None):
+    def __init__(self, feed, previous=None, *, clock=None):
         self.feed, self.data = feed, {}
         self.previous = previous
         self.retried = set()
+        self.clock = clock
+        self.recheck = {}
+        self.retry_lock = Lock()
+        self.retry_slot = None
+        self.retry_count = 0
+
+    def recheck_due(self, tag):
+        # An equity archive can catch up after the index. Spread requests
+        # across slots and retain the client's rolling quota and cooldown.
+        if tag not in self.recheck:
+            return False
+        now = self.clock()
+        if now < self.recheck[tag]:
+            return False
+        with self.retry_lock:
+            slot = now.floor('5min')
+            if self.retry_slot != slot:
+                self.retry_slot, self.retry_count = slot, 0
+            if self.retry_count >= 10:
+                return False
+            self.retry_count += 1
+            self.recheck[tag] = now + pd.Timedelta(minutes=30)
+            return True
 
     def candles(self, key, unit, interval, start=None, end=None):
         if end is None:
             return self.feed.candles(key, unit, interval)
         tag=(key,unit,interval,start,end)
-        if tag not in self.data:
+        if tag not in self.data or self.recheck_due(tag):
             rows = self.feed.candles(key, unit, interval, start, end)
             if self.previous is not None and unit == "minutes":
-                # The archive can lag across midnight. Retry the benchmark on
-                # each scan and an individual missing baseline only once.
-                last = pd.Timestamp(rows[-1][0]).tz_convert(intra.IST).date() if rows else None
-                if last != self.previous and (key == NIFTY or tag not in self.retried):
-                    self.retried.add(tag)
-                    return rows
+                if not history_ready(rows, self.previous, key):
+                    if key == NIFTY or tag not in self.retried:
+                        self.retried.add(tag)
+                        return rows
+                    if self.clock is not None:
+                        self.recheck.setdefault(tag, self.clock()+pd.Timedelta(minutes=15))
+                    rows = []
+                else:
+                    self.recheck.pop(tag, None)
             self.data[tag] = rows
         return self.data[tag]
 
@@ -563,9 +636,23 @@ def completed_history(feed, key, day):
     return feed.candles(key, "minutes", 5, day - timedelta(days=29), day - timedelta(days=1))
 
 
-def warm_history(client, universe, keys, session, cutoff, clock):
-    """Preload fixed previous-session bars only; never preload today's bars."""
-    priority = [NIFTY, *INDICES.values(), *(keys[s] for s in universe[:REGULAR_SHORTLIST] if s in keys)]
+def warm_history(client, universe, keys, session, cutoff, clock, *, delay=None):
+    """Wait for the archive before committing hundreds of requests to it."""
+    for attempt in range(5):
+        if clock() >= cutoff:
+            return
+        try:
+            rows = completed_history(client, NIFTY, session)
+            if rows and (client.previous is None or history_ready(rows, client.previous, NIFTY)):
+                break
+        except FeedError as exc:
+            if not retryable_read(exc):
+                return
+        remaining = (cutoff-clock()).total_seconds()
+        if delay is None or attempt == 4 or remaining < 150:
+            return
+        delay(min(360, max(30, (remaining-120)/(4-attempt))))
+    priority = [*INDICES.values(), *(keys[s] for s in universe[:REGULAR_SHORTLIST] if s in keys)]
     stop = False
 
     def warm(key):
@@ -575,7 +662,7 @@ def warm_history(client, universe, keys, session, cutoff, clock):
         try:
             completed_history(client, key, session)
         except FeedError as exc:
-            if any(t in str(exc).lower() for t in ("token", "rate limit", "budget", "authorization")):
+            if feed_blocked(exc):
                 stop = True
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -637,8 +724,8 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             try:
                 direct = client_factory()
                 keys = direct.instruments()
-                client = SessionHistory(direct, delivery.latest_session(started, holidays))
-                warm_history(client, universe, keys, session, cutoff, clock)
+                client = SessionHistory(direct, delivery.latest_session(started, holidays), clock=clock)
+                warm_history(client, universe, keys, session, cutoff, clock, delay=delay)
             except (FeedError, OSError, ValueError):
                 # The normal scan retries initialization as needed and fails
                 # closed on auth, transport or coverage failures.
@@ -673,8 +760,10 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             if client is None:
                 direct=client_factory()
                 keys=direct.instruments()
-                client=SessionHistory(direct, delivery.latest_session(started, holidays))
-            result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock,news=job.news if job is not None else None)
+                client=SessionHistory(direct, delivery.latest_session(started, holidays), clock=clock)
+            result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock,
+                                 news=job.news if job is not None else None,
+                                 retry_delay=delay if job is not None else None)
             if result["status"] != "WAIT" and isinstance(client.feed,Client):
                 client.feed.completed_scan()
         except (FeedError,OSError,ValueError) as exc:
@@ -687,7 +776,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             slot=target.floor("5min")
             if (slot.hour==9 and slot.minute==20 and result["status"]=="WAIT"
                     and clock()<slot+pd.Timedelta(seconds=85)
-                    and result["metrics"]["reason"].startswith(("No fresh","Too few"))):
+                    and result["metrics"]["reason"].startswith("Too few")):
                 delay(12)
                 try:
                     result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock,news=job.news)
@@ -721,7 +810,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             # Optional diagnostics follow the first successful publication only.
             # Never let them delay the opening receipt.
             if (ack>=extras_after and status=='ok' and slot.hour*60+slot.minute>=575 and hasattr(job,'_post')
-                    and (ack-slot).total_seconds()<140):
+                    and (ack-slot).total_seconds()<qa.GRACE-2*BRIDGE_RESERVE_SECONDS):
                 names=[x['sym'] for x in result['signals']]+[x['symbol'] for x in result.get('watches',[])]
                 names.extend(x['symbol'] for x in result['metrics'].get('active',[]))
                 try:

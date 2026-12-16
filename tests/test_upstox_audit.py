@@ -58,12 +58,12 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(a.audit([event],now+pd.Timedelta(days=1),HOLIDAYS)['streak'],1)
 
     def test_future_only(self):
-        rows=[dict(session=str(d.date()),score=i,paper=dict(state='closed',version=a.VERSION,pct=i,ended=d.isoformat()))
+        rows=[dict(sym='TEST'+str(i),session=str(d.date()),score=i,paper=dict(state='closed',version=a.VERSION,net=i,pct=i,ended=d.isoformat()))
               for d in pd.bdate_range('2026-02-01',periods=40) for i in (-2,0,2)]
-        self.assertIn('manual review',a.evidence(rows,'delivery')['stage'])
+        self.assertIn('manual review',a.evidence(rows,'delivery',str(DAY))['stage'])
         rows[-1]['paper']['pct']=-200
-        self.assertIn('retain',a.evidence(rows,'delivery')['stage'])
-        self.assertNotIn('validation',a.evidence(rows[:60],'intraday'))
+        self.assertIn('retain',a.evidence(rows,'delivery',str(DAY))['stage'])
+        self.assertNotIn('validation',a.evidence(rows[:60],'intraday',str(DAY)))
 
     def test_tick(self):
         keys=equity_map([dict(trading_symbol='TEST',instrument_key=list(KEYS.values())[0],

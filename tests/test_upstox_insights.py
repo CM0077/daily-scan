@@ -46,7 +46,7 @@ class Research(unittest.TestCase):
         for d in pd.bdate_range('2026-01-01',periods=40):
             day=str(d.date())
             for v in [20,30,70,80]:
-                rows.append(dict(session=day,score=v,paper=dict(state='closed',ended=day,version='owner-v1',net=v-50)))
+                rows.append(dict(sym='TEST'+str(v),session=day,score=v,paper=dict(pct=v-50,state='closed',ended=day,version='owner-v1',net=v-50)))
         asof=rows[-1]['session']
         self.assertNotIn('model',lab.walk(rows[:60],asof))
         info=lab.evidence(rows,asof)
@@ -86,7 +86,7 @@ class Research(unittest.TestCase):
         self.assertEqual(r['signals'][0]['sym'],'ABC')
 
     def test_prospective_risk_summary(self):
-        r=dict(session='2026-12-11',score=40,observed_regime='Mixed',model_through='2026-12-10',
+        r=dict(sym='TEST',session='2026-12-11',score=40,observed_regime='Mixed',model_through='2026-12-10',
                paper_probability=.6,base_probability=.5,
                paper=dict(pct=-3,net=-3,state='closed',version='owner-v1',ended='2026-12-15'))
         before=lab.evidence([r],'2026-12-14')

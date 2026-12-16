@@ -103,19 +103,24 @@ def compare(rows, asof):
     observations = []
     seen = set()
     for r in rows:
-        record = r.get('screen_v1') or {}
+        if not isinstance(r,dict) or not isinstance(r.get('screen_v1'),dict):
+            continue
+        record = r['screen_v1']
         session, symbol = r.get('session'), r.get('sym')
         decision = record.get('decision')
         if (record.get('version') != VERSION or decision not in ('Kept','Excluded','Incomplete')
-                or not day(session) or session > asof or not symbol or (session, symbol) in seen):
+                or not day(session) or session > asof or not isinstance(symbol,str) or not symbol.strip()):
+            continue
+        symbol = symbol.strip().upper()
+        if (session, symbol) in seen:
             continue
         seen.add((session, symbol))
-        paper = r.get('paper') or {}
+        paper = r['paper'] if isinstance(r.get('paper'),dict) else {}
         state, end = paper.get('state'), str(paper.get('ended',''))[:10]
         doubled = stress(paper)
         if (paper.get('version') != 'owner-v1' or state not in ('closed','ambiguous','no fill')
                 or (state != 'no fill' and not (day(end) and session <= end <= asof))
-                or (state == 'closed' and (not finite(paper.get('pct')) or doubled is None))):
+                or (state == 'closed' and (not finite(paper.get('pct')) or not finite(paper.get('net')) or doubled is None))):
             state = 'unresolved'
         observations.append(dict(day=session, decision=decision, state=state, end=end,
                                  pct=paper.get('pct'), stress=doubled))

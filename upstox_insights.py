@@ -153,16 +153,25 @@ def estimate(model,score):
 
 
 def settled_trades(rows,asof):
+    """Require a dated, identified exit known by the reporting cutoff."""
+    if not quality.day(asof):
+        return
     seen=set()
     for r in rows:
-        p=r.get('paper') or {}
-        session=r.get('session')
-        end=str(p.get('ended',''))[:10]
-        key=(session,r.get('sym'))
-        if (p.get('state')!='closed' or p.get('version')!='owner-v1' or not quality.day(session)
-                or not quality.day(end) or not session<=end<=asof or not quality.finite(p.get('net'))):
+        if not isinstance(r,dict) or not isinstance(r.get('paper'),dict):
             continue
-        if r.get('sym') and key in seen:
+        p=r['paper']
+        session=r.get('session')
+        symbol=r.get('sym')
+        if not isinstance(symbol,str) or not symbol.strip() or not isinstance(p.get('ended'),str):
+            continue
+        end=p['ended'][:10]
+        key=(session,symbol.strip().upper())
+        if (p.get('state')!='closed' or p.get('version')!='owner-v1' or not quality.day(session)
+                or not quality.day(end) or not session<=end<=asof or not quality.finite(p.get('net'))
+                or not quality.finite(p.get('pct'))):
+            continue
+        if key in seen:
             continue
         seen.add(key)
         yield r
@@ -215,6 +224,15 @@ def evidence(rows,asof):
     info=walk(rows,asof)
     info['comparison']=quality.compare(rows,asof)
     settled=list(settled_trades(rows,asof))
+    # Compare identical fills only. Missing execution details cannot be treated
+    # as zero friction or mixed into one side of the comparison.
+    pairs=[(r['session'],r['paper']['pct'],stress) for r in settled
+           if (stress:=quality.stress(r['paper'])) is not None]
+    if pairs:
+        info['costs']=dict(n=len(pairs),days=len({d for d,_,_ in pairs}),
+                           mean=round(float(np.mean([x for _,x,_ in pairs])),4),
+                           doubled=round(float(np.mean([y for _,_,y in pairs])),4),
+                           positive=sum(y>0 for _,_,y in pairs))
     if settled:
         values=np.array([r['paper']['pct'] for r in settled if quality.finite(r['paper'].get('pct'))])
         if len(values):

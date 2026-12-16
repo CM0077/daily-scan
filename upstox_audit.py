@@ -4,6 +4,7 @@ from math import isfinite
 from statistics import mean, median
 import pandas as pd
 import upstox_insights as insights
+import upstox_quality as quality
 import nse_live_screener as s
 import delivery_screener as delivery
 
@@ -184,10 +185,10 @@ def paper(signal, data, mode, asof, holidays, stamp=None):
         return base
 
 
-def evidence(rows, mode):
+def evidence(rows, mode, asof):
     """Freeze a proposal using the first training block. Purge overlapping windows."""
-    completed = [r for r in rows if r.get('paper',{}).get('state')=='closed'
-                 and r['paper'].get('version')==VERSION and r.get('score') is not None]
+    completed = [r for r in insights.settled_trades(rows, asof)
+                 if quality.finite(r.get('score'))]
     result = dict(count=len(rows),closed=len(completed),mode=mode,version=VERSION,
                   avg=round(mean(r['paper']['pct'] for r in completed),3) if completed else None,
                   stage='Collecting 20 training sessions and 60 closed trades')
