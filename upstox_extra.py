@@ -226,54 +226,80 @@ def chain(rows, expiry):
 
 
 def supplemental(job,keys,names,now,live):
+    """An unavailable optional source cannot suppress the other sources."""
     out=dict(asof=now.isoformat(),books=[],accounts=[],status='Feed unavailable')
-    try:
-        def read(resource,**args):
+    names=list(dict.fromkeys(s for s in names if s in keys))[:8]
+    mapping={keys[s] if ex=='NSE' else keys[s].replace('NSE_EQ|','BSE_EQ|'):(ex,s)
+             for s in names for ex in ['NSE','BSE']}
+    future=next(((exp,k) for exp,k in getattr(keys,'futures',[]) if exp>=str(now.date())),None)
+    if future:
+        mapping[future[1]]=('NFO','Nifty '+future[0])
+    # A 10:00 scan typically finishes around 10:01. Use the scheduled candle.
+    options_due=not live or now.floor('5min').minute%15==0
+    expiry=next((e for e in getattr(keys,'expiries',[]) if e>=str(now.date())),None)
+    errors=(ValueError,TypeError,KeyError,IndexError,AttributeError,ArithmeticError)
+
+    def read(resource,**args):
+        if out.get('paused'):
+            return None
+        try:
             if not live:
                 sleep(.28)
-            response=job._post('read',dict(resource=resource,**args),200)
-            if response.get('status')!='success':
-                raise ValueError()
-            return response['data']
-        names=list(dict.fromkeys(s for s in names if s in keys))[:8]
-        mapping={keys[s] if ex=='NSE' else keys[s].replace('NSE_EQ|','BSE_EQ|'):(ex,s)
-                 for s in names for ex in ['NSE','BSE']}
-        # Avoid mixing an unavailable BSE quote with an NSE substitute.
-        futures=getattr(keys,'futures',[])
-        future=next(((exp,k) for exp,k in futures if exp>=str(now.date())),None)
-        if future:
-            mapping[future[1]]=('NFO','Nifty '+future[0])
-        if not mapping:
-            return out
-        quotes=read('quotes',keys=list(mapping))
-        for q in quotes.values():
-            if q.get('instrument_token') in mapping:
-                ex,s=mapping[q['instrument_token']]
-                row=book(q,pd.Timestamp.now(tz=intra.IST),live)
-                if row:
-                    out['books'].append(dict(row,exchange=ex,symbol=s))
+            reply=job._post('read',dict(resource=resource,**args),200)
+            if isinstance(reply,dict) and reply.get('status')=='success':
+                return reply.get('data')
+        except FeedError as exc:
+            if any(x in str(exc).lower() for x in ('rate limit','token','authorization','http 403')):
+                out['paused']=True
+        except errors:
+            pass
+        return None
+
+    quotes=read('quotes',keys=list(mapping)) if mapping else {}
+    if isinstance(quotes,dict):
+        seen=set()
+        for quote in quotes.values():
+            try:
+                key=quote.get('instrument_token')
+                if key in mapping and key not in seen:
+                    row=book(quote,pd.Timestamp.now(tz=intra.IST),live)
+                    if row:
+                        ex,s=mapping[key]
+                        out['books'].append(dict(row,exchange=ex,symbol=s))
+                        seen.add(key)
+            except errors:
+                continue
+    if options_due and expiry:
+        rows=read('chain',expiry=expiry)
+        if isinstance(rows,list):
+            try:
+                result=chain(rows,expiry)
+                if result:
+                    out['options']=dict(result,asof=now.isoformat())
+            except errors:
+                pass
+    if not live:
+        for s in names:
+            if out.get('paused'):
+                break
+            try:
+                data=[]
+                for resource in ('key-ratios','income-statement','balance-sheet','cash-flow'):
+                    item=read(resource,isin=keys[s].split('|')[1])
+                    if item is None:
+                        break
+                    data.append(item)
+                if len(data)==4:
+                    record=accounts(*data)
+                    if record:
+                        out['accounts'].append(dict(record,symbol=s))
+            except errors:
+                continue
+    if out['books'] or out['accounts'] or out.get('options'):
         out['status']='Partial data'
-        if not live or now.minute%15==0:
-            expiry=next((e for e in getattr(keys,'expiries',[]) if e>=str(now.date())),None)
-            if expiry:
-                out['options']=chain(read('chain',expiry=expiry),expiry)
-        if not live:
-            for s in names:
-                try:
-                    data=[read(k,isin=keys[s].split('|')[1]) for k in
-                          ('key-ratios','income-statement','balance-sheet','cash-flow')]
-                    out['accounts'].append(dict(accounts(*data),symbol=s))
-                except FeedError as exc:
-                    if "rate limit" in str(exc).lower() or "token" in str(exc).lower():
-                        out["paused"]=True
-                        return out
-                    continue
-                except (KeyError,ValueError,TypeError,IndexError):
-                    continue
-        if len(out['books'])==len(mapping) and (live or len(out['accounts'])==len(names)) and (out.get('options') or (live and now.minute%15)):
+        if (not out.get('paused') and len(out['books'])==len(mapping)
+                and (live or len(out['accounts'])==len(names)) and (not options_due or out.get('options'))):
             out['status']='Snapshot received'
-    except (FeedError,ValueError,TypeError,KeyError,IndexError,AttributeError,ArithmeticError):
-        pass
     return out
 
 

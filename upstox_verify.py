@@ -1,6 +1,8 @@
 """Independent private receipt check. Only generic health messages leave the runner."""
 import json
 import sys
+from time import sleep
+from upstox_data import FeedError
 from pathlib import Path
 import pandas as pd
 from upstox_owner_job import OwnerJob
@@ -14,6 +16,22 @@ def verify(state, now, opening):
     return all(slots.get(str(i))=='ok' for i in range(OPEN, (OPEN if opening else LAST)+1,5))
 
 
+def confirmed(job,now,opening,delay=sleep):
+    """Allow a newly persisted receipt to propagate, keeping the original deadline."""
+    for pause in (0,10,20):
+        if pause:
+            delay(pause)
+        try:
+            state=job.state('intraday')
+        except FeedError as exc:
+            if any(x in str(exc).lower() for x in ('token','authorization','403','rate limit')):
+                raise
+            continue
+        if verify(state,now,opening):
+            return True
+    return False
+
+
 if __name__=='__main__':
     now=pd.Timestamp.now(tz='Asia/Kolkata')
     holidays=json.loads(Path('exchange_holidays.json').read_text())
@@ -22,6 +40,6 @@ if __name__=='__main__':
         if 'verified' in reason:
             sys.exit('Calendar requires verification.')
         sys.exit(0)
-    if not verify(OwnerJob().state('intraday'),now,sys.argv[1]=='open'):
+    if not confirmed(OwnerJob(),now,sys.argv[1]=='open'):
         sys.exit('Upstox publication missing, late or incomplete. Check the private owner dashboard.')
     print('Verified owner publication receipts.')

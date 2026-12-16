@@ -79,9 +79,9 @@ def report_status(result, history, out, mode):
     if mode=="delivery" and result["status"]!="WAIT":
         from upstox_owner_report import pdf
         rows=[{"sym":x["sym"],"time":str(x.get("signal_time") or result["time_ist"])[11:19],
-               "entry":x.get("enter"),"peak":None,"end_price":None,"score":x.get("score")}
+               "entry":x.get("enter"),"stop":x.get("stop"),"t1":x.get("t1"),"t2":x.get("t2"),"score":x.get("score")}
               for x in result.get("signals",[])]
-        result["private_pdf"]=pdf("delivery",result["session"],rows,result.get("outcomes",[])[-100:])
+        result["private_pdf"]=pdf("delivery",result["session"],rows,sorted(result.get("outcomes",[]),key=lambda row:(row["session"],row["sym"]),reverse=True)[:100])
     return result
 
 
@@ -351,7 +351,7 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
         quality.attach(result)
         result['basket']=extra.risk(result['signals'],frames)
         if len(members)>=100:
-            result['replay']=extra.safe_replay(frames,benchmark,day,holidays)
+            result['historical_sample']=extra.safe_replay(frames,benchmark,day,holidays)
         add_instrument_news(result["signals"],keys,news)
         rank=[]
         for sym,data in frames.items():
@@ -428,7 +428,8 @@ def closing_pass(feed, keys, now, holidays, prior):
     trials=list(audit["trials"].values())
     wanted=sorted(set(wanted)|{x["sym"] for x in trials if x["sym"] in keys})
     data=batch(wanted,lambda sym:frame(feed.candles(keys[sym],"minutes",5)))
-    outcomes=[intraday_outcome(x,data.get(x["symbol"]),day) for x in active_signals]
+    outcomes=[intraday_outcome(x,data.get(x["symbol"]),day,audit["fills"].get(x["symbol"]))
+              for x in active_signals]
     for source,row in zip(active_signals,outcomes):
         stamp=audit["fills"].get(source["symbol"])
         row.update(audit["forecasts"].get(source["symbol"],{}))
@@ -450,9 +451,9 @@ def closing_pass(feed, keys, now, holidays, prior):
                 return frame(feed.candles(key,"minutes",5,day-timedelta(days=29),day-timedelta(days=1)))
             bench=past(NIFTY)
             bars=batch([s for s in extra.SAMPLE if s in keys],lambda s:past(keys[s]))
-            result['replay']=extra.safe_replay(bars,bench,day-timedelta(days=1),holidays,True)
+            result['historical_sample']=extra.safe_replay(bars,bench,day-timedelta(days=1),holidays,True)
         except (FeedError,ValueError,OSError):
-            result['replay']={}
+            result['historical_sample']={}
     result.update(events=[audit],paper_summary=summary,paper_candidates=trials,session=daykey,outcome_date=daykey,outcomes=outcomes,outcome_sessions=sessions,entry_hit_rate=hit_rate(sessions),
                   private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials),performance=intraday_performance(sessions,day))
     return result
@@ -543,6 +544,7 @@ def publish_result(job, mode, out, result):
 
 
 def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, delay=sleep):
+    system_clock=clock is None
     clock=clock or (lambda: pd.Timestamp.now(tz=intra.IST))
     session=clock().date()
     approved, reason=session_status(session,holidays)
@@ -550,20 +552,22 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
         publish_result(job,"intraday",out,wait("intraday",clock(),reason))
         return
     client, keys=None, None
-    audit=None
-    if job is not None:
+    def load_audit():
+        if job is None:
+            return None
         try:
             prior=job.state("intraday")
+            events=prior.get("events",[])
+            record=qa.audit(events,clock(),holidays)
+            previous=qa.audit_event(events)
+            if "summary" in previous:
+                record["summary"]=previous["summary"]
+            return record
         except FeedError:
-            print("::warning::Private audit history unavailable. Prior evidence will be retained.")
-            prior=None
-        if prior is not None:
-            audit=qa.audit(prior.get("events",[]),clock(),holidays)
-        else:
-            prior={}
-        previous=qa.audit_event(prior.get("events",[]))
-        if "summary" in previous:
-            audit["summary"]=previous["summary"]
+            print("::warning::Private audit history unavailable. Retrying before the next scan.",flush=True)
+            return None
+
+    audit=load_audit()
     # Opening and mid-session starts otherwise stack cold requests into the first
     # five-minute slot. Use idle time before the next boundary to load history.
     started = clock()
@@ -583,13 +587,15 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 # The normal scan retries initialization as needed and fails
                 # closed on auth, transport or coverage failures.
                 pass
-    extras_enabled=True
+    extras_after=started
+    last_options=None
     attempted_open=False
+    session_key=str(session)
     while clock().date()==session:
         current=clock()
         target=next_slot(current)
-        if (not attempted_open and audit is not None and current.strftime("%H:%M") in ("09:20","09:21","09:22")
-                and str(qa.OPEN) not in audit["days"][str(session)]):
+        if (not attempted_open and job is not None and current.strftime("%H:%M") in ("09:20","09:21","09:22")
+                and (audit is None or audit["days"][session_key].get(str(qa.OPEN))!="ok")):
             target=current.floor("5min")+pd.Timedelta(seconds=8)
         if target is None:
             break
@@ -598,6 +604,15 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             continue
         if target.hour==9 and target.minute==20:
             attempted_open=True
+        if job is not None and audit is None:
+            audit=load_audit()
+            if audit is None:
+                # A missing ledger must not silently disable receipts or lose first-BUY history.
+                try:
+                    publish_result(job,"intraday",out,wait("intraday",clock(),"Private audit unavailable. Retrying next scan."))
+                except FeedError:
+                    print("::warning::Could not publish the audit warning.",flush=True)
+                continue
         try:
             if client is None:
                 direct=client_factory()
@@ -646,24 +661,39 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             days=audit["days"][str(session)]
             audit["message"]=f'{audit["streak"]}/20 sessions · 09:20 {days.get("560","missed")} · {sum(x=="ok" for x in days.values())}/{qa.SLOTS} timely'
             if status!="ok":
-                print("::warning::Upstox owner publication needs attention")
+                print(f"::warning::Upstox owner {slot:%H:%M} IST publication {status}",flush=True)
             # Optional diagnostics follow the first successful publication only.
             # Never let them delay the opening receipt.
-            if (extras_enabled and status=='ok' and slot.hour*60+slot.minute>=575 and hasattr(job,'_post')
+            if (ack>=extras_after and status=='ok' and slot.hour*60+slot.minute>=575 and hasattr(job,'_post')
                     and (ack-slot).total_seconds()<140):
                 names=[x['sym'] for x in result['signals']]+[x['symbol'] for x in result.get('watches',[])]
                 names.extend(x['symbol'] for x in result['metrics'].get('active',[]))
-                result['extras']=extra.supplemental(job,keys,names,ack,True)
-                if names and result['extras']['status']=='Feed unavailable':
-                    extras_enabled=False
-            elif not extras_enabled:
-                result['extras']=dict(status='Feed unavailable',asof=ack.isoformat())
-            # Every slot gets its own receipt even if the runner stops before the next candle.
+                try:
+                    report=extra.supplemental(job,keys,names,ack,True)
+                    if report.get('paused'):
+                        extras_after=ack+pd.Timedelta(minutes=30)
+                    if report.get('options'):
+                        last_options=report['options']
+                    elif last_options and slot.floor('15min')==pd.Timestamp(last_options['asof']).floor('15min'):
+                        report['options']=last_options
+                    result['extras']=report
+                except (FeedError,ValueError,TypeError,KeyError,IndexError,AttributeError,ArithmeticError):
+                    print("::warning::Supplemental quote unavailable. Saving receipt.",flush=True)
+            elif ack<extras_after:
+                result['extras']=dict(status='Optional feeds paused',asof=ack.isoformat())
+            # Publish the acknowledgement separately, after the main snapshot succeeds.
             job.publish(result)
+            print(f"Owner receipt {slot:%H:%M} IST {status} in {(ack-slot).total_seconds():.1f}s",flush=True)
         except FeedError as exc:
             if audit is not None:
                 audit["days"][str(session)].setdefault(str(target.hour*60+target.minute),"publish error")
-            print("Owner-only publication failed; will try at the next 5-minute cycle:",str(exc),flush=True)
+            print("::warning::Owner publication failed. Retrying at the next cycle.",str(exc),flush=True)
+    if job is not None:
+        slots=audit["days"][session_key] if audit is not None else {}
+        if not any(value=="ok" for value in slots.values()):
+            raise FeedError("No on-time publication was acknowledged during this session.")
+        if system_clock and any(slots.get(str(i))!="ok" for i in range(qa.OPEN,qa.LAST+1,5)):
+            print("::warning::Missing or late intraday receipts. Check the owner publication history.",flush=True)
 
 
 def main():
@@ -694,8 +724,12 @@ def main():
                     prior={}
                 previous=delivery.latest_session(now,holidays).isoformat()
                 ranked=prior.get("opening_liquidity_symbols",[]) if prior.get("opening_liquidity_session")==previous else []
-                watch_intraday(job,a.out,lambda:Client("owner-bridge-placeholder-unused",reader=job.read),
-                               requested or ranked or intra.opening_fallback_symbols(),holidays)
+                try:
+                    watch_intraday(job,a.out,lambda:Client("owner-bridge-placeholder-unused",reader=job.read),
+                                   requested or ranked or intra.opening_fallback_symbols(),holidays)
+                except FeedError as exc:
+                    print("::error::",str(exc),flush=True)
+                    return 3
                 return 0
             feed=Client("owner-bridge-placeholder-unused",reader=job.read)
         else:

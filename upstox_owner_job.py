@@ -8,6 +8,8 @@ import re
 from urllib.parse import urlsplit
 from pathlib import Path
 import subprocess
+from datetime import datetime
+from time import monotonic, sleep
 from tempfile import TemporaryDirectory
 from upstox_data import FeedError, ROOT, MASTER, download
 
@@ -21,6 +23,7 @@ class OwnerJob:
             raise FeedError("Owner scanner publishing is not configured.")
         signature = hmac.new(value.encode(),b"daily-scan:owner-upstox-job:v1",hashlib.sha256).digest()
         self._proof = base64.urlsafe_b64encode(signature).decode().rstrip("=")
+        self._last_result = None
 
     def _post(self, path, payload, expect):
         if path not in ("read","result","state"):
@@ -71,4 +74,22 @@ class OwnerJob:
         kept=dict(result)
         if result.get("mode") in ("delivery","intraday"):
             compact(kept)
-        return self._post("result",kept,204)
+        # The receipt updates the same private key as the primary snapshot.
+        # Keep successive writes apart and retry only transient publication failures.
+        for attempt in range(2):
+            if self._last_result is not None:
+                remaining=(2.0 if attempt else 1.1)-(monotonic()-self._last_result)
+                if remaining>0:
+                    sleep(remaining)
+            if attempt and kept.get("mode")=="intraday" and kept.get("candle_end"):
+                candle=datetime.fromisoformat(kept["candle_end"])
+                if (datetime.now(candle.tzinfo)-candle).total_seconds()>=270:
+                    raise FeedError("Publication retry too close to the next candle.")
+            try:
+                return self._post("result",kept,204)
+            except FeedError as exc:
+                transient=("transport failure","HTTP 500","HTTP 502","HTTP 503","HTTP 504","rate limit")
+                if attempt or not any(message in str(exc) for message in transient):
+                    raise
+            finally:
+                self._last_result=monotonic()

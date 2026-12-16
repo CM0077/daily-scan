@@ -24,15 +24,25 @@ def pdf(mode, session, rows, measured=(), shadow=()):
     out=BytesIO()
     doc=SimpleDocTemplate(out,pagesize=landscape(A4),leftMargin=29,rightMargin=29,topMargin=28,bottomMargin=28,title=title)
     styles=getSampleStyleSheet()
-    header=["Stock","Signal time (IST)","Initial buy (INR)","Maximum after signal (INR)","End value (INR)","Score"]
-    data=[[r["sym"],r.get("time","--"),price(r.get("entry")),price(r.get("peak")),
-           price(r.get("end_price")),price(r.get("score"))] for r in rows]
+    if mode=="intraday":
+        header=["Stock","Time (IST)","Entry","High by noon","Session high*","15:15","15:30","Score"]
+        widths=[105,85,82,105,110,85,85,60]
+        data=[[r["sym"],r.get("time","--"),price(r.get("entry")),price(r.get("noon_peak")),
+               price(r.get("peak")),price((r.get("p315") or {}).get("price")),
+               price(r.get("end_price")),price(r.get("score"))] for r in rows]
+        detail="Prices in INR. Both highs start at the first full bar after publication. *Session high runs through 15:30 IST."
+    else:
+        header=["Stock","Signal time (IST)","Entry (INR)","Stop","Target 1","Target 2","Score"]
+        widths=[120,122,110,95,95,95,75]
+        data=[[r["sym"],r.get("time","--"),price(r.get("entry")),price(r.get("stop")),
+               price(r.get("t1")),price(r.get("t2")),price(r.get("score"))] for r in rows]
+        detail="Daily signals follow the close. Prices are in INR. Paper outcomes start from the next session."
     story=[Paragraph(title,styles["Title"]),Paragraph(
-        "Research only. Completed Upstox candles. Dashes mean the value has not been measured.",styles["Normal"]),Spacer(1,14)]
+        "Research only. "+detail+" Dashes indicate missing observations.",styles["Normal"]),Spacer(1,14)]
     if not data:
         story.append(Paragraph("No BUY signals were recorded in this completed scan.",styles["Normal"]))
     else:
-        table=LongTable([header,*data],colWidths=[110,102,118,190,112,70],repeatRows=1)
+        table=LongTable([header,*data],colWidths=widths,repeatRows=1)
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#183350")),
          ("TEXTCOLOR",(0,0),(-1,0),colors.white),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#edf3fa")]),
          ("ALIGN",(2,1),(-1,-1),"RIGHT"),("BOTTOMPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),7)]))
@@ -57,7 +67,7 @@ def pdf(mode, session, rows, measured=(), shadow=()):
     return {"name":f"upstox_{mode}_{session}.pdf","base64":base64.b64encode(out.getvalue()).decode("ascii")}
 
 
-def intraday_outcome(signal, frame, day):
+def intraday_outcome(signal, frame, day, acknowledged=None):
     stamp=pd.Timestamp(signal["time_ist"])
     if stamp.tzinfo is None:
         stamp=stamp.tz_localize(intra.IST)
@@ -65,16 +75,24 @@ def intraday_outcome(signal, frame, day):
         stamp=stamp.tz_convert(intra.IST)
     result={"sym":signal["symbol"],"time":stamp.strftime("%H:%M:%S"),"entry":signal["entry"],
             "score":signal.get("score"),"stop":signal.get("stop"),"t1":signal.get("target1"),"peak":None,"end_price":None,"result":"Unmeasured"}
-    if frame is None or frame.empty:
+    if frame is None or frame.empty or stamp.date()!=day:
         return result
+    if acknowledged:
+        receipt=pd.Timestamp(acknowledged)
+        receipt=receipt.tz_localize(intra.IST) if receipt.tzinfo is None else receipt.tz_convert(intra.IST)
+        if receipt.date()!=day:
+            return result
+        stamp=max(stamp,receipt)
     close=pd.Timestamp(f"{day} 15:30",tz=intra.IST)
     rows=intra.completed_session(frame,close)
-    if intra.has_session_gaps(rows) or rows.index[-1]+intra.CANDLE!=close:
+    if not rows.index.is_unique or len(rows)!=75 or intra.has_session_gaps(rows) or rows.index[-1]+intra.CANDLE!=close:
         return result
     # Use only bars whose entire window starts on/after the signal.
     post=rows.loc[rows.index>=stamp.ceil("5min")]
     if post.empty:
         return result
+    before_noon=post.loc[post.index<pd.Timestamp(f"{day} 12:00",tz=intra.IST)]
+    result["noon_peak"]=float(before_noon.high.max()) if not before_noon.empty else None
     result["peak"]=float(post.high.max())
     result["end_price"]=float(rows.close.iloc[-1])
     for name,hhmm in (("p12","12:00"),("p315","15:15"),("p330","15:30")):
@@ -86,6 +104,14 @@ def intraday_outcome(signal, frame, day):
         stop,t1,t2=map(float,targets)
         best="No stop or target reached"
         for row in post.itertuples():
+            if row.open<=stop:
+                best="T1 hit, then stop" if best=="Target 1 hit" else "Stop hit"
+                break
+            if row.open>=t2:
+                best="Target 2 hit"
+                break
+            if row.open>=t1:
+                best="Target 1 hit"
             if row.low<=stop and row.high>=(t2 if best=="Target 1 hit" else t1):
                 best="Stop and target touched in same candle; order unknown";break
             if row.low<=stop:
