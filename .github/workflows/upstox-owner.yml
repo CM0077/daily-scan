@@ -18,6 +18,10 @@ on:
         options: [intraday, delivery, close]
         required: true
         default: delivery
+      report_backup:
+        description: "Optional IST session date for an idempotent after-close check"
+        type: string
+        required: false
       opening_backup:
         description: "Run the full Intraday session when called by the opening backup"
         type: boolean
@@ -52,6 +56,7 @@ jobs:
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
           SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
+          REPORT_BACKUP: ${{ inputs.report_backup }}
           JOB_EVENT: ${{ github.event_name }}
           OPENING_BACKUP: ${{ inputs.opening_backup }}
         run: |
@@ -60,7 +65,8 @@ jobs:
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
-          if [[ "$JOB_EVENT" != workflow_dispatch && "$SCAN_MODE" != intraday ]]; then
+          if [[ -n "$REPORT_BACKUP" && ( "$SCAN_MODE" == intraday || "$REPORT_BACKUP" != "$(TZ=Asia/Kolkata date +%F)" ) ]]; then exit 0; fi
+          if [[ ( "$JOB_EVENT" != workflow_dispatch || -n "$REPORT_BACKUP" ) && "$SCAN_MODE" != intraday ]]; then
             python - "$d/skip" <<'PYTHON'
           from pathlib import Path
           import os,sys
@@ -91,7 +97,7 @@ jobs:
           python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
           if (( rc == 2 )); then
             echo "::warning::Owner WAIT published. No completed scan inferred."
-            if [[ "$SCAN_MODE" != intraday && "$JOB_EVENT" == schedule ]]; then exit 2; fi
+            if [[ "$SCAN_MODE" != intraday && ( "$JOB_EVENT" == schedule || -n "$REPORT_BACKUP" ) ]]; then exit 2; fi
           elif (( rc != 0 )); then
             exit "$rc"
           elif [[ -s "$d/snapshot.json" ]]; then

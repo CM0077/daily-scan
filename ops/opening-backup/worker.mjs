@@ -127,6 +127,24 @@ export async function openingChecks(event, env, fetcher = fetch, clock = () => n
 
 export default {
   async scheduled(event, env) {
+    const cron = event.cron?.trim().toUpperCase();
+    if (["12,48 10 * * MON-FRI", "12,48 10 * * 2-6"].includes(cron)) {
+      const at = session(new Date(event.scheduledTime));
+      const now = session(new Date());
+      if (at.day !== now.day || at.week === 0 || at.week === 6 ||
+          ![942,978].includes(at.minute) || now.minute < at.minute || now.minute > at.minute + 10) return;
+      const mode = at.minute === 942 ? "close" : "delivery";
+      if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing owner backup credential");
+      const url = "https://api.github.com/repos/CM0077/daily-scan/actions/workflows/upstox-owner.yml/dispatches";
+      await request(fetch, url, "Dispatch workflow", {
+        method: "POST",
+        headers: { "User-Agent": "upstox-report-backup", "Content-Type": "application/json",
+          Authorization: "Bearer " + env.NSE_GITHUB_TOKEN },
+        body: JSON.stringify({ ref: REF, inputs: { mode, report_backup: at.day } })
+      });
+      console.log("Owner report check submitted", mode);
+      return;
+    }
     for (const result of await openingChecks(event, env)) {
       const log = result.result === "check_failed" ? console.error : console.log;
       log(JSON.stringify(result));

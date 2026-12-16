@@ -229,3 +229,22 @@ test("retired 09:17 trigger is ignored on both paths even if still installed in 
  assert.deepEqual(result.map(x=>x.result),["unexpected_trigger","unexpected_trigger"]);
  assert.equal(f.calls.length,0);
 });
+
+import worker from "./worker.mjs";
+test("after-close backups dispatch only dated owner checks, never shared workflows", async () => {
+  const RealDate=Date, prev=globalThis.fetch;
+  try {
+    for (const [clock,mode] of [["15:42","close"],["16:18","delivery"],["15:30",null]]) {
+      const start=RealDate.parse("2026-12-16T"+clock+":00+05:30");
+      globalThis.Date=class extends RealDate { constructor(...args){ super(...(args.length?args:[start])); } };
+      const f=fixtures();
+      globalThis.fetch=f.fetcher;
+      await worker.scheduled({cron:"12,48 10 * * MON-FRI",scheduledTime:start},env);
+      assert.equal(f.calls.length,mode?1:0);
+      if (mode) {
+        assert.equal(f.calls[0][0],"https://api.github.com/repos/CM0077/daily-scan/actions/workflows/upstox-owner.yml/dispatches");
+        assert.deepEqual(JSON.parse(f.calls[0][1].body).inputs,{mode,report_backup:"2026-12-16"});
+      }
+    }
+  } finally { globalThis.Date=RealDate;globalThis.fetch=prev; }
+});
