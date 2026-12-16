@@ -94,3 +94,15 @@ class Extra(unittest.TestCase):
             dict(meta,history=[dict(period='Mar 2026',total_asset=80,total_liability=40)]),
             dict(meta,cash_flow=[cat('operating',2025)]))
         self.assertFalse(z)
+
+    def test_after_close_keeps_wait(self):
+        day=stamp('2026-12-16 16:16')
+        prior=dict(opening_liquidity_symbols=['RELIANCE'],opening_liquidity_session='2026-12-15')
+        result=dict(status='WAIT',session='2026-12-16',metrics=dict(reason='Checks deferred'),signals=[])
+        with patch.object(e,'supplemental',return_value=dict(books=[],status='Partial data')) as mock:
+            e.after_close(result,prior,None,KEYS,day,HOLIDAYS)
+        self.assertEqual(mock.call_args.args[2],['RELIANCE'])
+        self.assertEqual(result['status'],'WAIT')
+        self.assertFalse(result['signals'])
+        self.assertNotIn('opening_liquidity_symbols',result)
+        self.assertIn('2026-12-15',result['extras']['status'])

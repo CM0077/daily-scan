@@ -683,13 +683,11 @@ def main():
             result=closing_pass(feed,keys,now,holidays,job.state("intraday"))
         else:
             members={x:{"name":x,"series":"EQ"} for x in requested} if requested else delivery.fetch_nifty500()
-            result=delivery_pass(feed,members,keys,now,holidays,job.state("delivery") if job is not None else None,job.news if job is not None else None)
+            prior=job.state("delivery") if job is not None else None
+            result=delivery_pass(feed,members,keys,now,holidays,prior,job.news if job is not None else None)
             result=report_status(result,None,a.out,"delivery")
-            if job and result["status"]!="WAIT":
-                names=[r["sym"] for r in result["signals"]]+result.get("opening_liquidity_symbols",[])
-                result["extras"]=extra.supplemental(job,keys,names,pd.Timestamp.now(tz=intra.IST),False)
-                if result["extras"]["books"]:
-                    result["bse"]=extra.bse_screen(job,keys,result.get("opening_liquidity_symbols",[]),result["session"])
+            if job:
+                extra.after_close(result,prior,job,keys,pd.Timestamp.now(tz=intra.IST),holidays)
     except (FeedError,OSError,ValueError) as exc:
         # Do not log raw prices or upstream response bodies from an authenticated request.
         result=wait("intraday" if a.mode=="close" else a.mode,now,str(exc) if isinstance(exc,FeedError) else "Upstox or the index roster is unavailable.")

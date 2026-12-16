@@ -1,6 +1,7 @@
 """Owner-only research. Nothing in this module promotes or executes a trade."""
 from datetime import timedelta
 from math import isfinite
+from time import sleep
 from statistics import mean
 import pandas as pd
 import delivery_screener as daily
@@ -167,6 +168,8 @@ def supplemental(job,keys,names,now,live):
     out=dict(asof=now.isoformat(),books=[],accounts=[],status='Feed unavailable')
     try:
         def read(resource,**args):
+            if not live:
+                sleep(.28)
             response=job._post('read',dict(resource=resource,**args),200)
             if response.get('status')!='success':
                 raise ValueError()
@@ -199,6 +202,11 @@ def supplemental(job,keys,names,now,live):
                     data=[read(k,isin=keys[s].split('|')[1]) for k in
                           ('key-ratios','income-statement','balance-sheet','cash-flow')]
                     out['accounts'].append(dict(accounts(*data),symbol=s))
+                except FeedError as exc:
+                    if "rate limit" in str(exc).lower() or "token" in str(exc).lower():
+                        out["paused"]=True
+                        return out
+                    continue
                 except (KeyError,ValueError,TypeError,IndexError):
                     continue
         if len(out['books'])==len(mapping) and (live or len(out['accounts'])==len(names)) and (out.get('options') or (live and now.minute%15)):
@@ -222,6 +230,7 @@ def bse_screen(job,keys,names,day):
     for i in range(0,len(wanted),16):
         group=list(wanted)[i:i+16]
         try:
+            sleep(.28)
             payload=job._post('read',dict(resource='quotes',keys=group),200)
             if payload.get('status')!='success':
                 break
@@ -236,3 +245,28 @@ def bse_screen(job,keys,names,day):
             break
     return dict(day=str(day),universe=len(wanted),received=len(rows),
                 leaders=sorted(rows,key=lambda x:-x['change'])[:10])
+
+
+def after_close(result,prior,job,keys,now,holidays):
+    """Independent quotes can never stand in for the required daily benchmark."""
+    if now.time()<daily.READY_AFTER or result.get('session')!=str(now.date()):
+        return
+    pool=result.get('opening_liquidity_symbols',[])
+    source=result['session']
+    if result['status']=='WAIT':
+        if 'deferred' not in result['metrics'].get('reason',''):
+            return
+        prev=daily.latest_session(now.normalize(),holidays)
+        source=(prior or {}).get('opening_liquidity_session')
+        pool=prior.get('opening_liquidity_symbols',[]) if source==str(prev) else []
+        if not pool:
+            source='fixed research sample'
+            pool=list(SAMPLE)
+    names=[r['sym'] for r in result['signals']]+pool
+    report=supplemental(job,keys,names,now,False)
+    report['pool']=source
+    if result['status']=='WAIT':
+        report['status']+=' · Daily signals pending · Universe from '+str(source)
+    result['extras']=report
+    if report['books'] and not report.get('paused'):
+        result['bse']=bse_screen(job,keys,pool,result['session'])
