@@ -24,6 +24,7 @@
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 a{color:var(--accent);text-underline-offset:.18em}
+.current-buy-name,.current-buy-name:visited{color:var(--green)}
 button,input,select{font:inherit;color:var(--ink);background:var(--panel-2);border:1px solid var(--border);border-radius:7px;padding:.52rem .65rem}
 button,summary{cursor:pointer}button:disabled{opacity:.52;cursor:default}
 :where(button,a,summary,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -501,10 +502,31 @@ function growwDestination(symbol,supplied){
  if(typeof supplied==='string'&&/^https:\/\/groww\.in\/stocks\/[a-z0-9-]+\/?$/.test(supplied))return {url:supplied,direct:true};
  return {url:'https://groww.in/search?q='+encodeURIComponent(ticker),direct:false};
 }
-function growwLink(row,compact=false){
+function buyNameExpires(scan,strategy,now=Date.now()){
+ if(!scan.live||scan.decision!=='BUY')return 0;
+ if(strategy==='delivery'){
+  if(scan.local.m<930||scan.evaluated!==scan.local.day)return 0;
+  const end=timestamp(scan.local.day+'T00:00:00+05:30')+86400000;
+  return Number.isFinite(end)&&now<end?end:0;
+ }
+ const last=timestamp(scan.snap.candle_end),stop=timestamp(scan.local.day+'T14:31:00+05:30');
+ const end=Math.min(last+300000,stop);
+ return scan.local.entries&&Number.isFinite(end)&&last<=now&&now<end?end:0;
+}
+function markCurrentBuy(node,until){
+ if(until>Date.now()){node.classList.add('current-buy-name');node.dataset.currentBuyUntil=String(until);}
+ return node;
+}
+function clearExpiredBuyMarks(now=Date.now()){
+ for(const n of document.querySelectorAll('[data-current-buy-until]')){
+  if(Number(n.dataset.currentBuyUntil)>now)continue;
+  n.classList.remove('current-buy-name');delete n.dataset.currentBuyUntil;
+ }
+}
+function growwLink(row,compact=false,until=0){
  const link=growwDestination(row.symbol,row.groww_url);
  const action=link.direct?'Open '+row.symbol+' on Groww':'Search Groww for '+row.symbol;
- const a=safeLink(compact?row.symbol:action,link.url);
+ const a=markCurrentBuy(safeLink(compact?row.symbol:action,link.url),until);
  if(compact){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 16 16');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','external-icon');
@@ -516,7 +538,7 @@ function growwLink(row,compact=false){
  a.setAttribute('aria-label',action+' (opens in a new tab)');
  return a;
 }
-const signalTable=(rows,fil)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.side==='BUY'?growwLink(r,true):r.symbol,b(r.setup==='EARLY_5M'?'EARLY BUY':r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
+const signalTable=(rows,fil,buyUntil=0)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.side==='BUY'?growwLink(r,true,buyUntil):r.symbol,b(r.setup==='EARLY_5M'?'EARLY BUY':r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
 const signalRow=(s,time,session)=>({time_ist:time,session:s.session??session,symbol:s.sym||s.symbol,groww_url:s.groww_url,side:s.side,entry:s.enter??s.entry,stop:s.stop,target1:s.t1??s.target1,target2:s.t2??s.target2,score:s.score,setup:s.setup});
 function quoteTiles(d,keys){return keys.map(([k,name])=>{const q=obj(obj(d.indices)[k]);return tile(name,num(q.price,2),q.time?pct(q.session_change)+' · '+timestr(q.time)+(q.delayed?' · Delayed':''):'No timestamped quote',Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'')})}
 const PDF_JS_ROOT='https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
@@ -688,13 +710,13 @@ let frontRenderKey='';
 function drawFrontBuys(){
  const views=['intraday','delivery'].map(strategy=>{
   const d=currentModel(strategy),c=overviewScan(scans(d,strategy),strategy);
-  return {strategy,decision:c.decision,reason:c.reason,early:strategy==='intraday'&&c.live&&c.m.phase==='EARLY',v:homeBuys(d,c)};
+  return {strategy,decision:c.decision,reason:c.reason,greenUntil:buyNameExpires(c,strategy),early:strategy==='intraday'&&c.live&&c.m.phase==='EARLY',v:homeBuys(d,c)};
  });
  const key=JSON.stringify(views);
  if(key===frontRenderKey)return;
  frontRenderKey=key;
  const headers=['Stock','Score','Entry','Stop','T1','T2'];
- const panels=views.map(({strategy,decision,reason,early,v})=>{
+ const panels=views.map(({strategy,decision,reason,early,v,greenUntil})=>{
   const title=strategy==='intraday'?'Intraday BUY':'Delivery BUY';
   const card=el('article',null,'buy-front-card');card.setAttribute('aria-label',title);card.dataset.strategy=strategy;
   const head=el('div',null,'buy-front-head');
@@ -706,7 +728,7 @@ function drawFrontBuys(){
   const dateLine=el('p',status,'muted');if(v.date)dateLine.title=v.date;card.append(dateLine);
   if(shown.length){
    const region=el('div',null,'front-list');
-   const t=table(headers,shown.map(r=>[growwLink(r,true),num(r.score,1),money(r.entry),money(r.stop),money(r.target1),money(r.target2)]));
+   const t=table(headers,shown.map(r=>[growwLink(r,true,v.kind==='current'?greenUntil:0),num(r.score,1),money(r.entry),money(r.stop),money(r.target1),money(r.target2)]));
    t.classList.add('front-table');
    t.setAttribute('aria-label',title+' signal prices (Indian rupees)');
    t.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((cell,i)=>{cell.dataset.label=headers[i]}));
@@ -727,7 +749,7 @@ function showAll(c){
  const filter=$('liveFilter').value.trim().toUpperCase(),all=c.live?ranked(c):[],items=all.filter(r=>r.symbol?.toUpperCase().includes(filter)),size=30,pages=Math.max(1,Math.ceil(items.length/size));
  livePage=Math.min(livePage,pages-1);$('livePrev').disabled=livePage===0;$('liveNext').disabled=livePage>=pages-1;
  plain('livePage',items.length?num(items.length)+' results · Page '+(livePage+1)+' of '+pages:'No ranked BUY results');
- set('liveRows',[signalTable(items.slice(livePage*size,(livePage+1)*size),c.live?'No ranked BUY signals match this filter.':'No current BUY signals. Earlier signals are in Signal History.')]);
+ set('liveRows',[signalTable(items.slice(livePage*size,(livePage+1)*size),c.live?'No ranked BUY signals match this filter.':'No current BUY signals. Earlier signals are in Signal History.',buyNameExpires(c,mode))]);
 }
 function compactQuotes(d,keys,day,actualDay=day){return keys.map(([k,n])=>{
  const q=obj(obj(d.indices)[k]);
@@ -874,7 +896,7 @@ function drawDeliveryLookup(d,c){
  const card=el('article',null,'lookup-card');
  card.setAttribute('aria-label',row.symbol+' Delivery score');
  const header=el('div',null,'buy-front-head');
- header.append(el('h3',row.name||row.symbol),decisionBadge(decision));
+ header.append(markCurrentBuy(el('h3',row.name||row.symbol),available&&decision==='BUY'?buyNameExpires(c,'delivery'):0),decisionBadge(decision));
  card.append(header,el('p',row.symbol+' · NSE'+(!row.directoryOnly&&c.evaluated?' · Session '+c.evaluated:''),'muted'));
  if(row.directoryOnly){card.append(el('p',row.reason,'muted'));set('deliveryLookupResult',[card]);return}
  const summary=!available?'Latest session is not verified. Any score below is historical, not a current BUY.':row.reason;
@@ -920,6 +942,7 @@ function drawStock(d,c){
  const outcome=isDelivery()?list(d.outcomes).find(o=>(o.symbol??o.sym)===r.symbol&&(!r.session||o.session===r.session)):null;
  const points=list(obj(c.snap.charts)[r.symbol]), now=sig.current_price??sig.price??outcome?.last_price??points.at(-1)?.price, move=isNum(r.entry)&&Number(r.entry)>0&&isNum(now)?100*(Number(now)/Number(r.entry)-1):null;
  const det=el('details');det.dataset.symbol=r.symbol;det.open=open.has(r.symbol);const title=el('summary',r.symbol);const fresh=watch?c.ready:(Boolean(sig.sym??sig.symbol)&&c.live);
+ if(fresh&&!watch&&r.side==='BUY')markCurrentBuy(title,buyNameExpires(c,mode));
  title.append(b(fresh?r.side:'Logged / last snapshot',fresh?colorFor(r.side):'neutral'));if(isDelivery())title.append(b('DELIVERY','neutral'));
  const articles=list(obj(sig.news).articles);if(articles.some(a=>validAge(headlineAge(a.published),1440)))title.append(b('NEW','neutral'));
  det.append(title,el('p',isDelivery()?'NSE session: '+(r.session||String(r.time_ist||'').slice(0,10)||'Unavailable')+' · Horizon: '+(isNum(sig.horizon_sessions)?num(sig.horizon_sessions)+' sessions':'Not recorded'):'Signal / candidate time: '+timestr(r.time_ist), 'muted'));
@@ -1131,7 +1154,7 @@ function armRefresh(){
  clearTimeout(refreshTimeout);
  if(!document.hidden&&!loading)refreshTimeout=setTimeout(()=>{if(!document.hidden)refresh()},Math.max(0,nextRefreshAt-Date.now()));
 }
-document.addEventListener('visibilitychange',()=>{drawRefresh();armRefresh()});
+document.addEventListener('visibilitychange',()=>{clearExpiredBuyMarks();drawRefresh();armRefresh()});
 async function refresh(){if(loading)return;clearTimeout(refreshTimeout);loading=true;nextRefreshAt=Date.now()+DASHBOARD_REFRESH_MS;drawRefresh();
  const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];
  let result=null;try{for(const endpoint of endpoints){try{const sep=endpoint.includes('?')?'&':'?';const response=await fetch(endpoint+sep+'_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(8000):undefined});if(!response.ok)continue;const data=obj(await response.json());if(Object.keys(data).length){result=data;break}}catch{/* Try the next source */}}
@@ -1149,7 +1172,7 @@ $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentMo
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
 for(const id of ['historyFilter','historyDate','historySide'])$(id).addEventListener('input',()=>{outcomePage=0;drawHistory(currentModel())});
- render();setInterval(()=>{if(overviewDate(session())!==overviewDay)render();else clock();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
+ render();setInterval(()=>{if(overviewDate(session())!==overviewDay)render();else clock();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
 </script>
 </body>
 </html>
