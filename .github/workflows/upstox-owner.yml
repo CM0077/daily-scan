@@ -2,9 +2,6 @@ name: Upstox owner scanner
 run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
-  push:
-    branches: [professional-upgrade]
-    paths: ['.github/workflows/upstox-owner.yml']
   schedule:
     - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
@@ -60,12 +57,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$JOB_EVENT" == push ]]; then
-            if [[ "$(TZ=Asia/Kolkata date +%F)" != 2026-12-16 ]]; then exit 0; fi
-            python - <<'CHECK'
-          print("Read-only owner snapshot refresh")
-          CHECK
-          fi
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
