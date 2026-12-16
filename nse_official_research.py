@@ -15,6 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import BadZipFile, ZipFile
 from zoneinfo import ZoneInfo
+from zlib import error as ZlibError
 
 IST = ZoneInfo("Asia/Kolkata")
 ORIGIN = "https://archives.nseindia.com/content/cm/"
@@ -107,7 +108,7 @@ def load_session(day: date, *, now=None, fetch=None):
     url = ORIGIN + _stem(day) + ".zip"
     try:
         stocks = _parse((fetch or _fetch)(url), day)
-    except (BadZipFile, HTTPError, URLError, OSError, ValueError, RuntimeError, csv.Error):
+    except (BadZipFile, HTTPError, URLError, OSError, ValueError, RuntimeError, EOFError, ZlibError, csv.Error):
         return None
     return {"day": day.isoformat(), "stocks": stocks, "source": url,
             "available_at": available, "availability_basis": "next_ist_midnight_conservative"}
