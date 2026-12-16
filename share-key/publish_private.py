@@ -56,7 +56,15 @@ def transfer(origin: str, token: str, method: str, key: str, body: bytes | None 
         return output.read_bytes()
 
 
-def state(root: Path) -> bytes:
+def inventory(root: Path) -> set[str]:
+    prior = root / "private_report_inventory.json"
+    names = json.loads(prior.read_text()) if prior.is_file() else []
+    if not isinstance(names, list) or any(not isinstance(n, str) or not PDF.fullmatch(n) for n in names):
+        raise ValueError("Invalid private report inventory")
+    return set(names)
+
+
+def state(root: Path, reports=None) -> bytes:
     result = {}
     report_dir = root / "reports"
     extra = {f"reports/{x.name}" for x in report_dir.glob("*.json") if REPORT_STATE.fullmatch(f"reports/{x.name}")}
@@ -66,10 +74,7 @@ def state(root: Path) -> bytes:
             if p.stat().st_size > LIMIT:
                 raise ValueError("A runtime file exceeded the size limit")
             result[name] = base64.b64encode(p.read_bytes()).decode("ascii")
-    prior = root / "private_report_inventory.json"
-    known = json.loads(prior.read_text()) if prior.is_file() else []
-    names = {n for n in known if isinstance(n, str) and PDF.fullmatch(n)}
-    names.update(p.name for p in report_dir.glob("*.pdf") if PDF.fullmatch(p.name))
+    names = inventory(root) if reports is None else reports
     return json.dumps({"schema": 1, "files": result, "reports": sorted(names)}, separators=(",", ":")).encode()
 
 
@@ -97,7 +102,21 @@ def publish(root: Path, export: Path, put, include_static=False, include_reports
     snapshot = json.loads(raw)
     if not isinstance(snapshot, dict) or not snapshot:
         raise ValueError("No valid scanner snapshot to publish")
-    runtime = state(root)
+    known = inventory(root)
+    uploads = []
+    if include_reports:
+        for p in sorted((root / "reports").glob("*.pdf")):
+            if p.name in known and not p.name.endswith("_latest.pdf"):
+                continue
+            if p.is_file() and not p.is_symlink() and PDF.fullmatch(p.name):
+                uploads.append(p)
+    # Commit the inventory only after all corresponding uploads succeed.
+    names = known | {p.name for p in uploads}
+    for view in (snapshot, snapshot.get("delivery")):
+        if isinstance(view,dict) and "report_files" in view:
+            view["report_files"] = [n for n in view["report_files"] if isinstance(n,str) and n in names]
+    raw = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    runtime = state(root, names)
     if len(raw) > LIMIT or len(runtime) > LIMIT:
         raise ValueError("Scanner output exceeded the private publisher size limit")
     if include_static:
@@ -108,22 +127,19 @@ def publish(root: Path, export: Path, put, include_static=False, include_reports
                 value = optional.read_bytes()
                 json.loads(value)
                 put(name, value)
-    if include_reports:
-        known_file = root / "private_report_inventory.json"
-        known = set(json.loads(known_file.read_text())) if known_file.is_file() else set()
-        # Date-stamped reports already published are immutable. Rolling "latest" reports get refreshed.
-        for p in sorted((root / "reports").glob("*.pdf")):
-            if p.name in known and not p.name.endswith("_latest.pdf"):
-                continue
-            if not p.is_symlink() and PDF.fullmatch(p.name):
-                if p.stat().st_size > LIMIT:
-                    raise ValueError("A PDF exceeded the size limit")
-                value = p.read_bytes()
-                if not value.startswith(b"%PDF-"):
-                    raise ValueError("A report is not a PDF")
-                put("reports/" + p.name, value)
+    for p in uploads:
+        if p.stat().st_size > LIMIT:
+            raise ValueError("A PDF exceeded the size limit")
+        value = p.read_bytes()
+        if not value.startswith(b"%PDF-"):
+            raise ValueError("A report is not a PDF")
+        put("reports/" + p.name, value)
     put("runtime/state.json", runtime)
     put("snapshot.json", raw)
+    if names != known:
+        tmp = root / ".private_report_inventory.tmp"
+        tmp.write_text(json.dumps(sorted(names)), encoding="utf-8")
+        tmp.replace(root / "private_report_inventory.json")
 
 
 if __name__ == "__main__":

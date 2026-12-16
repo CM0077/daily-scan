@@ -643,8 +643,25 @@ $('pdfPreviewDialog').addEventListener('close',disposePdfPreview);
 $('pdfPreviewClose').onclick=()=>$('pdfPreviewDialog').close();
 $('pdfPrev').onclick=()=>{const p=pdfPreview;if(p?.document&&p.number>1)drawPdfPage(p,p.number-1)};
 $('pdfNext').onclick=()=>{const p=pdfPreview;if(p?.document&&p.number<p.document.numPages)drawPdfPage(p,p.number+1)};
+// The weekly learning job publishes its PDF independently of scanner state.
+let learningAvailable=false,learningCheckAt=0;
+async function checkLearningReport(){
+ if(location.hash!=='#reports'||location.pathname==='/owner'||Date.now()<learningCheckAt)return;
+ const url=new URL(reportUrl('learning_latest.pdf'));
+ if(url.origin!==location.origin||url.protocol!=='https:')return;
+ learningCheckAt=Date.now()+300000;
+ try{
+  const response=await fetch(url,{method:'HEAD',credentials:'same-origin',redirect:'error',cache:'no-store',
+   signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(6000):undefined});
+  learningAvailable=response.ok&&response.headers.get('content-type')?.split(';')[0]==='application/pdf';
+ }catch{learningAvailable=false}
+ if(location.hash==='#reports'&&!ownerView())assets(currentModel());
+}
+window.addEventListener('hashchange',checkLearningReport);
 function assets(d){
  const files=list(d.report_files).filter(n=>typeof n==='string'&&/^[-A-Za-z0-9_.]+\.pdf$/.test(n));
+ if(!ownerView()&&learningAvailable&&!files.includes('learning_latest.pdf'))files.push('learning_latest.pdf');
+ if(location.hash==='#reports')checkLearningReport();
  const previews=names=>names.map(name=>{
   const row=el('div',null,'pdf-list-row'),button=el('button','Preview','pdf-open');
   button.type='button';button.dataset.report=name;button.setAttribute('aria-label','Preview '+name);

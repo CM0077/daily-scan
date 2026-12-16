@@ -176,3 +176,20 @@ test('a partial day with both reports remains incomplete',()=>{
  assert.deepEqual([r.rows[0].ok,r.rows[0].wait,r.rows[0].missing],[43,1,19]);
  assert.equal(r.rows[0].verified,false);
 });
+
+test('shared learning preview requires an authenticated PDF and never probes owner storage',async()=>{
+ const body=section('let learningAvailable=',"window.addEventListener('hashchange',checkLearningReport)");
+ const check=new Function('location','reportUrl','fetch','ownerView','currentModel','assets',
+  body+'return checkLearningReport().then(()=>learningAvailable)');
+ for(const [pathname,ok,mime,expected] of [
+  ['/',true,'application/pdf',true],['/',true,'text/html',false],
+  ['/',false,'application/pdf',false],['/owner',true,'application/pdf',false]
+ ]){
+  const origin='https://dashboard.test',calls=[];
+  const available=await check({hash:'#reports',pathname,origin},n=>origin+'/reports/'+n,
+   async(url,options)=>{calls.push([url.pathname,options.method,options.credentials]);return {ok,headers:{get:()=>mime}}},
+   ()=>pathname==='/owner',()=>({}),()=>{});
+  assert.equal(available,expected);
+  assert.deepEqual(calls,pathname==='/owner'?[]:[['/reports/learning_latest.pdf','HEAD','same-origin']]);
+ }
+});

@@ -50,6 +50,9 @@ jobs:
 
   screener:
     needs: calendar
+    outputs:
+      already_complete: ${{ steps.restored_session.outputs.already_complete }}
+      still_scheduled: ${{ steps.restored_session.outputs.trading_day }}
     if: needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == '' && inputs.delivery_replay_date == '' && inputs.delivery_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 355
@@ -73,7 +76,13 @@ jobs:
       - name: Restore private scanner state
         id: restore_private_state
         run: python share-key/publish_private.py restore
+      - name: Check for a completed backup session
+        id: restored_session
+        env:
+          CHECK_RESTORED_SESSION: "true"
+        run: python session_calendar.py
       - name: Scan and publish during market hours
+        if: steps.restored_session.outputs.already_complete != 'true' && steps.restored_session.outputs.trading_day == 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -131,12 +140,12 @@ jobs:
           done
           wait "$scanner"
       - name: Publish final entry snapshot
-        if: always() && steps.restore_private_state.outcome == 'success'
+        if: always() && steps.restore_private_state.outcome == 'success' && steps.restored_session.outputs.already_complete != 'true' && steps.restored_session.outputs.trading_day == 'true'
         run: bash publish_dashboard.sh entry
 
   closing:
     needs: [calendar, screener]
-    if: always() && !cancelled() && needs.calendar.outputs.trading_day == 'true' && inputs.replay_date == '' && inputs.delivery_replay_date == '' && inputs.delivery_only != true
+    if: always() && !cancelled() && needs.calendar.outputs.trading_day == 'true' && needs.screener.outputs.still_scheduled != 'false' && needs.screener.outputs.already_complete != 'true' && inputs.replay_date == '' && inputs.delivery_replay_date == '' && inputs.delivery_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
