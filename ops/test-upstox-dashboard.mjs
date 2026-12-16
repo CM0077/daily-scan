@@ -112,3 +112,67 @@ test('browser alerts exclude old or unverified BUY signals and preserve warnings
  assert.deepEqual(alerts(run(intra,{at:'09:23',slots:{560:'late'}}).scan),[4]);
  assert.deepEqual(alerts(run(intra,{at:'09:25',owner:false}).scan),[4]);
 });
+
+const checkSessions=new Function('model','v',
+ section('const list=x=>','const plain=')+section('function ownerView(){','function drawOwnerReliability(')+
+ 'return ownerReadiness(v);');
+const closeOfDay={day,m:1010};
+function receipts(){
+ const days={},model={events:[{type:'OWNER_AUDIT',days}],calendar_years:['2026'],holidays:{'2026-11-24':'Holiday'},
+  delivery:{report_files:[]},report_files:[]};
+ for(let i=0;i<40;i++){
+  const d=new Date(Date.parse(day+'T00:00:00Z')-i*86400000).toISOString().slice(0,10);
+  days[d]=Object.fromEntries(Array.from({length:63},(_,i)=>[560+5*i,'ok']));
+  model.report_files.push('upstox_intraday_'+d+'.pdf');
+  model.delivery.report_files.push('upstox_delivery_'+d+'.pdf');
+ }
+ return model;
+}
+test('20 consecutive regular NSE sessions require both private PDF receipts',()=>{
+ const model=receipts(),r=checkSessions(model,closeOfDay);
+ assert.equal(r.streak,20);
+ assert.equal(r.rows.length,20);
+ assert.equal(r.pending,null);
+ assert.equal(r.rows.some(x=>['2026-11-24','2026-12-12','2026-12-13'].includes(x.day)),false);
+ const file='upstox_delivery_2026-12-15.pdf';
+ model.delivery.report_files=model.delivery.report_files.filter(n=>n!==file);
+ model.delivery.report_files.push('upstox_backtest_delivery_2026-12-15.pdf');
+ model.report_files.push(file);
+ const bad=checkSessions(model,closeOfDay);
+ assert.equal(bad.streak,1);
+ assert.equal(bad.rows[1].delivery,false);
+ assert.equal(bad.rows[1].ok,63);
+});
+test('unrecorded days and extra keys cannot fake a complete streak',()=>{
+ const model=receipts(),days=model.events[0].days;
+ delete days['2026-12-14'];
+ assert.equal(checkSessions(model,closeOfDay).streak,2);
+ delete days[day][565];
+ Object.assign(days[day],{560:'WAIT',570:'late',575:'publish error',905:'ok',571:'ok',999:'ok'});
+ const r=checkSessions(model,closeOfDay);
+ assert.equal(r.streak,0);
+ assert.deepEqual([r.rows[0].ok,r.rows[0].wait,r.rows[0].late,r.rows[0].missing],[59,1,1,2]);
+});
+test('pending and unknown sessions are never counted as completed',()=>{
+ const model=receipts();
+ const early=checkSessions(model,{day,m:565});
+ assert.equal(early.pending.day,day);
+ assert.equal(early.rows[0].day,'2026-12-15');
+ model.report_files.shift();
+ assert.equal(checkSessions(model,closeOfDay).pending.intraday,false);
+ const next=checkSessions(model,{day:'2026-12-17',m:480});
+ assert.equal(next.streak,0);
+ assert.equal(next.rows[0].intraday,false);
+ const unknown=checkSessions(model,{day:'2027-01-01',m:1020});
+ assert.equal(unknown.unknown,true);
+ assert.equal(unknown.streak,0);
+ assert.deepEqual(unknown.rows,[]);
+});
+test('a partial day with both reports remains incomplete',()=>{
+ const model=receipts();
+ model.events[0].days[day]=Object.fromEntries(Array.from({length:44},(_,i)=>[655+i*5,i?'ok':'WAIT']));
+ const r=checkSessions(model,closeOfDay);
+ assert.equal(r.streak,0);
+ assert.deepEqual([r.rows[0].ok,r.rows[0].wait,r.rows[0].missing],[43,1,19]);
+ assert.equal(r.rows[0].verified,false);
+});
