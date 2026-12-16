@@ -1,10 +1,7 @@
 name: Upstox owner scanner
-run-name: Upstox owner scanner (${{ github.event_name == 'push' && 'dated close receipt' || github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
+run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
-  push:
-    branches: [professional-upgrade]
-    paths: ['.github/workflows/upstox-owner.yml']
   schedule:
     - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
@@ -35,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: daily-scan-upstox-owner-${{ github.event_name == 'push' && 'close' || inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
+  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
   cancel-in-progress: false
 
 jobs:
@@ -58,8 +55,8 @@ jobs:
       - name: Run and publish to the owner-only view
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          SCAN_MODE: ${{ github.event_name == 'push' && 'close' || inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
-          REPORT_BACKUP: ${{ github.event_name == 'push' && '2026-12-16' || inputs.report_backup }}
+          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
+          REPORT_BACKUP: ${{ inputs.report_backup }}
           JOB_EVENT: ${{ github.event_name }}
           OPENING_BACKUP: ${{ inputs.opening_backup }}
         run: |
@@ -80,16 +77,6 @@ jobs:
           now=pd.Timestamp.now(tz="Asia/Kolkata")
           mode="intraday" if os.environ["SCAN_MODE"]=="close" else "delivery"
           allowed,_=session_status(now.date(),json.loads(Path("exchange_holidays.json").read_text()))
-          if os.environ.get('JOB_EVENT')=='push':
-              if mode!='intraday' or not allowed or str(now.date())!='2026-12-16' or now.hour<16:
-                  sys.exit('Out of scope for dated owner check')
-              from upstox_verify import verify
-              job=OwnerJob()
-              state=job.state(mode)
-              print('Opening receipt on time',verify(state,now,True))
-              print('Complete intraday receipt series',verify(state,now,False))
-              print('Intraday PDF recorded',f"upstox_intraday_{now.date()}.pdf" in state.get('report_files',[]))
-              print('Delivery PDF recorded',f"upstox_delivery_{now.date()}.pdf" in job.state("delivery").get("report_files",[]))
           if not allowed or now.hour<15 or f"upstox_{mode}_{now.date()}.pdf" in OwnerJob().state(mode).get("report_files",[]):
               Path(sys.argv[1]).touch()
           PYTHON
