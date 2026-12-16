@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "checked_at": "2026-12-16T04:29:23+05:30",
+  "checked_at": "2026-12-16T06:29:29+05:30",
   "status": "verified",
   "items": [
     {
@@ -20,6 +20,15 @@
       "source": "India PIB",
       "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2350011&lang=2&reg=48",
       "published_at": "2026-12-15T19:50:00+05:30"
+    },
+    {
+      "category": "TRADE",
+      "status": "confirmed",
+      "headline": "India–EU trade signing stays on track as separate investment pact stalls",
+      "impact": "Reuters reports unresolved tax and arbitration issues held up investor protections. The delay does not postpone the free-trade agreement signing scheduled for 16 December.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/world/india/india-eu-fail-conclude-investment-pact-coincide-with-trade-deal-2026-12-15/",
+      "published_at": "2026-12-15T13:21:49Z"
     },
     {
       "category": "CRUDE",
