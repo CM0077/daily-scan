@@ -927,6 +927,7 @@ function drawDeliveryLookup(d,c){
   }
   card.append(details);
  }
+ if(ownerView())ownerDailyCard(card,row.research);
  const plotted=closingChart(c.snap,row.symbol,"delivery");if(plotted)card.append(plotted);
  card.append(growwLink(row));
  set('deliveryLookupResult',[card]);
@@ -1034,6 +1035,7 @@ function impactDate(ms){return impactTime.format(new Date(ms))+' IST'}
 function drawImpact(){
  drawImpactFeed('impactChecked','impactStories');
  drawImpactFeed('newsImpactChecked','newsImpactStories');
+ if(ownerView())ownerTopics();
  requestOverviewFit();
 }
 function drawImpactFeed(checkedId,storiesId){
@@ -1155,9 +1157,100 @@ function ownerHealth(){
  const warningId='owner-late-'+v.day+'-'+(attempt||due);
  if(late&&!seen.has('intraday:'+warningId))notifyEvents([{id:warningId,strategy:'intraday',key:'DATA_WARNING',at:new Date().toISOString(),title:'Upstox scan needs attention',message:'Open your owner dashboard to review the scan.'}]);
 }
+function ownerZone(x){
+ return list(x.zone).length===2?x.zone.map(money).join(' – '):'—';
+}
+function ownerDailyCard(card,x){
+ if(!ownerView()||!x)return;
+ const grid=el('div',null,'grid');
+ grid.append(tile('Relative strength',num(x.edge,2)+' pp','20 sessions vs Nifty · rank '+num(x.rank)),
+  tile('5 / 20 sessions',pct(x['5d'])+' / '+pct(x['20d']),x.candle),
+  tile('Breakout check',x.breakout,'Reference zone '+ownerZone(x)),
+  tile('Volume pressure',num(x.cmf,2),'CMF · '+num(x.flow_bars)+' bars · OBV change '+num(x.obv_delta)));
+ card.append(el('h3','Delivery research'),grid,empty('The zone extends 0.75 ATR above resistance. Volume pressure cannot identify who traded.'));
+}
+function ownerMetrics(values){
+ const [price,eps,book,profit,revenue,bid,ask,spot,future,put,call]=values;
+ const pos=x=>Number.isFinite(x)&&x>0;
+ const ratio=(a,b)=>pos(a)&&pos(b)?num(a/b,2)+'×':'—';
+ return [['P/E',ratio(price,eps)],['P/B',ratio(price,book)],['Net margin',Number.isFinite(profit)&&pos(revenue)?pct(100*profit/revenue):'—'],
+  ['Depth imbalance',bid>=0&&ask>=0&&pos(bid+ask)?pct(100*(bid-ask)/(bid+ask)):'—'],
+  ['Futures basis',pos(spot)&&pos(future)?pct(100*(future/spot-1)):'—'],
+  ['Put / call OI',put>=0&&pos(call)?num(put/call,2):'—']];
+}
+function ownerInputs(){
+ if($('ownerInputs'))return;
+ const block=el('details');block.id='ownerInputs';
+ block.append(el('summary','Optional inputs · fundamentals, market depth and derivatives'),
+  empty('These fields use your figures for one company and timestamp. Use the same reporting period, price units, expiry and depth levels. Values stay in this tab and never change a signal.'));
+ const form=el('form'),grid=el('div',null,'grid'),out=el('div',null,'grid');
+ const fields=['Share price','Trailing EPS','Book value / share','Net income','Revenue','Bid quantity','Ask quantity','Spot price','Futures price','Put open interest','Call open interest'].map((name,i)=>{
+  const label=el('label',name),input=el('input');input.type='number';input.step='any';input.autocomplete='off';input.style.width='100%';
+  if(![1,2,3].includes(i))input.min='0';
+  label.append(input);grid.append(label);return input;
+ });
+ function update(){out.replaceChildren(...ownerMetrics(fields.map(f=>f.valueAsNumber)).map(([k,v])=>tile(k,v)))}
+ form.onsubmit=e=>e.preventDefault();form.oninput=update;
+ const clear=el('button','Clear figures');clear.type='button';clear.onclick=()=>{form.reset();update()};
+ form.append(grid,out,clear);block.append(form,empty('Depth shows resting quantities, not executed order flow. No live order book, financial statement or derivatives feed is connected.'));
+ $('stocks').append(block);update();
+}
+function ownerEnvironment(c){
+ const s=c.snap,x=obj(s.context);
+ if(!$('ownerSectorResearch')){
+  for(const [id,parent] of [['ownerSectorResearch','sectors'],['ownerTape','market'],['ownerEvents','news']]){
+   const box=el('div');box.id=id;$(parent).append(box);
+  }
+ }
+ ownerInputs();
+ const stamped=s.candle_end?timestr(s.candle_end):'No completed scan';
+ const caption=stamped+(c.ready?'':' · Historical or incomplete');
+ const sectors=el('div',null,'scroll');
+ sectors.append(table(['Sector','vs Nifty (pp)','Prior move','Latest move','Change (pp)'],
+ list(x.sectors).map(r=>[r.name,num(r.edge,2),pct(r.previous),pct(r.recent),num(r.acceleration,2)]),
+ 'Waiting for matched sector and benchmark bars.'));
+ set('ownerSectorResearch',[el('h3','Sector rotation'),empty(caption),empty('Ranked by session performance vs Nifty. Prior and latest moves compare '+(isDelivery()?'two five-session periods.':'two 15-minute windows ending at the latest completed candle.')),sectors]);
+ const grid=el('div',null,'grid');
+ grid.append(tile('Market regime',x.regime||'Awaiting scan'),tile('Advancing',isNum(x.advancing)?num(x.advancing,1)+'%':'—','Evaluated stocks'),tile('India VIX move',pct(x.vix_change),'Session change'));
+ set('ownerTape',[el('h3','Market breadth and volatility'),empty(caption),grid,empty('Broad trends require Nifty confirmation and at least 60% advancing or at most 40% advancing. A VIX move is context only.')]);
+ ownerTopics();
+}
+function ownerTopics(){
+ if(!ownerView()||!$('ownerEvents'))return;
+ const items=list(impactEdition?.items),now=Date.now(),limit=impactStamp(impactEdition?.checked_at);
+ const tags=new Set();
+ for(const item of items){
+  const t=impactStamp(item?.published_at);
+  if(!item?.headline||!t||t>now||t>limit||now-t>86400000||!Object.hasOwn(impactCategories,item.category)||!Object.hasOwn(impactStatuses,item.status))continue;
+  tags.add(impactCategories[item.category]+' · '+impactStatuses[item.status]);
+ }
+ const news=list(currentModel().snapshot?.signals).flatMap(r=>list(r.news?.articles).filter(a=>validAge(headlineAge(a.published),1440)).map(a=>[r.sym,a.title]));
+ const category=t=>/earnings|profit|revenue|results/i.test(t)?'Results':/acqui|merger|buyback|dividend|split/i.test(t)?'Corporate action':/contract|wins order/i.test(t)?'Contract':/sebi|penalty|regulator/i.test(t)?'Regulatory':'Other';
+ const grid=el('div',null,'scroll');
+ grid.append(table(['Stock','Topic','Headline'],news.map(([sym,t])=>[sym,category(t),t]),'No recent linked headlines available.'));
+ set('ownerEvents',[el('h3','Event exposure · last 24 hours'),empty([...tags].join(' · ')||'No verified recent macro items available.'),grid,empty('Topics are classified by headline keywords. They do not predict direction or alter BUY checks.')]);
+}
+function ownerModelLines(p,c){
+ const info=obj(p.learning),rows=list(c.snap.signals).filter(x=>x.side==='BUY'&&isNum(x.paper_probability));
+ const out=[el('h3','Walk-forward model · net-positive paper trades'),empty(info.stage||'Waiting for closed paper trades.'),
+  empty(num(info.closed??0)+' settled · '+num(info.tested??0)+' later observations · '+num(info.folds??0)+' test blocks · '+num(info.prospective??0)+' prospective outcomes')];
+ if(info.risk){
+  const g=el('div',null,'grid'),r=info.risk;
+  g.append(tile('Positive after costs',pct(r.win_pct),r.n+' simulated exits'),tile('Median return',pct(r.median)),tile('Worst trade',pct(r.worst)),tile('Downside deviation',pct(r.downside),'Relative to zero'));
+  out.push(g);
+ }
+ if(list(info.by_regime).length)out.push(table(['Trend at signal','Closed trades','Mean net return'],info.by_regime.map(x=>[x.name,x.n,pct(x.avg)]),''));
+ if(isNum(info.brier))out.push(empty('Brier error '+num(info.brier,4)+' vs baseline '+num(info.baseline,4)+'. Lower is better.'));
+ if(isNum(info.paper_probability_error))out.push(empty('Forward error '+num(info.paper_probability_error,4)+' vs baseline '+num(info.base_probability_error,4)));
+ out.push(empty('Score-based logistic regression. Estimates require at least 60 later observations across three blocks and lower error than the historical base rate. No automatic trading or rule changes.'));
+ if(rows.length)out.push(table(['Paper estimate','Model trained through','Estimated positive net result'],rows.map(x=>[x.sym,x.model_through,pct(100*x.paper_probability)]),''));
+ return out;
+}
+
 function ownerResearch(d,c){
  if(!ownerView())return;
  ownerHealth();
+ ownerEnvironment(c);
  const s=c.snap;
  if(!$('ownerPaper')){
   const box=el('div');box.id='ownerPaper';$('performanceRows').before(box);
@@ -1173,12 +1266,12 @@ function ownerResearch(d,c){
   const paint=()=>{
    const filter=q.value.trim().toUpperCase();
    const rows=diagnostics.filter(x=>(x.symbol+' '+x.reason).toUpperCase().includes(filter)).sort((a,b)=>(b.edge??-Infinity)-(a.edge??-Infinity));
-   grid.replaceChildren(table(['Stock','vs Nifty (pp)','BUY checks failed','RVOL','RSI','ADX','VWAP','EMA 9 / 20 / 50','MACD hist.','ATR','Opening high','Prior high'],
-     rows.map(x=>[x.symbol,num(x.edge,2),x.reason,num(x.rvol,2),num(x.rsi,1),num(x.adx,1),money(x.vwap),[x.ema9,x.ema20,x.ema50].map(y=>num(y,2)).join(' / '),num(x.macd_hist,3),num(x.atr,2),money(x.breakout),money(x.pdh)]),
+   grid.replaceChildren(table(['Stock','vs Nifty (pp)','BUY checks failed','5 / 15 / 30 min','Breakout','ATR zone','Candle','CMF','OBV change','ATR %','RVOL','RSI','ADX','VWAP','EMA 9 / 20 / 50','MACD hist.','ATR','Opening high','Prior high'],
+     rows.map(x=>[x.symbol,num(x.edge,2),x.reason,[x['5m'],x['15m'],x['30m']].map(z=>z||'—').join(' / '),x.breakout_state||'—',ownerZone(x),x.candle||'—',num(x.cmf,2),num(x.obv_delta),num(x.atr_pct,2),num(x.rvol,2),num(x.rsi,1),num(x.adx,1),money(x.vwap),[x.ema9,x.ema20,x.ema50].map(y=>num(y,2)).join(' / '),num(x.macd_hist,3),num(x.atr,2),money(x.breakout),money(x.pdh)]),
      diagnostics.length?'No matching stock.':'Awaiting a scan with technical detail.'));
   };
   q.oninput=paint;paint();
-  checks.replaceChildren(el('h3','Technical checks · '+timestr(s.candle_end)),empty('Stock change minus Nifty change in percentage points since the prior close. WATCH can appear in any trend. Verify price bands, trading restrictions and corporate actions separately.'),q,grid);
+  checks.replaceChildren(el('h3','Technical checks · '+timestr(s.candle_end)),empty('Stock change minus Nifty change in percentage points since the prior close. Only completed timeframes are shown. The zone extends 0.5 ATR above the opening high. CMF and OBV use 5 to 20 available bars and cannot identify institutional trades. WATCH can appear in any trend. Verify price bands, trading restrictions and corporate actions separately.'),q,grid);
  }
  const p=obj(s.paper_summary), outcomes=list(d.outcomes);
  const paper=el('div',null,'scroll');
@@ -1204,7 +1297,7 @@ function ownerResearch(d,c){
    return [day,slots['560']||'Unverified',ok,vals.length-ok,Math.max(0,due-vals.length)];
    }),'No publication receipts yet.'));
  }
- $('ownerPaper').replaceChildren(...lines);
+ $('ownerPaper').replaceChildren(...lines,...ownerModelLines(p,c));
 }
 
 function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);ownerResearch(d,c);
