@@ -4,7 +4,7 @@ Scope is NSE cash EQ shares in the private Upstox view. No orders. The existing 
 
 ## Operational evidence
 
-The first 60 names are used before 09:35 IST. The full shortlist is capped at 300. A complete benchmark and at least 60% usable stock data are required. WATCH is independent of Nifty direction from 09:30. Compare the stock and index percentage changes since their respective previous closes. Relative volume uses matching five-minute windows over up to 20 prior sessions, with at least 10 required.
+The first 60 names are used before 09:35 IST. The full shortlist is capped at 270. The owner client spaces five-minute candle requests by at least 0.32 seconds and caps candle requests at 1,900 per rolling 30 minutes. Provider throttling pauses minute requests for 4, 8 or 16 minutes. Scheduled checks resume with fresh bars after the pause. A complete benchmark and at least 60% usable stock data are required. WATCH is independent of Nifty direction from 09:30. Compare the stock and index percentage changes since their respective previous closes. Relative volume uses matching five-minute windows over up to 20 prior sessions, with at least 10 required.
 
 Each automated run records an acknowledgement after a successful owner publication. A second write stores the receipt privately. A fresh bar, adequate coverage and acknowledgement within 180 seconds are required for a timely mark. Missing slots, WAIT and late results break the streak. The 20-session counter evaluates 63 boundaries per regular session. A manual one-shot scan cannot earn a receipt. A backup with opening_backup enabled runs the monitored loop. The first partial deployment day can be incomplete.
 

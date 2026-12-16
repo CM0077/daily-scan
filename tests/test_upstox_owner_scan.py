@@ -81,6 +81,12 @@ class OwnerScanTests(unittest.TestCase):
         self.assertEqual(result["status"],"WAIT")
         self.assertEqual(result["signals"],[])
 
+    def test_shortlist_caps_at_both_phases(self):
+        names=[str(i) for i in range(500)]
+        for clock,cap in (("09:20",60),("09:35",270),("14:30",270)):
+            res=scan.intraday_pass(Market(),names,{},stamp("2026-12-16 "+clock),HOLIDAYS)
+            self.assertEqual(res["metrics"]["universe"],cap)
+
     def test_market_loop_cadence(self):
         self.assertEqual(scan.next_slot(stamp("2026-12-16 09:14")),stamp("2026-12-16 09:20:08"))
         self.assertEqual(scan.next_slot(stamp("2026-12-16 09:20:09")),stamp("2026-12-16 09:25:08"))

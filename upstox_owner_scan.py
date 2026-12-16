@@ -25,7 +25,7 @@ INDICES = {k:"NSE_INDEX|"+v for k,v in {
     "pharma":"Nifty Pharma","fmcg":"Nifty FMCG","metal":"Nifty Metal",
     "realty":"Nifty Realty","energy":"Nifty Energy"}.items()}
 SOURCE = "Upstox V3 OHLCV"
-REGULAR_SHORTLIST = 300
+REGULAR_SHORTLIST = 270
 # The private bridge allows 30 seconds per request; leave a small margin.
 BRIDGE_RESERVE_SECONDS = 36
 ROOT = Path(__file__).resolve().parent
@@ -324,7 +324,7 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
                 if traded>=delivery.MIN_TURNOVER:
                     rank.append((traded,sym))
         result["opening_liquidity_session"]=result["session"]
-        result["opening_liquidity_symbols"]=[sym for _,sym in sorted(rank,key=lambda x:(-x[0],x[1]))[:300]]
+        result["opening_liquidity_symbols"]=[sym for _,sym in sorted(rank,key=lambda x:(-x[0],x[1]))[:REGULAR_SHORTLIST]]
     if result["status"]!="WAIT" and prior is not None:
         from dashboard import delivery_entry_hit_rate
         history=list(prior.get("dashboard_history",[]))
@@ -526,6 +526,8 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 keys=direct.instruments()
                 client=SessionHistory(direct)
             result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock,news=job.news if job is not None else None)
+            if result["status"] != "WAIT" and isinstance(client.feed,Client):
+                client.feed.completed_scan()
         except (FeedError,OSError,ValueError) as exc:
             reason=str(exc) if isinstance(exc,FeedError) else "Upstox instruments or candles were unavailable."
             result=wait("intraday",clock(),reason)

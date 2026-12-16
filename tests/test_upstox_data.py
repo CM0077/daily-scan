@@ -63,16 +63,37 @@ class UpstoxTests(unittest.TestCase):
              patch.object(upstox_data, "sleep", side_effect=sleep):
             for slot in range(6):
                 t[0]=slot*300
-                for _ in range(310):
+                for _ in range(280):
                     client.check_token()
-            self.assertEqual(len(client._recent),1860)
-            for _ in range(upstox_data.CANDLE_WINDOW_BUDGET-1860):
+            self.assertEqual(len(client._recent),1680)
+            for _ in range(upstox_data.CANDLE_WINDOW_BUDGET-1680):
                 client.check_token()
             self.assertLess(upstox_data.CANDLE_WINDOW_BUDGET,2000)
             with self.assertRaisesRegex(FeedError,"rolling request budget"):
                 client.check_token()
             t[0]=1800.1
             client.check_token()
+
+    def test_limit_pauses_workers_and_resumes(self):
+        t=[0.]
+        hits=[]
+        def reader(*args):
+            hits.append(t[0])
+            if len(hits)<=2:
+                raise FeedError("Upstox rate limit reached; no Yahoo fallback.")
+            return reply()
+        client=Client("synthetic_"+"a"*30,reader)
+        with patch.object(upstox_data,"monotonic",side_effect=lambda:t[0]), patch.object(upstox_data,"sleep"):
+            for moment in (0,1,238,300,600):
+                t[0]=moment
+                with self.assertRaisesRegex(FeedError,"rate limit"):
+                    client.check_token()
+            self.assertEqual(hits,[0,300])
+            t[0]=900
+            client.check_token()
+            client.completed_scan()
+            self.assertEqual(client._limited_count,0)
+            self.assertEqual(len(hits),3)
 
     def test_never_follows_auth_redirect(self):
         req = Request("https://api.upstox.com", headers={"Authorization":"dummy"})

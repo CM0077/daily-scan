@@ -108,9 +108,10 @@ def parse(payload):
 
 
 # Upstox's standing API ceiling is 2,000 requests per rolling 30 minutes.
-# Six 300-equity scans plus ten indices consume 1,860 requests at steady state.
+# Six 270-equity scans plus ten indices consume 1,680 requests at steady state.
 CANDLE_WINDOW_SECONDS = 1800
-CANDLE_WINDOW_BUDGET = 1950
+CANDLE_WINDOW_BUDGET = 1900
+INTRADAY_SPACING = 0.32
 
 
 class Client:
@@ -120,6 +121,8 @@ class Client:
         self._token, self._reader, self._last = token, reader, None
         self._recent = deque()
         self._quota_lock = Lock()
+        self._paused_until = 0.0
+        self._limited_count = 0
 
     def check_token(self):
         """Use one market-data-only call; never import the owner's account."""
@@ -143,15 +146,33 @@ class Client:
                 raise ValueError("Historical range is too long for this adapter.")
         with self._quota_lock:
             now = monotonic()
+            if now < self._paused_until:
+                raise FeedError("Upstox rate limit cooldown. Waiting for a later scan.")
             while self._recent and now - self._recent[0] >= CANDLE_WINDOW_SECONDS:
                 self._recent.popleft()
             if len(self._recent) >= CANDLE_WINDOW_BUDGET:
                 raise FeedError("Owner-only rolling request budget reached.")
             if self._last is not None:
-                sleep(max(0, 0.16 - (now - self._last)))
+                spacing = INTRADAY_SPACING if unit == "minutes" else 0.16
+                sleep(max(0, spacing - (now - self._last)))
             self._last = monotonic()
             self._recent.append(self._last)
         path = ("/intraday" if intraday else "") + "/" + quote(key, safe="") + f"/{unit}/{interval}"
         if not intraday:
             path += f"/{end.isoformat()}/{start.isoformat()}"
-        return parse(self._reader(ROOT + path, self._token))
+        try:
+            return parse(self._reader(ROOT + path, self._token))
+        except FeedError as exc:
+            if unit == "minutes" and "rate limit" in str(exc).lower():
+                # Share the pause across workers. Never retry an old candle.
+                with self._quota_lock:
+                    now = monotonic()
+                    if now >= self._paused_until:
+                        self._limited_count = min(3, self._limited_count + 1)
+                        self._paused_until = now + 240 * 2**(self._limited_count - 1)
+            raise
+
+    def completed_scan(self):
+        with self._quota_lock:
+            if monotonic() >= self._paused_until:
+                self._limited_count = 0
