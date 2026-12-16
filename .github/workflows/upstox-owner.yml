@@ -1,6 +1,10 @@
 name: Upstox owner scanner
+run-name: Upstox owner scanner (${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || 'delivery') }})
 
 on:
+  schedule:
+    - cron: '44 3 * * 1-5' # 09:14 IST; first possible signal 09:20
+    - cron: '40 10 * * 1-5' # 16:10 IST; completed daily bars
   workflow_dispatch:
     inputs:
       mode:
@@ -18,18 +22,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: daily-scan-upstox-owner-${{ inputs.mode }}
+  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || 'delivery') }}
   cancel-in-progress: false
 
 jobs:
   owner-scan:
     name: Scan privately with Upstox only
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 50576c928b7de6c490f1bcbe3f78f6424776f1d2
+          ref: 12755e29e35f825f586831c1e73c9c1d38055da9
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -41,8 +45,9 @@ jobs:
       - name: Run and publish to the owner-only view
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          SCAN_MODE: ${{ inputs.mode }}
+          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || 'delivery') }}
           SCAN_SYMBOLS: ${{ inputs.symbols }}
+          JOB_EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           umask 077
@@ -51,6 +56,7 @@ jobs:
           trap 'rm -rf "$d"' EXIT
           flags=()
           if [[ -n "$SCAN_SYMBOLS" ]]; then flags+=("--symbols" "$SCAN_SYMBOLS"); fi
+          if [[ "$JOB_EVENT" == schedule && "$SCAN_MODE" == intraday ]]; then flags+=("--watch"); fi
           rc=0
           python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
           if (( rc == 2 )); then
