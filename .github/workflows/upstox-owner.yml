@@ -1,9 +1,9 @@
 name: Upstox owner scanner
-run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }})
+run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }})
 
 on:
   schedule:
-    - cron: '35 3 * * 1-5' # 09:05 IST; first possible signal 09:20
+    - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
     - cron: '40 10 * * 1-5' # 16:10 IST; completed daily bars
   workflow_dispatch:
@@ -24,18 +24,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
+  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
   cancel-in-progress: false
 
 jobs:
   owner-scan:
     name: Scan privately with Upstox only
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 358
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a04a1d59dbf5fd94e78c6bc97ceea16b0d279e23
+          ref: 9318dfffed57ae873563b617927c556d82fee1c7
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -47,7 +47,7 @@ jobs:
       - name: Run and publish to the owner-only view
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
+          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
           JOB_EVENT: ${{ github.event_name }}
           OPENING_BACKUP: ${{ inputs.opening_backup }}
         run: |

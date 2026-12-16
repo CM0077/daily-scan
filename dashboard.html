@@ -1268,6 +1268,37 @@ function ownerModelLines(p,c){
  return out;
 }
 
+function ownerResearchTables(s){
+ const out=[],basket=obj(s.basket),r=obj(s.replay),x=obj(s.extras),b=obj(s.bse);
+ const block=(label,headers,rows,info)=>{
+  const wrap=el('div',null,'scroll');
+  wrap.append(table(headers,rows,'No qualifying observations in this snapshot.'));
+  out.push(el('h3',label),empty(info),wrap);
+ };
+ if(basket.positions)block('Paper basket · current scan',['Symbol','Simulated shares','Stop risk ₹'],
+  list(basket.positions).map(y=>[y.symbol,y.qty,money(y.loss)]),
+  '₹1 lakh simulation only · '+money(basket.used)+' allocated · '+money(basket.loss)+' estimated stop risk · '+basket.excluded+' excluded. Caps of 20% per stock, 0.5% stop risk per name and 1.5% total. Requires 20 returns and pairwise correlation below 0.75. Costs are illustrative. Gaps can exceed stops.');
+ if(r.groups)block('Historical replay · '+r.start+' to '+r.end,['Nifty trend','Dates','Checked / possible','BUY','Resolved','Mean net %','Worst net %'],
+  Object.entries(r.groups).map(([k,g])=>[k,g.dates,g.checked+' / '+g.expected,g.buys,g.closed,pct(g.avg),pct(g.worst)]),
+  'Fixed 16-stock sample with selection bias. '+(isDelivery()?'Up to 60 prior dates with 20 sessions for outcomes.':'Four previous dates at 10:30 IST with a simulated 100-second delay.')+' Only resolved simulations enter the averages. No live rule changes.');
+ if(r.error)out.push(empty(r.error));
+ if(!x.asof)return out;
+ const o=obj(x.options);
+ out.push(el('h3','Additional Upstox feeds'),empty(timestr(x.asof)+' · '+x.status+' · Read-only sample. Missing fields are unknown.'));
+ if(x.books?.length)block('Depth and futures',['Venue','Symbol','Quote time','Price','Change %','Spread bp','Book imbalance','Open interest'],
+  x.books.map(y=>[y.exchange,y.symbol,timestr(y.at),money(y.price),pct(y.change),num(y.spread_bp,2),num(y.imbalance,3),num(y.oi)]),
+  'Displayed five-level bid minus ask quantity divided by their sum. Snapshot only. It cannot identify participants or executed order flow.');
+ if(o.expiry)block('Nifty options',['Expiry','Call OI','Change','Put OI','Change','Put / call'],
+  [[o.expiry,num(o.call),num(o.call_delta),num(o.put),num(o.put_delta),num(o.pcr,3)]],'Nearest listed expiry. Changes use previous open interest. No directional signal.');
+ if(b.day)block('BSE · change ranking',['Symbol','As of','Price','Change %','Volume'],
+  list(b.leaders).map(y=>[y.symbol,timestr(y.at),money(y.price),pct(y.change),num(y.volume)]),
+  b.received+' / '+b.universe+' matched by ISIN on '+b.day+'. Top ten among returned BSE quotes for the NSE shortlist. Partial coverage can bias rankings.');
+ if(x.accounts?.length)block('Consolidated accounts and ratios',['Stock','P/E','P/B','ROE %','ROCE %','Year to','Sales growth %','Profit ₹ cr','Operating cash ₹ cr','Cash / profit','Liabilities / assets %'],
+  x.accounts.map(y=>[y.symbol,num(y['P/E'],2),num(y['P/B'],2),num(y.ROE,2),num(y.ROCE,2),y.period||'—',pct(y.growth),num(y.profit,2),num(y.cfo,2),num(y.conversion,2),pct(y.liabilities_pct)]),
+  'Up to eight signals and liquid names. Latest ratios and latest common annual period across statements. Historical tests exclude these figures.');
+ return out;
+}
+
 function ownerResearch(d,c){
  if(!ownerView())return;
  ownerHealth();
@@ -1318,7 +1349,7 @@ function ownerResearch(d,c){
    return [day,slots['560']||'Unverified',ok,vals.length-ok,Math.max(0,due-vals.length)];
    }),'No publication receipts yet.'));
  }
- $('ownerPaper').replaceChildren(...lines,...ownerModelLines(p,c));
+ $('ownerPaper').replaceChildren(...lines,...ownerModelLines(p,c),...ownerResearchTables(s));
 }
 
 function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);ownerResearch(d,c);
