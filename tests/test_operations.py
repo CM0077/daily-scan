@@ -114,3 +114,15 @@ class OperationsTests(TestCase):
         for d in (date(2026,12,25),date(2026,12,19),date(2027,1,4)):
             self.assertFalse(cal.session_status(d,h)[0])
         self.assertTrue(cal.session_status(date(2026,12,15),h)[0])
+
+    def test_overnight_cron_cannot_block_the_opening_backup(self):
+        holidays = {"2026-12-25": "Christmas"}
+        def starts(clock, event="schedule", day="2026-12-16"):
+            now = pd.Timestamp(f"{day} {clock}", tz=scanner.IST)
+            return cal.scanner_start(now, holidays, event)[0]
+        self.assertFalse(starts("05:16"))
+        self.assertFalse(starts("08:44:59"))
+        self.assertTrue(starts("09:05"))
+        self.assertTrue(starts("09:12", "workflow_dispatch"))
+        self.assertTrue(starts("05:16", "workflow_dispatch"))
+        self.assertFalse(starts("09:12", "workflow_dispatch", "2026-12-25"))

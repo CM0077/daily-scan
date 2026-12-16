@@ -4,6 +4,9 @@ on:
     - cron: '54 3 * * 1-5' # 09:24 IST
     - cron: '08 9 * * 1-5' # 14:38 IST
   workflow_dispatch:
+  push:
+    branches: [professional-upgrade]
+    paths: ['.github/workflows/upstox-receipts.yml']
 permissions:
   contents: read
 jobs:
@@ -13,14 +16,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f77c3f53f504a3dcf1b6f18d4afefc41c0664694
+          ref: 50fdcb7d03a8ff4b11e1089a86dd3af15eaff146
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3'
+      - name: Validate the owner release with synthetic data
+        if: github.event_name == 'push'
+        run: |
+          python -m pip install 'reportlab>=4,<5' 'requests>=2.32,<3'
+          python -m unittest discover -s tests -p 'test_upstox*.py'
+          node --test share-key/test-upstox-owner-rpc.mjs
       - name: Verify private publication receipts
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          CHECK: ${{ github.event.schedule == '08 9 * * 1-5' && 'full' || 'open' }}
+          CHECK: ${{ github.event_name == 'push' && 'release' || github.event.schedule == '08 9 * * 1-5' && 'full' || 'open' }}
         run: python upstox_verify.py "$CHECK"

@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f77c3f53f504a3dcf1b6f18d4afefc41c0664694
+          ref: 50fdcb7d03a8ff4b11e1089a86dd3af15eaff146
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -66,24 +66,9 @@ jobs:
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           if [[ -n "$REPORT_BACKUP" && ( "$SCAN_MODE" == intraday || "$REPORT_BACKUP" != "$(TZ=Asia/Kolkata date +%F)" ) ]]; then exit 0; fi
-          if [[ ( "$JOB_EVENT" != workflow_dispatch || -n "$REPORT_BACKUP" ) && "$SCAN_MODE" != intraday ]]; then
-            python - "$d/skip" <<'PYTHON'
-          from pathlib import Path
-          import os,sys
-          import pandas as pd
-          from upstox_owner_job import OwnerJob
-          from session_calendar import session_status
-          import json
-          now=pd.Timestamp.now(tz="Asia/Kolkata")
-          mode="intraday" if os.environ["SCAN_MODE"]=="close" else "delivery"
-          allowed,_=session_status(now.date(),json.loads(Path("exchange_holidays.json").read_text()))
-          if not allowed or now.hour<15 or f"upstox_{mode}_{now.date()}.pdf" in OwnerJob().state(mode).get("report_files",[]):
-              Path(sys.argv[1]).touch()
-          PYTHON
-            if [[ -e "$d/skip" ]]; then
-              echo "Already published or outside a verified reporting session."
-              exit 0
-            fi
+          if [[ "$JOB_EVENT" == schedule || "$OPENING_BACKUP" == true || -n "$REPORT_BACKUP" ]]; then
+            python upstox_schedule.py "$SCAN_MODE" "$d/skip"
+            if [[ -e "$d/skip" ]]; then exit 0; fi
           fi
           flags=()
           if [[ "$OPENING_BACKUP" == true && "$SCAN_MODE" != intraday ]]; then
