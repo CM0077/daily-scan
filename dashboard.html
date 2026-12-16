@@ -679,7 +679,7 @@ const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h
 const ranked=c=>list(c.snap.signals).filter(x=>x.side==='BUY').map(x=>signalRow(x,x.time_ist??c.snap.time_ist,c.evaluated)).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
 function overviewScan(c,strategy){
  const today=overviewDate(c.local);
- const sameSession=strategy==='delivery'?c.evaluated===today:sessionOf(c.snap)===today;
+ const sameSession=strategy==='delivery'?c.evaluated===today:sessionOf(c.snap)===today||(ownerView()&&c.snap.status==='WAIT'&&dateKey(c.snap.time_ist)===today);
  if(sameSession){
   if(today===c.local.day)return c;
   return {...c,archivedReady:c.ready,ready:false,live:false,decision:'WAIT',reason:'Previous day’s scan · Not current. Overview resets at 08:00 IST.'};
@@ -759,7 +759,7 @@ function compactQuotes(d,keys,day,actualDay=day){return keys.map(([k,n])=>{
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
  const completeStats=shown&&(!isDelivery()||ov.ready||ov.archivedReady);
- const scanLabel=ov.live?'Latest complete scan':shown?'Logged · not current':'No scan for this day';
+ const scanLabel=ov.live?'Latest complete scan':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
  plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
  plain('watchIntro',isDelivery()?'Daily-chart setups near 20-session resistance. A watch is not a BUY. Updates use completed daily candles.':'Watchlist candidates are not BUY signals. Early momentum checks start at 9:20 AM IST; confirmed opening-range checks start at 9:35 AM IST. Both require completed candles.');
  plain('marketModeNote','Shared NSE index feed · '+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
@@ -980,7 +980,7 @@ function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
  const isUpstox=model.market_data_source==='Upstox';
  $('scannerRunHistory').href='https://github.com/CM0077/daily-scan/actions/workflows/'+(isUpstox?'upstox-owner.yml':'screener.yml');
  plain('alertChannelNote',isUpstox?'Browser alerts require permission and an open tab. Telegram and email alerts are not connected to the owner-only Upstox scanner.':'Browser alerts require permission and an open tab. Telegram and email are configured separately.');
- set('systemTiles',[tile('Snapshot',timestr(d.now),failed?'Refresh failed':'Export timestamp'),tile('Scanner heartbeat',timestr(h.heartbeat_ist||h.time_ist),h.status||'Heartbeat not published'),tile('Last successful scan',timestr(h.last_successful_scan_ist),s.status||'No scan status'),tile(isDelivery()?'Completed daily session':'Latest Yahoo candle',isDelivery()?(c.lastBar||'Unavailable'):timestr(s.candle_end),isDelivery()?(c.expected?'Expected session '+c.expected:'Calendar not verified'):c.local.open&&Number.isFinite(c.candles)?num(Math.max(0,c.candles),1)+' min old':isNum(m.delay_minutes)?num(m.delay_minutes,1)+' min behind at scan time':'Data delay unavailable'),tile('Missing or stale candles',num(m.missing??m.missing_count??h.missing),'No inference from a failed data request'),tile('Scan coverage',isNum(m.completion_pct)?num(m.completion_pct,1)+'%':'—',isNum(m.universe)?num(m.received??m.downloaded)+' / '+num(m.universe)+' shortlist':'No coverage data')]);plain('systemError',h.last_error?'Last scanner error: '+h.last_error:'No scanner error reported in this snapshot.');
+ set('systemTiles',[tile('Snapshot',timestr(d.now),failed?'Refresh failed':'Export timestamp'),tile('Scanner heartbeat',timestr(h.heartbeat_ist||h.time_ist),h.status||'Heartbeat not published'),tile('Last successful scan',timestr(h.last_successful_scan_ist),s.status||'No scan status'),tile(isDelivery()?'Completed daily session':'Latest Yahoo candle',isDelivery()?(c.lastBar||'Unavailable'):timestr(s.candle_end),isDelivery()?(c.expected?'Expected session '+c.expected:'Calendar not verified'):c.local.open&&Number.isFinite(c.candles)?num(Math.max(0,c.candles),1)+' min old':isNum(m.delay_minutes)?num(m.delay_minutes,1)+' min behind at scan time':'Data delay unavailable'),tile('Missing or stale candles',num(m.missing??m.missing_count??h.missing),'No inference from a failed data request'),tile('Scan coverage',isNum(m.completion_pct)?num(m.completion_pct,1)+'%':'—',isNum(m.universe)?num(m.received??m.downloaded)+' / '+num(m.universe)+' shortlist':'No coverage data')]);plain('systemError',h.last_error?'Last scanner error: '+h.last_error:ownerView()&&s.status==='WAIT'&&m.reason?'Scanner status · '+m.reason:'No scanner error reported in this snapshot.');
  plain('systemScope',isDelivery()?'Universe: '+(s.universe_source||'Nifty 100')+(isNum(m.eligibility_universe)?' · Daily data: '+num(m.liquidity_received)+' / '+num(m.eligibility_universe)+' · Deep checks: '+num(m.received)+' / '+num(m.universe):''):'Universe: '+(m.scope||'NSE intraday liquidity shortlist')+'.');
  const years=list(d.calendar_years);plain('calendarInfo',years.length?'Loaded scheduled holiday calendar: '+years.join(', ')+'. Special sessions or later exchange amendments may not be reflected.':'No official-year holiday dates loaded in this snapshot.');
  set('calendarRows',[table(['Date (IST)','Scheduled market holiday'],Object.entries(obj(d.holidays)).sort((a,b)=>a[0].localeCompare(b[0])),'No holiday records are available.')]);
@@ -1142,16 +1142,18 @@ function ownerHealth(){
   $('dashboardHealth').after(line);
  }
  const slots=obj(obj(a.days)[v.day]),due=receiptDue(v);
- const late=due!==null&&(failed||pastOwnerDeadline(s,v)||s.status==='WAIT');
+ const attempt=v.entries&&s.status==='WAIT'&&String(s.time_ist||'').slice(0,10)===v.day?String(s.time_ist).slice(11,16):'';
+ const late=Boolean(attempt)||(due!==null&&(failed||pastOwnerDeadline(s,v)||s.status==='WAIT'));
  const opening=slots['560']||(v.m<563?'pending':'unverified');
  const minutes=Number.isFinite(age(s.candle_end))?Math.floor(age(s.candle_end)):null;
  const counts=Object.values(slots).filter(x=>x==='ok').length;
  const hhmm=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0');
- const alert=late?'WAIT · '+hhmm(due)+' overdue or incomplete · '+(minutes===null?'No verified candle':minutes+' min since candle'):'';
+ const alert=attempt?'WAIT · '+attempt+' IST · '+(s.metrics?.reason||'Incomplete scan'):late?'WAIT · '+hhmm(due)+' overdue or incomplete · '+(minutes===null?'No verified candle':minutes+' min since candle'):'';
  const note=[alert,'09:20 IST '+opening,a.days?counts+'/63 acknowledged on time':'Receipt tracking starts with the upgraded scanner',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
  if(line.textContent!==note)line.textContent=note;
  line.style.color=late?'var(--red)':'var(--muted)';
- if(late&&!seen.has('intraday:owner-late-'+v.day+'-'+due))notifyEvents([{id:'owner-late-'+v.day+'-'+due,strategy:'intraday',key:'DATA_WARNING',at:new Date().toISOString(),title:'Upstox scan overdue',message:'Open your owner dashboard to review the scan.'}]);
+ const warningId='owner-late-'+v.day+'-'+(attempt||due);
+ if(late&&!seen.has('intraday:'+warningId))notifyEvents([{id:warningId,strategy:'intraday',key:'DATA_WARNING',at:new Date().toISOString(),title:'Upstox scan needs attention',message:'Open your owner dashboard to review the scan.'}]);
 }
 function ownerResearch(d,c){
  if(!ownerView())return;
