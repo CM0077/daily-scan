@@ -1195,8 +1195,28 @@ function ownerInputs(){
  form.append(grid,out,clear);block.append(form,empty('Depth shows resting quantities, not executed order flow. No live order book, financial statement or derivatives feed is connected.'));
  $('stocks').append(block);update();
 }
+function ownerQuoteContext(s){
+ if(s.context)return s.context;
+ if(!s.candle_end||s.status==='WAIT')return {};
+ const quotes=obj(model.indices);
+ const move=k=>{
+  const q=obj(quotes[k]);
+  return !q.delayed&&isNum(q.session_change)&&timestamp(q.time)===timestamp(s.candle_end)?Number(q.session_change):null;
+ };
+ const nifty=move('nifty'),sectors=[];
+ if(nifty===null)return {};
+ for(const [key,name] of Object.entries({bank:'Banks',it:'IT',auto:'Auto',pharma:'Pharma',fmcg:'FMCG',metal:'Metals',realty:'Real estate',energy:'Energy'})){
+  const v=move(key);if(v!==null)sectors.push({name,edge:v-nifty});
+ }
+ sectors.sort((a,b)=>b.edge-a.edge);
+ const br=obj(s.breadth),total=Number(br.up)+Number(br.down)+Number(br.flat);
+ const advancing=total>0?100*br.up/total:null,bias=s.metrics?.bias;
+ const regime=advancing===null?'Insufficient data':['LONG','BULLISH'].includes(bias)&&advancing>=60?'Broad uptrend':['SHORT','BEARISH'].includes(bias)&&advancing<=40?'Broad downtrend':'Mixed';
+ return {regime,advancing,vix_change:move('vix'),sectors};
+}
+
 function ownerEnvironment(c){
- const s=c.snap,x=obj(s.context);
+ const s=c.snap,x=ownerQuoteContext(s);
  if(!$('ownerSectorResearch')){
   for(const [id,parent] of [['ownerSectorResearch','sectors'],['ownerTape','market'],['ownerEvents','news']]){
    const box=el('div');box.id=id;$(parent).append(box);
@@ -1206,10 +1226,11 @@ function ownerEnvironment(c){
  const stamped=s.candle_end?timestr(s.candle_end):'No completed scan';
  const caption=stamped+(c.ready?'':' · Historical or incomplete');
  const sectors=el('div',null,'scroll');
- sectors.append(table(['Sector','vs Nifty (pp)','Prior move','Latest move','Change (pp)'],
- list(x.sectors).map(r=>[r.name,num(r.edge,2),pct(r.previous),pct(r.recent),num(r.acceleration,2)]),
+ const intervals=list(x.sectors).some(r=>isNum(r.recent));
+ sectors.append(table(intervals?['Sector','vs Nifty (pp)','Prior move','Latest move','Change (pp)']:['Sector','vs Nifty (pp)'],
+ list(x.sectors).map(r=>intervals?[r.name,num(r.edge,2),pct(r.previous),pct(r.recent),num(r.acceleration,2)]:[r.name,num(r.edge,2)]),
  'Waiting for matched sector and benchmark bars.'));
- set('ownerSectorResearch',[el('h3','Sector rotation'),empty(caption),empty('Ranked by session performance vs Nifty. Prior and latest moves compare '+(isDelivery()?'two five-session periods.':'two 15-minute windows ending at the latest completed candle.')),sectors]);
+ set('ownerSectorResearch',[el('h3','Sector rotation'),empty(caption),empty(!intervals?'Ranked by session change minus Nifty change. Two matched periods are needed for rotation.':'Ranked by session performance vs Nifty. Prior and latest moves compare '+(isDelivery()?'two five-session periods.':'two 15-minute windows ending at the latest completed candle.')),sectors]);
  const grid=el('div',null,'grid');
  grid.append(tile('Market regime',x.regime||'Awaiting scan'),tile('Advancing',isNum(x.advancing)?num(x.advancing,1)+'%':'—','Evaluated stocks'),tile('India VIX move',pct(x.vix_change),'Session change'));
  set('ownerTape',[el('h3','Market breadth and volatility'),empty(caption),grid,empty('Broad trends require Nifty confirmation and at least 60% advancing or at most 40% advancing. A VIX move is context only.')]);
