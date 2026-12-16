@@ -141,9 +141,9 @@ def book(q,now,live):
     if not px or px<=0:
         return None
     out=dict(price=px,at=t.isoformat(),oi=num(q.get('oi')))
-    prev=num(q.get('ohlc',{}).get('close'))
-    if prev and prev>0:
-        out['change']=round(100*(px/prev-1),2)
+    opening=num(q.get('ohlc',{}).get('open'))
+    if opening and opening>0:
+        out['from_open']=round(100*(px/opening-1),2)
     if bid and ask and 0<bid[0]['price']<ask[0]['price']:
         b,s=[sum(float(v['quantity']) for v in side if v['price']>0 and v['quantity']>0) for side in (bid,ask)]
         if b+s:
@@ -239,12 +239,12 @@ def bse_screen(job,keys,names,day):
                 if key not in group or num(q.get('volume')) is None or q['volume']<=0:
                     continue
                 row=book(q,pd.Timestamp.now(tz=intra.IST),False)
-                if row and row['at'][:10]==str(day) and 'change' in row:
+                if row and row['at'][:10]==str(day) and 'from_open' in row:
                     rows.append(dict(row,symbol=wanted[key],volume=q['volume']))
         except (FeedError,KeyError,TypeError,ValueError,IndexError,AttributeError):
             break
     return dict(day=str(day),universe=len(wanted),received=len(rows),
-                leaders=sorted(rows,key=lambda x:-x['change'])[:10])
+                leaders=sorted(rows,key=lambda x:-x['from_open'])[:10] if len({r['from_open'] for r in rows})>1 else [])
 
 
 def after_close(result,prior,job,keys,now,holidays):

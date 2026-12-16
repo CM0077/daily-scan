@@ -106,3 +106,20 @@ class Extra(unittest.TestCase):
         self.assertFalse(result['signals'])
         self.assertNotIn('opening_liquidity_symbols',result)
         self.assertIn('2026-12-15',result['extras']['status'])
+
+    def test_after_close_reference_reset(self):
+        q=dict(last_price=110,timestamp='2026-12-16T16:00:00+05:30',
+               ohlc=dict(open=100,close=110),depth=dict(buy=[],sell=[]))
+        self.assertEqual(e.book(q,stamp('2026-12-16 16:01'),False)['from_open'],10)
+        q['ohlc']['open']=0
+        self.assertNotIn('from_open',e.book(q,stamp('2026-12-16 16:01'),False))
+
+    def test_no_ranking_on_ties(self):
+        class Job:
+            def _post(self,*args):
+                return dict(status='success',data={s:dict(instrument_token=k,volume=200) for s,k in
+                    [('one','BSE_EQ|INE002A01018'),('two','BSE_EQ|INE002A01019')]})
+        with patch.object(e,'sleep'),patch.object(e,'book',return_value=dict(at=str(DAY),from_open=0)):
+            result=e.bse_screen(Job(),dict(KEYS,OTHER='NSE_EQ|INE002A01019'),['RELIANCE','OTHER'],DAY)
+        self.assertEqual(result['received'],2)
+        self.assertFalse(result['leaders'])
