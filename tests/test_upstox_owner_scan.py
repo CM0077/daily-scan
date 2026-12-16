@@ -1,0 +1,91 @@
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import pandas as pd
+import upstox_owner_scan as scan
+
+DAY = date(2026,12,16)
+HOLIDAYS={"2026-12-25":"Christmas"}
+KEYS={"RELIANCE":"NSE_EQ|INE002A01018"}
+
+def stamp(s):
+    return pd.Timestamp(s,tz="Asia/Kolkata")
+
+class Market:
+    def __init__(self, *, stale=False, missing=False):
+        self.stale=stale
+        self.missing=missing
+        self.calls=[]
+
+    def candles(self,key,unit,interval,start=None,end=None):
+        self.calls.append((key,unit,interval,start,end))
+        if unit=="days":
+            dates=scan.delivery.trading_days(start,end,HOLIDAYS)
+            if self.missing and key!=scan.NIFTY:
+                dates=[]
+            return [(stamp(str(d)),120-i/10,121-i/10,119-i/10,120-i/10,5_000_000)
+                    for i,d in enumerate(dates)]
+        if start is None:
+            times=["09:15","09:20","09:25","09:30"] if not self.stale else ["09:15","09:20"]
+            return [(stamp(f"{DAY} {t}"), 108,111,107,110,1_500_000) for t in times]
+        prior=scan.delivery.trading_days(start,end,HOLIDAYS)
+        return [(stamp(f"{d} {t}"),100+i/10,101+i/10,99+i/10,100+i/10,200_000)
+                for i,d in enumerate(prior) for t in ("09:15","09:20","09:25","09:30")]
+
+
+class OwnerScanTests(unittest.TestCase):
+    def test_preopen_and_holiday_do_not_fetch_candles(self):
+        market=Market()
+        for now in ["2026-12-16 09:19","2026-12-25 09:35"]:
+            result=scan.intraday_pass(market,list(KEYS),KEYS,stamp(now),HOLIDAYS)
+            self.assertEqual(result["status"],"WAIT")
+        self.assertFalse(market.calls)
+
+    def test_opening_exact_completed_candle(self):
+        market=Market()
+        with patch.object(scan.intra,'market_bias',return_value='LONG'), \
+             patch.object(scan.intra,'evaluate',return_value={'sym':'RELIANCE','score':82,'side':'BUY'}) as ev:
+            result=scan.intraday_pass(market,list(KEYS),KEYS,stamp("2026-12-16 09:21"),HOLIDAYS)
+        self.assertEqual(result["status"],"BUY")
+        self.assertEqual(result["candle_end"],"2026-12-16T09:20:00+05:30")
+        self.assertEqual(ev.call_args.args[1].index[-1],stamp("2026-12-16 09:15"))
+        self.assertTrue(all(c[1:3]==("minutes",5) for c in market.calls))
+
+    def test_missing_latest_index_candle_is_wait_not_no_buy(self):
+        result=scan.intraday_pass(Market(stale=True),list(KEYS),KEYS,stamp("2026-12-16 09:36"),HOLIDAYS)
+        self.assertEqual(result["status"],"WAIT")
+        self.assertEqual(result["signals"],[])
+
+    def test_slow_scan_never_emits_old_signal(self):
+        result=scan.intraday_pass(Market(),list(KEYS),KEYS,stamp("2026-12-16 09:21"),HOLIDAYS,
+                                  clock=lambda: stamp("2026-12-16 09:26"))
+        self.assertEqual(result["status"],"WAIT")
+        self.assertIn("missed",result["metrics"]["reason"])
+
+    def test_actual_delivery_rules_and_source(self):
+        market=Market()
+        result=scan.delivery_pass(market,{"RELIANCE":{"name":"Reliance","series":"EQ"}},
+                                  KEYS,stamp("2026-12-16 16:40"),HOLIDAYS)
+        self.assertEqual(result["status"],"DO NOT BUY")
+        self.assertEqual(result["lookup"][0]["symbol"],"RELIANCE")
+        self.assertEqual(result["metrics"]["received"],1)
+        self.assertNotIn('Yahoo',str(result))
+        self.assertTrue(all(c[1:3]==("days",1) and c[-1]==DAY for c in market.calls))
+
+    def test_delivery_coverage_failure_no_buy(self):
+        result=scan.delivery_pass(Market(missing=True),{"RELIANCE":{"name":"Reliance","series":"EQ"}},
+                                  KEYS,stamp("2026-12-16 16:40"),HOLIDAYS)
+        self.assertEqual(result["status"],"WAIT")
+        self.assertEqual(result["signals"],[])
+
+    def test_never_write_in_checkout(self):
+        with self.assertRaises(ValueError):
+            scan.write_private(scan.ROOT/"public_result.json",{})
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"owner.json"
+            scan.write_private(path,{"ok":True})
+            self.assertEqual(path.read_text(),'{"ok":true}')
+            self.assertEqual(path.stat().st_mode & 0o077,0)
