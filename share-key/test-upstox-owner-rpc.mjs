@@ -34,6 +34,34 @@ const cookie=async user=>{
  return '__Host-screener_access=A.'+body+'.'+mac;
 };
 r=await app.fetch(new Request(origin+'/owner?data=upstox-scan&mode=delivery',{headers:{Cookie:await cookie('viewer')}}),env);assert.equal(r.status,404);
-r=await app.fetch(new Request(origin+'/owner?data=upstox-scan&mode=delivery',{headers:{Cookie:await cookie('owner')}}),env);assert.equal(r.status,200);assert.match(await r.text(),/Upstox Delivery/);
+// Minimal protected template fixture with all required substitutions.
+stored.set('index.html',`<title>NSE PRO SCREENER</title><h1>NSE PRO SCREENER</h1>
+?mode= const endpoints=['snapshot.json']; fetch('delivery-directory.json'
+ const base=location.origin+'/reports/';
+'Latest Yahoo candle' 'Shared NSE index feed · ' 'nse-
+(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.')
+  const last=sessionOf(obj(currentModel().snapshot));`);
+r=await app.fetch(new Request(origin+'/owner?data=upstox-scan&mode=delivery',{headers:{Cookie:await cookie('owner')}}),env);assert.equal(r.status,200);assert.match(await r.text(),/Upstox · Owner only/);
 assert.match(r.headers.get('Cache-Control'),/no-store/);
 console.log('Owner gateway tests passed: scoped authorization, fixed endpoints, private storage, older result rejected, non-owner denied.');
+const read=body=>app.fetch(req('/_publish/upstox/read',body),env);
+for(const body of [{resource:'quotes',keys:['NSE_EQ|ABC/../orders']},{resource:'chain',expiry:'bad'},
+ {resource:'balance-sheet',isin:'IN1234567890/../orders'},{resource:'orders'}]){
+ assert.equal((await read(body)).status,400);
+}
+const original=globalThis.fetch;
+try{
+ env.UPSTOX_ANALYTICS_TOKEN='x'.repeat(30);
+ const calls=[];
+ globalThis.fetch=async (url,opts)=>{
+  assert.equal(url.origin,'https://api.upstox.com');
+  assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');
+  calls.push(url.pathname);
+  return Response.json({status:'success',data:[]});
+ };
+ for(const body of [{resource:'quotes',keys:['BSE_EQ|INE002A01018','NSE_FO|123']},
+   {resource:'chain',expiry:'2026-12-22'},{resource:'income-statement',isin:'INE002A01018'}]){
+   assert.equal((await read(body)).status,200);
+ }
+ assert.deepEqual(calls,['/v2/market-quote/quotes','/v2/option/chain','/v2/fundamentals/INE002A01018/income-statement']);
+}finally{globalThis.fetch=original}

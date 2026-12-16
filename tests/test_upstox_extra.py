@@ -1,0 +1,77 @@
+import json
+import unittest
+from unittest.mock import patch
+from datetime import timedelta
+import pandas as pd
+import upstox_extra as e
+from test_upstox_owner_scan import scan,DAY,HOLIDAYS,KEYS,stamp,Market
+from upstox_data import equity_map,FeedError
+
+class Extra(unittest.TestCase):
+    def test_basket(self):
+        bars=pd.DataFrame({'close':[100+i%7 for i in range(70)]})
+        x=e.risk([dict(sym=s,enter=100,stop=95) for s in 'AB'],{'A':bars,'B':bars})
+        self.assertEqual(len(x['positions']),1)
+        self.assertLessEqual(x['used'],20000)
+        self.assertLessEqual(x['loss'],500)
+        self.assertEqual(e.risk([],{} )['positions'],[])
+
+    def test_book_time_and_spread(self):
+        q=dict(last_price=100,timestamp='2026-12-16T10:00:00+05:30',depth=dict(
+            buy=[dict(price=99,quantity=30)],sell=[dict(price=101,quantity=10)]))
+        row=e.book(q,stamp('2026-12-16 10:01'),True)
+        self.assertEqual((row['imbalance'],row['spread_bp']),(.5,200))
+        self.assertIsNone(e.book(q,stamp('2026-12-16 10:03'),True))
+        self.assertIsNone(e.book(q,stamp('2026-12-16 09:59'),True))
+
+    def test_expiry_and_pcr(self):
+        keys=equity_map([dict(segment='NSE_FO',instrument_type=t,expiry=stamp('2026-12-22 15:30').timestamp()*1000,
+            instrument_key='NSE_FO|123',underlying_key=scan.NIFTY) for t in ('FUT','CE')])
+        self.assertEqual(keys.futures,[('2026-12-22','NSE_FO|123')])
+        rows=[dict(expiry=keys.expiries[0],call_options=dict(market_data=dict(oi=20,prev_oi=10)),
+                   put_options=dict(market_data=dict(oi=30,prev_oi=50)))]
+        z=e.chain(rows,keys.expiries[0])
+        self.assertEqual((z['pcr'],z['put_delta']),(1.5,-20))
+        self.assertFalse(e.chain(rows,'2027-01-01'))
+
+    def test_statements(self):
+        meta=dict(type='consolidated',time_period='yearly',units_in='crore')
+        def cat(c,v):
+            return dict(category=c,history=[dict(period='Mar 2025',value=100),dict(period='Mar 2026',value=v)])
+        z=e.accounts([dict(name='ROE',company_value='12%')],
+            dict(meta,income_statement=[cat('revenue',125),cat('net_profit',20)]),
+            dict(meta,history=[dict(period='Mar 2026',total_asset=80,total_liability=40)]),
+            dict(meta,cash_flow=[cat('operating',10)]))
+        self.assertEqual([z[k] for k in ('ROE','growth','conversion','liabilities_pct')],[12,25,.5,50])
+
+    def test_unavailable(self):
+        class Job:
+            def _post(self,*args):raise FeedError('offline')
+        self.assertEqual(e.supplemental(Job(),KEYS,list(KEYS),stamp('2026-12-16 10:00'),True)['books'],[])
+        self.assertEqual(e.bse_screen(Job(),KEYS,list(KEYS),DAY)['received'],0)
+
+    def test_daily_replay_cuts_future(self):
+        bars=scan.frame(Market().candles(scan.NIFTY,'days',1,DAY-timedelta(days=540),DAY))
+        bars['close']=bars['high']=range(101,101+len(bars))
+        def verify(sym,df,d,*args):
+            self.assertEqual(df.index.max().date(),d)
+            self.assertLess(d,DAY)
+            return 'rejected',{}
+        with patch.object(e.daily,'evaluate',side_effect=verify) as mocked:
+            out=e.replay({'RELIANCE':bars},bars,DAY,HOLIDAYS)
+        self.assertEqual(mocked.call_count,60)
+        self.assertEqual(sum(x['checked'] for x in out['groups'].values()),60)
+        json.dumps(out,allow_nan=False)
+
+    def test_late_start_attempts_current_open(self):
+        now=[stamp('2026-12-16 09:20:15')]
+        feed=Market()
+        feed.instruments=lambda:KEYS
+        class Job:
+            news=None
+            def state(self,*a):return {}
+            def publish(self,*a):now[0]=stamp('2026-12-16 14:31')
+        with patch.object(scan,'warm_history') as warm,patch.object(scan,'publish_result') as publish:
+            scan.watch_intraday(Job(),None,lambda:feed,list(KEYS),HOLIDAYS,clock=lambda:now[0],delay=lambda s:None)
+        warm.assert_not_called()
+        self.assertEqual(publish.call_args.args[-1]['candle_end'],stamp('2026-12-16 09:20').isoformat())

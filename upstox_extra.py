@@ -1,0 +1,238 @@
+"""Owner-only research. Nothing in this module promotes or executes a trade."""
+from datetime import timedelta
+from math import isfinite
+from statistics import mean
+import pandas as pd
+import delivery_screener as daily
+import nse_live_screener as intra
+import upstox_audit as audit
+from upstox_data import FeedError
+
+SAMPLE = ('RELIANCE','INFY','TCS','HDFCBANK','SBIN','ITC','LT','BHARTIARTL',
+          'TATAPOWER','ICICIBANK','AXISBANK','SUNPHARMA','ONGC','NTPC','MARUTI','WIPRO')
+
+
+def risk(signals, frames, intraday=False):
+    # Hypothetical basket of this scan only. No account or holdings access.
+    picks, used, loss = [], 0., 0.
+    for x in sorted(signals,key=lambda x:-x.get('score',0)):
+        sym=x['sym']
+        if not x.get('enter') or not x.get('stop'):
+            continue
+        px,stop=float(x['enter']),float(x['stop'])
+        if not (0<stop<px and isfinite(px)) or sym not in frames:
+            continue
+        r=frames[sym].close.pct_change(fill_method=None).tail(61)
+        if intraday:
+            r=r[r.index.date==r.index[-1].date()][1:]
+        if len(r.dropna())<20 or r.std()==0:
+            continue
+        corr=[r.corr(y,min_periods=20) for _,y in picks]
+        if any(not isfinite(c) or c>=.75 for c in corr):
+            continue
+        cost=px*1.0015
+        unit=cost-stop*.9985
+        qty=int(min(500/unit,20000/cost,(1500-loss)/unit,(100000-used)/cost))
+        if qty<=0:
+            continue
+        used+=qty*cost
+        loss+=qty*unit
+        picks.append((dict(symbol=sym,qty=qty,loss=round(qty*unit,2)),r))
+    return dict(positions=[p for p,_ in picks],excluded=len(signals)-len(picks),
+                used=round(used,2),loss=round(loss,2))
+
+
+def replay(frames, benchmark, day, holidays, intraday=False):
+    # Fixed convenience sample. Never combine with prospective paper outcomes.
+    ref=benchmark if intraday else daily.validate(benchmark,day,benchmark=True)
+    dates=sorted(set(ref.index.date))
+    dates=[d for d in dates if d<=day and str(d) not in holidays and d.weekday()<5]
+    dates=dates[-4:] if intraday else dates[:-20][-60:]
+    groups={}
+    for d in dates:
+        cutoff=pd.Timestamp(str(d)+' 10:30',tz=intra.IST)
+        hist=ref.loc[ref.index<cutoff] if intraday else ref.loc[ref.index.date<=d]
+        if intraday:
+            expected=pd.date_range(cutoff.normalize()+pd.Timedelta(hours=9,minutes=15),cutoff,freq='5min',inclusive='left')
+            bias=intra.market_bias(hist,cutoff,None) if expected.isin(hist.index).all() else 'UNKNOWN'
+        else:
+            bias=daily.market_bias(hist,d,holidays)
+        g=groups.setdefault(bias,dict(dates=0,checked=0,buys=0,returns=[]))
+        g['dates']+=1
+        if bias=='UNKNOWN':
+            continue
+        for sym in SAMPLE:
+            if sym not in frames:
+                continue
+            bars=frames[sym]
+            if intraday:
+                sliced=bars.loc[bars.index<cutoff]
+                if not expected.isin(sliced.index).all() or len(set(sliced.index.date))<11:
+                    continue
+                x=intra.evaluate(sym,sliced,cutoff,{'BUY'}) if bias=='LONG' else None
+                stamp=cutoff+pd.Timedelta(seconds=100)
+            else:
+                sliced=bars.loc[bars.index.date<=d]
+                if not len(sliced) or sliced.close.iloc[-1]<=sliced.high.iloc[-daily.LOOKBACK-1:-1].max():
+                    if len(sliced)>=daily.MIN_DAILY_ROWS and daily.has_recent(sliced,d,holidays,daily.LOOKBACK+1):
+                        g['checked']+=1
+                    continue
+                state,x=daily.evaluate(sym,sliced,d,holidays,bias)
+                if state=='missing':
+                    continue
+                if state!='buy':
+                    x=None
+                stamp=daily.session_stamp(d)
+            g['checked']+=1
+            if not x or x.get('side')!='BUY':
+                continue
+            g['buys']+=1
+            sig=dict(entry=x['enter'],stop=x['stop'],target1=x['t1'],time_ist=str(stamp))
+            outcome=audit.paper(sig,bars,'intraday' if intraday else 'delivery',d if intraday else day,holidays)
+            if outcome['state']=='closed':
+                g['returns'].append(outcome['pct'])
+    for g in groups.values():
+        values=g.pop('returns')
+        g.update(closed=len(values),avg=round(mean(values),3) if values else None,
+                 worst=min(values,default=None),expected=g['dates']*len(SAMPLE))
+    return dict(start=str(dates[0]) if dates else None,end=str(dates[-1]) if dates else None,groups=groups)
+
+
+def num(x):
+    try:
+        v=float(str(x).strip().rstrip('%'))
+        return round(v,4) if isfinite(v) else None
+    except (TypeError,ValueError):
+        return None
+
+
+def accounts(ratios,income,balance,cash):
+    result={x['name']:num(x.get('company_value')) for x in ratios
+            if x.get('name') in ('P/E','P/B','ROE','ROCE')}
+    def history(rows,category):
+        return {x['period']:num(x.get('value')) for r in rows if r.get('category')==category
+                for x in r['history'] if num(x.get('value')) is not None}
+    if any(x.get('type')!='consolidated' or x.get('time_period')!='yearly' or x.get('units_in')!='crore'
+           for x in (income,balance,cash)):
+        return result
+    sales=history(income['income_statement'],'revenue')
+    profit=history(income['income_statement'],'net_profit')
+    operating=history(cash['cash_flow'],'operating')
+    assets={x['period']:x for x in balance['history']}
+    common=sales.keys() & profit.keys() & operating.keys() & assets.keys()
+    if common:
+        p=max(common,key=lambda x:pd.to_datetime(x,format='%b %Y'))
+        prior=p[:4]+str(int(p[4:])-1)
+        a=assets[p]
+        result.update(period=p,profit=profit[p],cfo=operating[p],
+            growth=round(100*(sales[p]/sales[prior]-1),2) if sales.get(prior,0)>0 else None,
+            conversion=round(operating[p]/profit[p],2) if profit[p]>0 else None,
+            liabilities_pct=round(100*a['total_liability']/a['total_asset'],2) if a['total_asset']>0 else None)
+    return result
+
+
+def book(q,now,live):
+    t=pd.Timestamp(q['timestamp']).tz_convert(intra.IST)
+    if t.date()!=now.date() or t>now or (live and (now-t).total_seconds()>120):
+        return None
+    bid,ask=q['depth']['buy'][:5],q['depth']['sell'][:5]
+    px=num(q['last_price'])
+    if not px or px<=0:
+        return None
+    out=dict(price=px,at=t.isoformat(),oi=num(q.get('oi')))
+    prev=num(q.get('ohlc',{}).get('close'))
+    if prev and prev>0:
+        out['change']=round(100*(px/prev-1),2)
+    if bid and ask and 0<bid[0]['price']<ask[0]['price']:
+        b,s=[sum(float(v['quantity']) for v in side if v['price']>0 and v['quantity']>0) for side in (bid,ask)]
+        if b+s:
+            out.update(spread_bp=num(20000*(ask[0]['price']-bid[0]['price'])/(ask[0]['price']+bid[0]['price'])),
+                       imbalance=num((b-s)/(b+s)))
+    return out
+
+
+def chain(rows, expiry):
+    totals={}
+    for side in ('call','put'):
+        data=[r[side+'_options']['market_data'] for r in rows if r['expiry']==expiry]
+        if not data or any(num(x.get('oi')) is None or x['oi']<0 for x in data):
+            return {}
+        totals[side]=num(sum(x['oi'] for x in data))
+        if all(num(x.get('prev_oi')) is not None for x in data):
+            totals[side+'_delta']=num(totals[side]-sum(x['prev_oi'] for x in data))
+    return dict(totals,expiry=expiry,pcr=round(totals['put']/totals['call'],3) if totals['call'] else None)
+
+
+def supplemental(job,keys,names,now,live):
+    out=dict(asof=now.isoformat(),books=[],accounts=[],status='Feed unavailable')
+    try:
+        def read(resource,**args):
+            response=job._post('read',dict(resource=resource,**args),200)
+            if response.get('status')!='success':
+                raise ValueError()
+            return response['data']
+        names=list(dict.fromkeys(s for s in names if s in keys))[:8]
+        mapping={keys[s] if ex=='NSE' else keys[s].replace('NSE_EQ|','BSE_EQ|'):(ex,s)
+                 for s in names for ex in ['NSE','BSE']}
+        # Avoid mixing an unavailable BSE quote with an NSE substitute.
+        futures=getattr(keys,'futures',[])
+        future=next(((exp,k) for exp,k in futures if exp>=str(now.date())),None)
+        if future:
+            mapping[future[1]]=('NFO','Nifty '+future[0])
+        if not mapping:
+            return out
+        quotes=read('quotes',keys=list(mapping))
+        for q in quotes.values():
+            if q.get('instrument_token') in mapping:
+                ex,s=mapping[q['instrument_token']]
+                row=book(q,pd.Timestamp.now(tz=intra.IST),live)
+                if row:
+                    out['books'].append(dict(row,exchange=ex,symbol=s))
+        out['status']='Partial data'
+        if not live or now.minute%15==0:
+            expiry=next((e for e in getattr(keys,'expiries',[]) if e>=str(now.date())),None)
+            if expiry:
+                out['options']=chain(read('chain',expiry=expiry),expiry)
+        if not live:
+            for s in names:
+                try:
+                    data=[read(k,isin=keys[s].split('|')[1]) for k in
+                          ('key-ratios','income-statement','balance-sheet','cash-flow')]
+                    out['accounts'].append(dict(accounts(*data),symbol=s))
+                except (KeyError,ValueError,TypeError,IndexError):
+                    continue
+        if len(out['books'])==len(mapping) and (live or len(out['accounts'])==len(names)) and (out.get('options') or (live and now.minute%15)):
+            out['status']='Snapshot received'
+    except (FeedError,ValueError,TypeError,KeyError,IndexError,AttributeError,ArithmeticError):
+        pass
+    return out
+
+
+def safe_replay(*args):
+    try:
+        return replay(*args)
+    except (ValueError,TypeError,KeyError,IndexError,ArithmeticError,AttributeError):
+        return {'error':'Incomplete historical inputs'}
+
+
+def bse_screen(job,keys,names,day):
+    """Independent same-date BSE quote ranking for the liquid NSE cross-list sample."""
+    rows=[]
+    wanted={keys[s].replace('NSE_EQ|','BSE_EQ|'):s for s in names[:270] if s in keys}
+    for i in range(0,len(wanted),16):
+        group=list(wanted)[i:i+16]
+        try:
+            payload=job._post('read',dict(resource='quotes',keys=group),200)
+            if payload.get('status')!='success':
+                break
+            for q in payload['data'].values():
+                key=q.get('instrument_token')
+                if key not in group or num(q.get('volume')) is None or q['volume']<=0:
+                    continue
+                row=book(q,pd.Timestamp.now(tz=intra.IST),False)
+                if row and row['at'][:10]==str(day) and 'change' in row:
+                    rows.append(dict(row,symbol=wanted[key],volume=q['volume']))
+        except (FeedError,KeyError,TypeError,ValueError,IndexError,AttributeError):
+            break
+    return dict(day=str(day),universe=len(wanted),received=len(rows),
+                leaders=sorted(rows,key=lambda x:-x['change'])[:10])

@@ -410,6 +410,33 @@ async function ownerScanJob(req,env,p) {
    indices:prior.indices||{},report_files:ownerArray(prior.report_files)}),200,'application/json');
  }
  if(p.endsWith('/read')){
+  if(['quotes','chain','key-ratios','income-statement','cash-flow','balance-sheet'].includes(json?.resource)){
+   const resource=json.resource;
+   let url;
+   if(resource==='quotes'){
+    if(!Array.isArray(json.keys)||!json.keys.length||json.keys.length>17||
+       !json.keys.every(k=>typeof k==='string'&&/^(?:(?:NSE|BSE)_EQ[|]IN[A-Z0-9]{10}|NSE_FO[|][0-9]{1,10})$/.test(k)))return reply('Invalid quote keys.',400);
+    url=new URL('https://api.upstox.com/v2/market-quote/quotes');
+    url.searchParams.set('instrument_key',[...new Set(json.keys)].join(','));
+   }else if(resource==='chain'){
+    if(typeof json.expiry!=='string'||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(json.expiry))return reply('Invalid expiry.',400);
+    url=new URL('https://api.upstox.com/v2/option/chain');
+    url.searchParams.set('instrument_key','NSE_INDEX|Nifty 50');
+    url.searchParams.set('expiry_date',json.expiry);
+   }else{
+    if(typeof json.isin!=='string'||!/^IN[A-Z0-9]{10}$/.test(json.isin))return reply('Invalid ISIN.',400);
+    url=new URL('https://api.upstox.com/v2/fundamentals/'+json.isin+'/'+resource);
+    if(resource!=='key-ratios')url.search='type=consolidated&fs=true'+(resource==='income-statement'?'&time_period=yearly':'');
+   }
+   const token=env.UPSTOX_ANALYTICS_TOKEN;
+   if(typeof token!=='string'||token.length<20||token.trim()!==token)return reply('Feed not configured.',503);
+   try{
+    const r=await fetch(url,{method:'GET',headers:{Accept:'application/json',Authorization:'Bearer '+token},
+      redirect:'manual',signal:AbortSignal.timeout(6000),cf:{cacheTtl:0,cacheEverything:false}});
+    if(!r.ok||!r.headers.get('content-type')?.includes('json'))return reply('Feed unavailable.',r.status===429?429:502);
+    return reply(r.body,200,'application/json');
+   }catch{return reply('Feed unavailable.',502);}
+  }
   if(json?.resource==='news'){
    const keys=json.keys;
    if(!Array.isArray(keys)||!keys.length||keys.length>10||keys.some(x=>typeof x!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(x)))return reply('Invalid news keys.',400);

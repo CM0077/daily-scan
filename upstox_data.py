@@ -75,6 +75,21 @@ def equity_map(records):
         step=row.get("tick_size")
         if sym in keys and keys[sym]==row.get("instrument_key") and type(step) in (float,int) and step in (1,5,10,50,100,500):
             keys.ticks[sym]=step/100
+    expiries=set()
+    futures=set()
+    for r in records:
+        if not isinstance(r,dict) or r.get('segment')!='NSE_FO' or r.get('underlying_key')!='NSE_INDEX|Nifty 50':
+            continue
+        try:
+            expiry=datetime.fromtimestamp(int(r['expiry'])/1000,timezone.utc).date().isoformat()
+            if r.get('instrument_type') in ('CE','PE'):
+                expiries.add(expiry)
+            if r.get('instrument_type')=='FUT' and re.fullmatch(r'NSE_FO[|][0-9]{1,10}',str(r.get('instrument_key'))):
+                futures.add((expiry,r['instrument_key']))
+        except (TypeError,ValueError,KeyError,OverflowError,OSError):
+            continue
+    keys.expiries=sorted(expiries)
+    keys.futures=sorted(futures)
     return keys
 
 

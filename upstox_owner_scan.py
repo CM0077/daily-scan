@@ -13,6 +13,7 @@ from time import sleep
 
 import pandas as pd
 import upstox_audit as qa
+import upstox_extra as extra
 import upstox_insights as insights
 import delivery_screener as delivery
 import nse_live_screener as intra
@@ -111,7 +112,7 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
     def fetch(key):
         today = frame(feed.candles(key, "minutes", 5))
         completed = intra.completed_session(today, expected_end)
-        if intra.has_session_gaps(completed) or completed.index[-1] + intra.CANDLE != expected_end:
+        if completed.empty or intra.has_session_gaps(completed) or completed.index[-1] + intra.CANDLE != expected_end:
             return None
         history = frame(completed_history(feed, key, day))
         history = history.loc[history.index.date < day]
@@ -177,7 +178,7 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
         row["current_price"]=float(data[row["sym"]].close.iloc[-1])
         if row.get("setup")==intra.EARLY_SETUP and "opening_high" in row:
             row.setdefault("breakout",row["opening_high"])
-    if not near_boundary():
+    if not near_boundary() and not early:
         add_instrument_news(featured,keys,news)
     movers=[]
     breadth={"up":0,"down":0,"flat":0,"universe":len(data)}
@@ -220,13 +221,14 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
                 indices[label]=q
         except FeedError:
             continue
+    basket=extra.risk(featured,data,True)
     finished = clock() if clock is not None else now
     if finished.floor("5min") != expected_end:
         return wait("intraday", finished, "The scan missed its 5-minute window; no stale signal published.", **metrics)
     return {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
             "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": featured,
             "context":insights.environment(indices,breadth,bias),
-            "technical_rows":diagnostics,"paper_candidates":trials,
+            "basket":basket,"technical_rows":diagnostics,"paper_candidates":trials,
             "watches": watches, "lookup": [], "charts": charts, "indices": indices,"breadth":breadth,"chart_time_basis":"candle_end",
             "metrics": {**metrics, "reason":technical_reason, "bias": bias, "buy_count": len(results),
              "watch_count":len(watches),"rejected_count":max(0,len(data)-len(watches)-len(featured)),"phase":"EARLY" if early else "OPENING_RANGE"}}
@@ -323,6 +325,9 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
     if result["status"]!="WAIT":
         result["context"]=insights.environment(result["indices"],result["breadth"],result["metrics"].get("bias"))
         insights.daily_rows(result,frames,benchmark,day)
+        result['basket']=extra.risk(result['signals'],frames)
+        if len(members)>=100:
+            result['replay']=extra.safe_replay(frames,benchmark,day,holidays)
         add_instrument_news(result["signals"],keys,news)
         rank=[]
         for sym,data in frames.items():
@@ -412,6 +417,15 @@ def closing_pass(feed, keys, now, holidays, prior):
     summary["shadow"]=qa.shadow_history(audit,daykey,trials)
     audit["summary"]=summary
     audit["trials"]={t["sym"]:t for t in trials}
+    if isinstance(feed,Client):
+        try:
+            def past(key):
+                return frame(feed.candles(key,"minutes",5,day-timedelta(days=29),day-timedelta(days=1)))
+            bench=past(NIFTY)
+            bars=batch([s for s in extra.SAMPLE if s in keys],lambda s:past(keys[s]))
+            result['replay']=extra.safe_replay(bars,bench,day-timedelta(days=1),holidays,True)
+        except (FeedError,ValueError,OSError):
+            result['replay']={}
     result.update(events=[audit],paper_summary=summary,paper_candidates=trials,session=daykey,outcome_date=daykey,outcomes=outcomes,outcome_sessions=sessions,entry_hit_rate=hit_rate(sessions),
                   private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials),performance=intraday_performance(sessions,day))
     return result
@@ -527,6 +541,9 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
     # five-minute slot. Use idle time before the next boundary to load history.
     started = clock()
     first_slot = next_slot(started)
+    if started.hour==9 and 20<=started.minute<=22:
+        # A late startup must attempt the opening immediately, not warm for 09:25.
+        first_slot=None
     if first_slot is not None:
         cutoff = first_slot - pd.Timedelta(seconds=BRIDGE_RESERVE_SECONDS)
         if (cutoff - started).total_seconds() > BRIDGE_RESERVE_SECONDS:
@@ -539,10 +556,11 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 # The normal scan retries initialization as needed and fails
                 # closed on auth, transport or coverage failures.
                 pass
+    attempted_open=False
     while clock().date()==session:
         current=clock()
         target=next_slot(current)
-        if (audit is not None and current.strftime("%H:%M") in ("09:20","09:21","09:22")
+        if (not attempted_open and audit is not None and current.strftime("%H:%M") in ("09:20","09:21","09:22")
                 and str(qa.OPEN) not in audit["days"][str(session)]):
             target=current.floor("5min")+pd.Timedelta(seconds=8)
         if target is None:
@@ -550,6 +568,8 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
         delay(max(0.,(target-clock()).total_seconds()))
         if clock().date()!=session or clock().floor("5min")!=target.floor("5min"):
             continue
+        if target.hour==9 and target.minute==20:
+            attempted_open=True
         try:
             if client is None:
                 direct=client_factory()
@@ -593,6 +613,13 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             audit["message"]=f'{audit["streak"]}/20 sessions · 09:20 {days.get("560","missed")} · {sum(x=="ok" for x in days.values())}/{qa.SLOTS} timely'
             if status!="ok":
                 print("::warning::Upstox owner publication needs attention")
+            # Optional diagnostics follow the first successful publication only.
+            # Never let them delay the opening receipt.
+            if (status=='ok' and slot.hour*60+slot.minute>=575 and hasattr(job,'_post')
+                    and (ack-slot).total_seconds()<140):
+                names=[x['sym'] for x in result['signals']]+[x['symbol'] for x in result.get('watches',[])]
+                names.extend(x['symbol'] for x in result['metrics'].get('active',[]))
+                result['extras']=extra.supplemental(job,keys,names,ack,True)
             # Every slot gets its own receipt even if the runner stops before the next candle.
             job.publish(result)
         except FeedError as exc:
@@ -648,6 +675,11 @@ def main():
             members={x:{"name":x,"series":"EQ"} for x in requested} if requested else delivery.fetch_nifty500()
             result=delivery_pass(feed,members,keys,now,holidays,job.state("delivery") if job is not None else None,job.news if job is not None else None)
             result=report_status(result,None,a.out,"delivery")
+            if job and result["status"]!="WAIT":
+                names=[r["sym"] for r in result["signals"]]+result.get("opening_liquidity_symbols",[])
+                result["extras"]=extra.supplemental(job,keys,names,pd.Timestamp.now(tz=intra.IST),False)
+                if result["extras"]["books"]:
+                    result["bse"]=extra.bse_screen(job,keys,result.get("opening_liquidity_symbols",[]),result["session"])
     except (FeedError,OSError,ValueError) as exc:
         # Do not log raw prices or upstream response bodies from an authenticated request.
         result=wait("intraday" if a.mode=="close" else a.mode,now,str(exc) if isinstance(exc,FeedError) else "Upstox or the index roster is unavailable.")
