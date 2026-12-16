@@ -1285,14 +1285,14 @@ function ownerResearchTables(s){
  if(!x.asof)return out;
  const o=obj(x.options);
  out.push(el('h3','Additional Upstox feeds'),empty(timestr(x.asof)+' · '+x.status+' · Read-only sample. Missing fields are unknown.'));
- if(x.books?.length)block('Depth and futures',['Venue','Symbol','Quote time','Price','Change %','Spread bp','Book imbalance','Open interest'],
-  x.books.map(y=>[y.exchange,y.symbol,timestr(y.at),money(y.price),pct(y.change),num(y.spread_bp,2),num(y.imbalance,3),num(y.oi)]),
+ if(x.books?.length)block('Depth and futures',['Venue','Symbol','Quote time','Price','From open %','Spread bp','Book imbalance','Open interest'],
+  x.books.map(y=>[y.exchange,y.symbol,timestr(y.at),money(y.price),pct(y.from_open),num(y.spread_bp,2),num(y.imbalance,3),num(y.oi)]),
   'Displayed five-level bid minus ask quantity divided by their sum. Snapshot only. It cannot identify participants or executed order flow.');
  if(o.expiry)block('Nifty options',['Expiry','Call OI','Change','Put OI','Change','Put / call'],
   [[o.expiry,num(o.call),num(o.call_delta),num(o.put),num(o.put_delta),num(o.pcr,3)]],'Nearest listed expiry. Changes use previous open interest. No directional signal.');
- if(b.day)block('BSE · change ranking',['Symbol','As of','Price','Change %','Volume'],
-  list(b.leaders).map(y=>[y.symbol,timestr(y.at),money(y.price),pct(y.change),num(y.volume)]),
-  b.received+' / '+b.universe+' matched by ISIN on '+b.day+'. Top ten among returned BSE quotes for the NSE shortlist. Partial coverage can bias rankings.');
+ if(b.day)block('BSE · change from open',['Symbol','As of','Price','From open %','Volume'],
+  list(b.leaders).filter(y=>isNum(y.from_open)).map(y=>[y.symbol,timestr(y.at),money(y.price),pct(y.from_open),num(y.volume)]),
+  b.received+' / '+b.universe+' matched by ISIN on '+b.day+'. Ranked by price change since the BSE open. No ranking when all returns match. Partial coverage can bias rankings.');
  if(x.accounts?.length)block('Consolidated accounts and ratios',['Stock','P/E','P/B','ROE %','ROCE %','Year to','Sales growth %','Profit ₹ cr','Operating cash ₹ cr','Cash / profit','Liabilities / assets %'],
   x.accounts.map(y=>[y.symbol,num(y['P/E'],2),num(y['P/B'],2),num(y.ROE,2),num(y.ROCE,2),y.period||'—',pct(y.growth),num(y.profit,2),num(y.cfo,2),num(y.conversion,2),pct(y.liabilities_pct)]),
   'Up to eight signals and liquid names. Latest ratios and latest common annual period across statements. Historical tests exclude these figures.');
