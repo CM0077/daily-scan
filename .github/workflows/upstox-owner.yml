@@ -1,7 +1,10 @@
 name: Upstox owner scanner
-run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }})
+run-name: Upstox owner scanner (${{ github.event_name == 'push' && 'intraday' || github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }})
 
 on:
+  push:
+    branches: [professional-upgrade]
+    paths: ['.github/workflows/upstox-owner.yml']
   schedule:
     - cron: '35 3 * * 1-5' # 09:05 IST; first possible signal 09:20
     - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
@@ -24,8 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
-  cancel-in-progress: false
+  group: daily-scan-upstox-owner-${{ (github.event_name == 'push' && 'intraday') || inputs.mode || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   owner-scan:
@@ -35,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ea63080e927509fa13b7d9023271944c59ccdfc0
+          ref: a04a1d59dbf5fd94e78c6bc97ceea16b0d279e23
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -47,7 +50,7 @@ jobs:
       - name: Run and publish to the owner-only view
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
+          SCAN_MODE: ${{ (github.event_name == 'push' && 'intraday') || inputs.mode || (github.event.schedule == '35 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
           JOB_EVENT: ${{ github.event_name }}
           OPENING_BACKUP: ${{ inputs.opening_backup }}
         run: |
@@ -56,12 +59,13 @@ jobs:
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
+          if [[ "$JOB_EVENT" == push && "$(TZ=Asia/Kolkata date +%F)" != 2026-12-16 ]]; then exit 0; fi
           flags=()
           if [[ "$OPENING_BACKUP" == true && "$SCAN_MODE" != intraday ]]; then
             echo "The opening backup only supports the Intraday scanner."
             exit 2
           fi
-          if [[ "$SCAN_MODE" == intraday && ( "$JOB_EVENT" == schedule || "$OPENING_BACKUP" == true ) ]]; then
+          if [[ "$SCAN_MODE" == intraday && ( "$JOB_EVENT" == push || "$JOB_EVENT" == schedule || "$OPENING_BACKUP" == true ) ]]; then
             flags+=("--watch")
           fi
           rc=0
