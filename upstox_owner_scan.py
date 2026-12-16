@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import os
 from tempfile import NamedTemporaryFile
+from time import sleep
 
 import pandas as pd
 import delivery_screener as delivery
@@ -163,13 +164,80 @@ def write_private(path, result):
             temp.unlink(missing_ok=True)
 
 
+class SessionHistory:
+    """Only cache completed historical input during one unattended session."""
+    def __init__(self, feed):
+        self.feed, self.data = feed, {}
+
+    def candles(self, key, unit, interval, start=None, end=None):
+        if end is None:
+            return self.feed.candles(key, unit, interval)
+        tag=(key,unit,interval,start,end)
+        if tag not in self.data:
+            values=self.feed.candles(key,unit,interval,start,end)
+            if values:
+                self.data[tag]=values
+            return values
+        return self.data[tag]
+
+
+def next_slot(now):
+    first=now.normalize()+pd.Timedelta(hours=9,minutes=20,seconds=8)
+    close=now.normalize()+pd.Timedelta(hours=14,minutes=30,seconds=8)
+    marker=now.floor("5min")+pd.Timedelta(seconds=8)
+    if marker<=now:
+        marker+=pd.Timedelta(minutes=5)
+    marker=max(first,marker)
+    return marker if marker<=close else None
+
+
+def publish_result(job, mode, out, result):
+    write_private(out,result)
+    if job is not None:
+        job.publish(result)
+    print("Owner-only",mode,result["status"],result["metrics"].get("received",0),"evaluated",flush=True)
+
+
+def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, delay=sleep):
+    clock=clock or (lambda: pd.Timestamp.now(tz=intra.IST))
+    session=clock().date()
+    approved, reason=session_status(session,holidays)
+    if not approved:
+        publish_result(job,"intraday",out,wait("intraday",clock(),reason))
+        return
+    client, keys=None, None
+    while clock().date()==session:
+        target=next_slot(clock())
+        if target is None:
+            break
+        delay(max(0.,(target-clock()).total_seconds()))
+        if clock().date()!=session or clock().floor("5min")!=target.floor("5min"):
+            continue
+        try:
+            if client is None:
+                direct=client_factory()
+                keys=direct.instruments()
+                client=SessionHistory(direct)
+            result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock)
+        except (FeedError,OSError,ValueError) as exc:
+            reason=str(exc) if isinstance(exc,FeedError) else "Upstox instruments or candles were unavailable."
+            result=wait("intraday",clock(),reason)
+        try:
+            publish_result(job,"intraday",out,result)
+        except FeedError as exc:
+            print("Owner-only publication failed; will try at the next 5-minute cycle:",str(exc),flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode", choices=["intraday","delivery"])
     p.add_argument("--out", type=Path, required=True, help="Absolute JSON output path outside every Git checkout")
     p.add_argument("--symbols", help="Optional pilot-only comma-delimited NSE symbols")
     p.add_argument("--cloud-owner", action="store_true", help="Use the encrypted owner-only Cloudflare bridge")
+    p.add_argument("--watch", action="store_true", help="Run one market session of 5-minute Intraday checks")
     a = p.parse_args()
+    if a.watch and (a.mode!="intraday" or not a.cloud_owner):
+        p.error("--watch requires cloud owner Intraday mode")
     now=pd.Timestamp.now(tz=intra.IST)
     holidays=json.loads((ROOT/"exchange_holidays.json").read_text())
     requested=sorted({x.strip().upper() for x in (a.symbols or "").split(",") if x.strip()})
@@ -180,6 +248,10 @@ def main():
         if a.cloud_owner:
             from upstox_owner_job import OwnerJob
             job=OwnerJob()
+            if a.watch:
+                watch_intraday(job,a.out,lambda:Client("owner-bridge-placeholder-unused",reader=job.read),
+                               requested or intra.opening_fallback_symbols(),holidays)
+                return 0
             feed=Client("owner-bridge-placeholder-unused",reader=job.read)
         else:
             token=os.getenv("UPSTOX_ANALYTICS_TOKEN") or getpass("Upstox Analytics Token (hidden): ").strip()
