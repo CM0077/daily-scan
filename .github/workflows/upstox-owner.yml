@@ -1,16 +1,17 @@
 name: Upstox owner scanner
-run-name: Upstox owner scanner (${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || 'delivery') }})
+run-name: Upstox owner scanner (${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }})
 
 on:
   schedule:
     - cron: '44 3 * * 1-5' # 09:14 IST; first possible signal 09:20
+    - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
     - cron: '40 10 * * 1-5' # 16:10 IST; completed daily bars
   workflow_dispatch:
     inputs:
       mode:
         description: "Private scan mode"
         type: choice
-        options: [intraday, delivery]
+        options: [intraday, delivery, close]
         required: true
         default: delivery
       symbols:
@@ -22,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || 'delivery') }}
+  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
   cancel-in-progress: false
 
 jobs:
@@ -33,25 +34,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 12755e29e35f825f586831c1e73c9c1d38055da9
+          ref: 66bb8904eaba4b41cc41b28c21e82866edeaf2c9
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install scanner requirements
-        run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3'
+        run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
       - name: Validate rules without live credentials
         run: python -m unittest discover -s tests -p 'test_upstox*.py' -v
       - name: Run and publish to the owner-only view
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || 'delivery') }}
+          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '44 3 * * 1-5' && 'intraday' || github.event.schedule == '04 10 * * 1-5' && 'close' || 'delivery') }}
           SCAN_SYMBOLS: ${{ inputs.symbols }}
           JOB_EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           umask 077
-          case "$SCAN_MODE" in intraday|delivery) ;; *) exit 1 ;; esac
+          case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           flags=()
