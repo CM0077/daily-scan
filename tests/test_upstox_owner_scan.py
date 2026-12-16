@@ -81,6 +81,19 @@ class OwnerScanTests(unittest.TestCase):
         self.assertEqual(result["status"],"WAIT")
         self.assertEqual(result["signals"],[])
 
+    def test_market_loop_cadence(self):
+        self.assertEqual(scan.next_slot(stamp("2026-12-16 09:14")),stamp("2026-12-16 09:20:08"))
+        self.assertEqual(scan.next_slot(stamp("2026-12-16 09:20:09")),stamp("2026-12-16 09:25:08"))
+        self.assertIsNone(scan.next_slot(stamp("2026-12-16 14:31")))
+
+    def test_session_only_caches_completed_history(self):
+        actual=Market()
+        f=scan.SessionHistory(actual)
+        f.candles(scan.NIFTY,"minutes",5); f.candles(scan.NIFTY,"minutes",5)
+        f.candles(scan.NIFTY,"minutes",5,date(2026,12,12),date(2026,12,15))
+        f.candles(scan.NIFTY,"minutes",5,date(2026,12,12),date(2026,12,15))
+        self.assertEqual(len(actual.calls),3)
+
     def test_never_write_in_checkout(self):
         with self.assertRaises(ValueError):
             scan.write_private(scan.ROOT/"public_result.json",{})
