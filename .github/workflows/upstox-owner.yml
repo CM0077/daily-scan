@@ -1,0 +1,62 @@
+name: Upstox owner scanner
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Private scan mode"
+        type: choice
+        options: [intraday, delivery]
+        required: true
+        default: delivery
+      symbols:
+        description: "Optional comma-separated pilot symbols; leave blank for full strategy universe"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-scan-upstox-owner-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  owner-scan:
+    name: Scan privately with Upstox only
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 94a0c222b8fbbeb3f969bb2e3ed342d4365f47e3
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install scanner requirements
+        run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3'
+      - name: Validate rules without live credentials
+        run: python -m unittest discover -s tests -p 'test_upstox*.py' -v
+      - name: Run and publish to the owner-only view
+        env:
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+          SCAN_MODE: ${{ inputs.mode }}
+          SCAN_SYMBOLS: ${{ inputs.symbols }}
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$SCAN_MODE" in intraday|delivery) ;; *) exit 1 ;; esac
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          flags=()
+          if [[ -n "$SCAN_SYMBOLS" ]]; then flags+=("--symbols" "$SCAN_SYMBOLS"); fi
+          rc=0
+          python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
+          if (( rc == 2 )); then
+            echo "Private WAIT state published; no fresh setup or coverage was assumed."
+          elif (( rc != 0 )); then
+            exit "$rc"
+          else
+            echo "Owner-only Upstox result published; no shared scanner files changed."
+          fi
