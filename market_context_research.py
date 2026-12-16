@@ -72,12 +72,14 @@ def _feature(example, days, events):
                         for when,_,bp,_,_ in events["events"])
     return {"prev_non_negative":observed["rows"][example.symbol][0]>=0,
             "prev_top_gainer":example.symbol in observed["gainers"],
-            "prior_breadth_ok":ratio>=0.50, "recent_hike":recent_hike}
+            "prior_breadth_ok":ratio>=0.50, "recent_hike":recent_hike,
+            "prior_nifty_change":observed.get("indices",{}).get("Nifty 50")}
 
 RULES = (
     ("Prior close was not down",lambda f:f["prev_non_negative"]),
     ("Skip prior-day top 10 gainers",lambda f:not f["prev_top_gainer"]),
     ("At least half of liquid shares advanced",lambda f:f["prior_breadth_ok"]),
+    ("Prior Nifty 50 close was not down",lambda f:f["prior_nifty_change"] is not None and f["prior_nifty_change"]>=0),
     ("Skip three days after documented rate hikes",lambda f:f["recent_hike"] is False),
 )
 
@@ -97,6 +99,8 @@ def study(rows, days, events, asof, cost, score_filter, summarize):
         base=float(summarize(base_train,cost)["day_bp"])
         preferred=None
         for name,selector in RULES:
+            if name.startswith("Prior Nifty 50") and any(f["prior_nifty_change"] is None for _,f in train):
+                continue
             if name.startswith("Skip three days") and any(f["recent_hike"] is None for _,f in train):
                 continue
             alt=[(r,r.score>=threshold and selector(f)) for r,f in train]
@@ -110,6 +114,7 @@ def study(rows, days, events, asof, cost, score_filter, summarize):
         b=[(r,r.score>=threshold) for r,_ in test]
         c=[(r,r.score>=threshold and (preferred is None
              or (preferred[0].startswith("Skip three days") and f["recent_hike"] is None)
+             or (preferred[0].startswith("Prior Nifty 50") and f["prior_nifty_change"] is None)
              or preferred[1](f))) for r,f in test]
         if not test:
             continue
@@ -135,9 +140,11 @@ def study(rows, days, events, asof, cost, score_filter, summarize):
 
 def context_bundle(asof, reports, loader=None, calendar_path=None):
     """Bounded archive reads. Missing expected sessions stay missing."""
+    index_loader=None
     if loader is None:
-        from nse_official_research import load_session
+        from nse_official_research import load_session, load_indexes
         loader=load_session
+        index_loader=load_indexes
     holidays=set()
     if calendar_path is not None:
         try: holidays=set(json.loads(Path(calendar_path).read_text()))
@@ -158,6 +165,8 @@ def context_bundle(asof, reports, loader=None, calendar_path=None):
             if known.tzinfo is None or known.date()<d or known>=datetime.combine(asof+timedelta(days=1),time.min,IST):
                 return d,None
             statistics=daily_stats(document)
+            if statistics and index_loader:
+                statistics["indices"]=index_loader(d)
             return d,(known,statistics) if statistics is not None else None
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
             return d,None
