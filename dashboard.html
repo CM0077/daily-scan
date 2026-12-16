@@ -723,7 +723,7 @@ function drawFrontBuys(){
  const key=JSON.stringify(views);
  if(key===frontRenderKey)return;
  frontRenderKey=key;
- const headers=['Stock','Score','Entry','Stop','T1','T2'];
+ const headers=['Stock','Entry','Stop','T1','T2','Score'];
  const panels=views.map(({strategy,decision,reason,early,v,greenUntil})=>{
   const title=strategy==='intraday'?'Intraday BUY':'Delivery BUY';
   const card=el('article',null,'buy-front-card');card.setAttribute('aria-label',title);card.dataset.strategy=strategy;
@@ -736,7 +736,7 @@ function drawFrontBuys(){
   const dateLine=el('p',status,'muted');if(v.date)dateLine.title=v.date;card.append(dateLine);
   if(shown.length){
    const region=el('div',null,'front-list');
-   const t=table(headers,shown.map(r=>[growwLink(r,true,v.kind==='current'?greenUntil:0),num(r.score,1),money(r.entry),money(r.stop),money(r.target1),money(r.target2)]));
+   const t=table(headers,shown.map(r=>[growwLink(r,true,v.kind==='current'?greenUntil:0),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]));
    t.classList.add('front-table');
    t.setAttribute('aria-label',title+' signal prices (Indian rupees)');
    t.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((cell,i)=>{cell.dataset.label=headers[i]}));
