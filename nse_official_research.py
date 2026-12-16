@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import io
 import math
+import re
 from statistics import median
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -17,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
 ORIGIN = "https://archives.nseindia.com/content/cm/"
-REQUIRED = {"TradDt", "BizDt", "Sgmt", "Src", "FinInstrmTp", "TckrSymb",
+REQUIRED = {"TradDt", "BizDt", "Sgmt", "Src", "FinInstrmTp", "TckrSymb", "ISIN",
             "SctySrs", "ClsPric", "PrvsClsgPric", "TtlTradgVol", "TtlTrfVal"}
 MAX_ZIP_BYTES = 2 * 1024 * 1024
 MAX_CSV_BYTES = 12 * 1024 * 1024
@@ -70,6 +71,9 @@ def _parse(payload, day):
                     prev = Decimal(row["PrvsClsgPric"])
                     turnover = Decimal(row["TtlTrfVal"])
                     volume = int(row["TtlTradgVol"])
+                    isin = (row["ISIN"] or "").strip().upper()
+                    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
+                        raise ValueError("Invalid exchange ISIN")
                     if (not all(x.is_finite() for x in (close, prev, turnover)) or
                             not (close > 0 and prev > 0 and turnover > 0 and volume > 0)):
                         raise ValueError("Invalid benchmark row")
@@ -77,7 +81,7 @@ def _parse(payload, day):
                     traded = float(turnover)
                     if not (math.isfinite(pct) and math.isfinite(traded)):
                         raise ValueError("Non-finite reported values")
-                    rows[symbol] = {"pct": pct, "turnover_inr": traded, "volume": volume}
+                    rows[symbol] = {"pct": pct, "turnover_inr": traded, "volume": volume, "isin": isin}
                 except (ArithmeticError, OverflowError, TypeError, ValueError, InvalidOperation):
                     invalid += 1
     if len(rows) < MIN_EQ_RECORDS or invalid > len(symbols) * 0.05:
@@ -109,17 +113,20 @@ def load_session(day: date, *, now=None, fetch=None):
             "available_at": available, "availability_basis": "next_ist_midnight_conservative"}
 
 
-def summarize(session, symbols=None, *, top=5):
+def summarize(session, symbols=None, *, top=5, corporate_equities_only=False):
     """End-of-day benchmark only: breadth, pct leaders, and turnover leaders."""
     if type(top) is not int or not 1 <= top <= 50:
         raise ValueError("top must be from 1 to 50")
     wanted = None if symbols is None else {s.strip().upper() for s in symbols}
-    rows = [(s, x) for s, x in session["stocks"].items() if wanted is None or s in wanted]
+    eligible = {s: x for s, x in session["stocks"].items()
+                if not corporate_equities_only or x["isin"].startswith("INE")}
+    rows = [(s, x) for s, x in eligible.items() if wanted is None or s in wanted]
     adv = [(s, x) for s, x in rows if x["pct"] > 0]
     dec = [(s, x) for s, x in rows if x["pct"] < 0]
     return {
-        "day": session["day"], "scope": "NSE regular EQ series" if wanted is None else "Requested NSE EQ roster",
-        "count": len(rows), "missing": [] if wanted is None else sorted(wanted - session["stocks"].keys()),
+        "day": session["day"], "scope": ("NSE regular EQ series" if wanted is None else "Requested NSE EQ roster")
+        + ("; corporate-ISIN proxy" if corporate_equities_only else ""),
+        "count": len(rows), "missing": [] if wanted is None else sorted(wanted - eligible.keys()),
         "advances": len(adv), "declines": len(dec), "unchanged": len(rows) - len(adv) - len(dec),
         "median_pct": median(x["pct"] for _, x in rows) if rows else None,
         "gainers": sorted(adv, key=lambda sx: (-sx[1]["pct"], sx[0]))[:top],
