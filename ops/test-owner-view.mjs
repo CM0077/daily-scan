@@ -195,3 +195,10 @@ test('Delivery row clicks leave Groww, keyboard-accessible links and text select
  }
  assert.equal(isRowClick(blank,row,{isCollapsed:false,anchorNode:'text'}),false);
 });
+
+test('Delivery watchlist appends Stock Lookup scores, not relative-volume surrogates',()=>{
+ const watch=section(" const watch=c.ready?list(s.watches):[];",' const br=obj(s.breadth)');
+ assert.match(watch,/new Map\(list\(s\.lookup\)\.map\(x=>\[x\.symbol,x\.score\]\)\)/);
+ assert.match(watch,/'Relative volume',\.\.\.\(scores\?\['Score'\]:\[\]\)/);
+ assert.match(watch,/\(scores\?\[num\(scores\.get\(symbol\)\)\]:\[\]\)/);
+});
