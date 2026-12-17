@@ -423,7 +423,7 @@ const cache={get:(k)=>{try{return localStorage.getItem(k)}catch{return null}},pu
 const readMode=()=>{const v=new URLSearchParams(location.search).get('mode');return v==='delivery'||v==='intraday'?v:(cache.get('owner-upstox-mode')==='delivery'?'delivery':'intraday')};
 let mode=readMode(),livePage=0,outcomePage=0,stockLimit=20;
 const isDelivery=()=>mode==='delivery';
-const primary=['dashboard','live','stocks','watchlist'];
+const primary=['dashboard','stocks','watchlist'];
 const navGroups=[['Market',['market','sectors','news']],['Review',['history','performance','reports','backtesting']],['Tools',['calendar','system','settings']]];
 function navLink(key){const a=el('a',sections[key]);a.href='#'+key;a.dataset.key=key;return a}
 for(const key of primary)$('nav').insertBefore(navLink(key),$('moreNav'));
