@@ -35,7 +35,7 @@ class OperationsTests(TestCase):
     def run_scan(self, stamp, quotes, candidates=None, watches=None):
         now = pd.Timestamp("2026-12-14 " + stamp, tz=scanner.IST)
         symbols = [s for s in quotes if s != "NIFTY"]
-        with patch.object(scanner, "fetch_intraday_yahoo", return_value=(quotes, len(symbols))), \
+        with patch.object(scanner, "fetch_intraday_retired_feed", return_value=(quotes, len(symbols))), \
                 patch.object(scanner, "market_bias", return_value="LONG"), \
                 patch.object(scanner, "scan", return_value=("LONG", candidates or [])) as scan, \
                 patch.object(scanner, "watch_candidates", return_value=watches or []):

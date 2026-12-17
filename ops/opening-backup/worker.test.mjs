@@ -1,26 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decide, decideOwner, openingChecks } from "./worker.mjs";
+import { decideOwner, openingChecks } from "./worker.mjs";
 
 const time = Date.parse("2026-12-16T09:12:00+05:30");
 const event = { cron: "42 3 * * MON-FRI", scheduledTime: time };
-const env = { NSE_GITHUB_TOKEN: "not-a-real-token" };
+const env = { SCAN_REPOSITORY_ID: "123456", SCAN_REPOSITORY: "example/daily-scan", SCAN_PREVIOUS_REPOSITORY: "example/legacy-project", NSE_GITHUB_TOKEN: "not-a-real-token" };
 const run = (extra = {}) => ({
   id: 12, head_branch: "professional-upgrade", event: "schedule",
   created_at: "2026-12-16T03:35:00Z", status: "in_progress", ...extra,
 });
 
-function fixtures({ privateRepo = false, runs = [], holidays = {"2026-12-25":"Christmas"}, post = 204,
-  total = runs.length, jobs = [], jobsTotal = jobs.length, repoName = "CM0077/daily-scan", repoId = 1495913792 } = {}) {
+function fixtures({ runs = [], holidays = {"2026-12-25":"Christmas"}, post = 204,
+  total = runs.length, jobs = [], jobsTotal = jobs.length, repoName = "example/daily-scan", repoId = 123456 } = {}) {
   const calls = [];
   return {
     calls,
     async fetcher(url, opts) {
       calls.push([url, opts]);
-      if (url === "https://api.github.com/repositories/1495913792") return Response.json({ id: repoId, full_name: repoName, private: privateRepo });
-      if (url.endsWith("exchange_holidays.json")) {
-        return privateRepo ? new Response(null, { status: 404 }) : Response.json(holidays);
-      }
+      if (url === "https://api.github.com/repositories/123456") return Response.json({ id: repoId, full_name: repoName });
+      if (url.endsWith("/contents/exchange_holidays.json?ref=professional-upgrade")) return Response.json(holidays);
       if (url.includes("/jobs?")) return Response.json({total_count:jobsTotal, jobs});
       if (url.includes("/runs?")) return Response.json({total_count:total, workflow_runs:runs});
       if (url.endsWith("/dispatches")) return post === 200
@@ -29,98 +27,8 @@ function fixtures({ privateRepo = false, runs = [], holidays = {"2026-12-25":"Ch
     }
   };
 }
-const check = (f, when = time, config = env) => decide(event, config, f.fetcher, () => new Date(when));
+const check = (f, when = time, config = env) => decideOwner(event, config, f.fetcher, () => new Date(when));
 const posts = f => f.calls.filter(([, o]) => o.method === "POST");
-
-test("dispatches once with the intended branch if there is no run", async () => {
-  const f = fixtures({ post: 200 });
-  assert.deepEqual(await check(f), { result: "backup_dispatched", day: "2026-12-16", run_id: 42 });
-  const [[url, options]] = posts(f);
-  assert.match(url, /CM0077\/daily-scan\/actions\/workflows\/screener\.yml\/dispatches$/);
-  assert.deepEqual(JSON.parse(options.body), {ref:"professional-upgrade",inputs:{delivery_only:false}});
-  assert.equal(f.calls[0][1].headers.Authorization, "Bearer not-a-real-token");
-  assert.match(f.calls[1][0], /CM0077\/daily-scan\/.*exchange_holidays\.json$/);
-  assert.equal(f.calls[1][1].headers, undefined);
-});
-test("private opening checks need no public calendar or extra token scope", async () => {
-  for (const [day, expected] of [
-    ["2026-12-17", "backup_dispatched"],
-    ["2026-12-25", "market_holiday"],
-    ["2099-01-05", "unverified_calendar"],
-  ]) {
-    const scheduledTime = Date.parse(day + "T09:12:00+05:30");
-    const f = fixtures({ privateRepo: true });
-    const results = await openingChecks({ ...event, scheduledTime }, env, f.fetcher,
-      () => new Date(scheduledTime));
-    assert.deepEqual(results.map(r => r.result), [expected, expected]);
-    assert.equal(posts(f).length, expected === "backup_dispatched" ? 2 : 0);
-    for (const [url] of f.calls) {
-      assert.equal(new URL(url).origin, "https://api.github.com");
-      assert.ok(url.endsWith("/repositories/1495913792") || url.includes("/actions/workflows/"));
-    }
-  }
-});
-
-test("private opening checks still suppress overlapping scans", async () => {
-  const f = fixtures({ privateRepo: true, runs: [run({ display_title: "Upstox owner scanner (intraday)" })] });
-  const results = await openingChecks(event, env, f.fetcher, () => new Date(time));
-  assert.deepEqual(results.map(r => r.result), ["run_already_active", "run_already_active"]);
-  assert.equal(posts(f).length, 0);
-});
-
-test("does not start a second workflow while scheduled or manual run is active", async () => {
-  for (const event of ["schedule", "workflow_dispatch"]) {
-    const f = fixtures({ runs:[run({event,status:"queued"})] });
-    assert.equal((await check(f)).result, "run_already_active");
-    assert.equal(posts(f).length, 0);
-  }
-});
-test("ignores Delivery-only pushes and unsuccessful attempts", async () => {
-  const f = fixtures({ runs:[run({event:"push"}),run({status:"completed",conclusion:"failure"})] });
-  assert.equal((await check(f)).result,"backup_dispatched");
-  assert.equal(posts(f).length,1);
-});
-test("completed successful opening suppresses backup, but a completed Delivery-only manual run does not", async () => {
-  for (const hit of [true,false]) {
-    const f=fixtures({runs:[run({event:"workflow_dispatch", status:"completed",conclusion:"success"})], jobs:[{name:"screener",conclusion:hit?"success":"skipped"}]});
-    assert.equal((await check(f)).result,hit?"opening_scan_already_ran":"backup_dispatched");
-  }
-});
-test("fails closed on holiday, unknown calendar year and incomplete run list", async () => {
-  for (const [holidays,status] of [[{"2026-12-16":"Fixture holiday"},"market_holiday"],[{},"unverified_calendar"]]) {
-    const f=fixtures({holidays});
-    assert.equal((await check(f)).result,status);
-    assert.equal(posts(f).length,0);
-  }
-  const f=fixtures({total:51});
-  await assert.rejects(()=>check(f),/complete run list/);
-  assert.equal(posts(f).length,0);
-});
-test("late or stale triggers make no calls", async () => {
-  for (const delay of [8, 24*60]) {
-    const f=fixtures();
-    assert.equal((await check(f,time+delay*60000)).result,"outside_opening_window");
-    assert.equal(f.calls.length,0);
-  }
-});
-test("missing secret does not dispatch, and ambiguous POST failure is never retried", async () => {
-  const a=fixtures();
-  await assert.rejects(()=>check(a,time,{}),/Missing NSE_GITHUB_TOKEN/);
-  assert.equal(posts(a).length,0);
-  const b=fixtures({post:503});
-  await assert.rejects(()=>check(b),/Dispatch workflow returned HTTP 503/);
-  assert.equal(posts(b).length,1);
-});
-
-test("resolves the pre-rename name but never dispatches to a different repository", async () => {
-  const old = fixtures({repoName:"CM0077/nse-screener"});
-  assert.equal((await check(old)).result,"backup_dispatched");
-  assert.match(posts(old)[0][0], /CM0077\/nse-screener\//);
-  for (const f of [fixtures({repoName:"other/daily-scan"}),fixtures({repoId:1})]) {
-    await assert.rejects(()=>check(f),/Unexpected scanner repository identity/);
-    assert.equal(f.calls.length,1);
-  }
-});
 
 const ownerTime = time;
 const ownerEvent = event;
@@ -139,7 +47,7 @@ test("owner opening fallback targets only Upstox Intraday with watch input", asy
   const [[url, opts]]=posts(f);
   assert.match(url,/\/actions\/workflows\/upstox-owner\.yml\/dispatches$/);
   assert.deepEqual(JSON.parse(opts.body),{ref:"professional-upgrade",inputs:{mode:"intraday",opening_backup:true}});
-  assert.equal(f.calls.some(([url])=>url.includes("/workflows/screener.yml")),false);
+  assert.equal(f.calls.some(([url])=>url.includes("/workflows/scheduled-run.yml")),false);
 });
 
 test("active owner primary or opening backup suppresses another dispatch", async () => {
@@ -194,7 +102,7 @@ test("owner fallback never calls out for early, late, mismatched, or weekend cro
 test("an owner request that runs past 09:20 stops before lookup or dispatch",async()=>{
   const f=fixtures();
   const fetcher=async (url,opts)=>{
-    if(url.endsWith("exchange_holidays.json")) late=true;
+    if(url.endsWith("/contents/exchange_holidays.json?ref=professional-upgrade")) late=true;
     return f.fetcher(url,opts);
   };
   let late=false;
@@ -213,51 +121,6 @@ test("owner holiday and ambiguous POST do not retry",async()=>{
  assert.equal(posts(f).length,1);
 });
 
-test("one 09:12 trigger checks both workflows in parallel and applies both independent decisions",async()=>{
- const f=fixtures();
- const requested=[];
- let release;
- const gate=new Promise(resolve=>{release=resolve});
- const fetcher=async(url,opts)=>{
-   if(url.includes("/runs?")){
-     requested.push(url);
-     if(requested.length===2)release();
-     await gate;
-   }
-   return f.fetcher(url,opts);
- };
- const result=await openingChecks(event,env,fetcher,()=>new Date(time));
- assert.deepEqual(result.map(({scanner,result})=>[scanner,result]),[["yahoo","backup_dispatched"],["upstox","backup_dispatched"]]);
- assert.equal(posts(f).length,2);
- assert.match(requested[0],/screener\.yml/);
- assert.match(requested[1],/upstox-owner\.yml/);
-});
-
-test("either workflow lookup failure or partial list leaves the other independent",async()=>{
- for(const broken of ["yahoo","upstox"]){
-   const f=fixtures();
-   const bad=broken==="yahoo"?"screener.yml":"upstox-owner.yml";
-   const good=broken==="yahoo"?"upstox-owner.yml":"screener.yml";
-   const fetcher=(url,opts)=>{
-     if(url.includes("/workflows/"+bad+"/runs?"))
-       return broken==="yahoo"?Response.json({total_count:51,workflow_runs:[]}):new Response(null,{status:503});
-     return f.fetcher(url,opts);
-   };
-   const result=await openingChecks(event,env,fetcher,()=>new Date(time));
-   assert.equal(result.find(x=>x.scanner===broken).result,"check_failed");
-   assert.equal(result.find(x=>x.scanner!==broken).result,"backup_dispatched");
-   assert.equal(posts(f).length,1);
-   assert(posts(f)[0][0].includes("/workflows/"+good+"/dispatches"));
- }
-});
-
-test("retired 09:17 trigger is ignored on both paths even if still installed in the dashboard",async()=>{
- const f=fixtures();
- const result=await openingChecks({cron:"47 3 * * MON-FRI",scheduledTime:time+5*60000},env,f.fetcher,()=>new Date(time+5*60000));
- assert.deepEqual(result.map(x=>x.result),["unexpected_trigger","unexpected_trigger"]);
- assert.equal(f.calls.length,0);
-});
-
 import worker from "./worker.mjs";
 test("after-close backups dispatch only dated owner checks, never shared workflows", async () => {
   const RealDate=Date, prev=globalThis.fetch;
@@ -270,9 +133,15 @@ test("after-close backups dispatch only dated owner checks, never shared workflo
       await worker.scheduled({cron:"12,48 10 * * MON-FRI",scheduledTime:start},env);
       assert.equal(f.calls.length,mode?1:0);
       if (mode) {
-        assert.equal(f.calls[0][0],"https://api.github.com/repos/CM0077/daily-scan/actions/workflows/upstox-owner.yml/dispatches");
+        assert.equal(f.calls[0][0],"https://api.github.com/repos/example/daily-scan/actions/workflows/upstox-owner.yml/dispatches");
         assert.deepEqual(JSON.parse(f.calls[0][1].body).inputs,{mode,report_backup:"2026-12-16"});
       }
     }
   } finally { globalThis.Date=RealDate;globalThis.fetch=prev; }
+});
+
+test("a missing scanner target cannot issue a request", async () => {
+  const f=fixtures();
+  await assert.rejects(()=>check(f,time,{NSE_GITHUB_TOKEN:"synthetic",SCAN_REPOSITORY_ID:-1}),/repository is not configured/);
+  assert.equal(f.calls.length,0);
 });
