@@ -2,7 +2,17 @@
 
 The GitHub workflow runs offline checks only. Keep private schedules in a trusted installation. The four files under `ops/workflow-templates` are examples for the production runner. Use one active set of jobs. Enable the news mirror only when an editorial branch exists. Supply the HTTPS site origin through `DAILY_SCAN_PRIVATE_ORIGIN` and a separate publishing secret through `DAILY_SCAN_PUBLISH_TOKEN`. The deployment uses the built-in owner workflow and a private reporting store. Never log response bodies or upload runtime artifacts.
 
-## Worker
+## Existing production deployment
+
+The production Pages project is a proxy. Its `BACKEND` service binding points to the `daily-scan-private-portal` Worker. The portal Worker serves the private KV dashboard template and applies production-specific UI changes. The repository HTML and the Pages Direct Upload bundle below are not the current production artifact.
+
+For maintenance, verify the target and active Worker revision in Cloudflare, preserve the Pages proxy and its bindings, and reconcile the patch with the actual active source before deploying. Keep the previous Worker version available for rollback. Verify the signed-in dashboard, both strategy views, and a real PDF preview after the release. Do not change access, data bindings, or schedules as part of a dashboard-only fix.
+
+## Standalone installation only
+
+The following steps are for a new standalone installation, not an update to the existing production Pages project.
+
+### Worker
 
 1. Bind private KV as `PRIVATE` and D1 as `ACCESS_DB`. Set `SITE_ORIGIN` to the exact HTTPS origin without a trailing slash and `ENABLE_ACCESS` to `yes`. Set independent 32-byte base64url secrets for `ACCESS_SESSION_SECRET` and `PUBLISH_TOKEN`. The latter matches the runner publishing secret. Configure `UPSTOX_ANALYTICS_TOKEN` only on the server.
 2. Apply `share-key/schema.sql` to D1. Run `python share-key/provision.py USERNAME` in a private terminal. Save the password in a password manager and apply only the printed SQL in D1. Repeating this process replaces the only account and invalidates all its sessions. Disable any prior accounts when migrating.
