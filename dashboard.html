@@ -1317,23 +1317,6 @@ function ownerMetrics(values){
   ['Futures basis',pos(spot)&&pos(future)?pct(100*(future/spot-1)):'—'],
   ['Put / call OI',put>=0&&pos(call)?num(put/call,2):'—']];
 }
-function ownerInputs(){
- if($('ownerInputs'))return;
- const block=el('details');block.id='ownerInputs';
- block.append(el('summary','Optional inputs · fundamentals, market depth and derivatives'),
-  empty('These fields use your figures for one company and timestamp. Use the same reporting period, price units, expiry and depth levels. Values stay in this tab and never change a signal.'));
- const form=el('form'),grid=el('div',null,'grid'),out=el('div',null,'grid');
- const fields=['Share price','Trailing EPS','Book value / share','Net income','Revenue','Bid quantity','Ask quantity','Spot price','Futures price','Put open interest','Call open interest'].map((name,i)=>{
-  const label=el('label',name),input=el('input');input.type='number';input.step='any';input.autocomplete='off';input.style.width='100%';
-  if(![1,2,3].includes(i))input.min='0';
-  label.append(input);grid.append(label);return input;
- });
- function update(){out.replaceChildren(...ownerMetrics(fields.map(f=>f.valueAsNumber)).map(([k,v])=>tile(k,v)))}
- form.onsubmit=e=>e.preventDefault();form.oninput=update;
- const clear=el('button','Clear figures');clear.type='button';clear.onclick=()=>{form.reset();update()};
- form.append(grid,out,clear);block.append(form,empty('Depth shows resting quantities, not executed order flow. No live order book, financial statement or derivatives feed is connected.'));
- $('stocks').append(block);update();
-}
 function ownerQuoteContext(s){
  if(!s.candle_end||s.status==='WAIT')return {};
  const br=obj(s.breadth),counts=[br.up??br.advances??br.advance,br.down??br.declines??br.decline,br.flat??br.unchanged];
@@ -1362,7 +1345,6 @@ function ownerEnvironment(c){
    const box=el('div');box.id=id;$(parent).append(box);
   }
  }
- ownerInputs();
  const stamped=s.candle_end?timestr(s.candle_end):'No completed scan';
  const caption=stamped+(c.ready?'':' · Historical or incomplete');
  const sectors=el('div',null,'scroll');
