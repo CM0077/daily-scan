@@ -1,4 +1,4 @@
-"""A staging-only Yahoo Delivery data validation via manual Screener tests."""
+"""A staging-only Retired feed Delivery data validation via manual Screener tests."""
 import json
 import os
 from pathlib import Path
