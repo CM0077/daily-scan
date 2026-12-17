@@ -264,6 +264,11 @@ def compact(payload):
         return len(json.dumps(payload,separators=(',',':'),allow_nan=False).encode())
     if size()<=1450000:
         return
+    # New charts are optional; they must never displace older outputs.
+    payload.pop('chart_1d', None)
+    payload.pop('chart_1y', None)
+    if size()<=1450000:
+        return
     payload['research_trimmed']=True
     payload.pop('charts',None)
     if size()>1450000:
