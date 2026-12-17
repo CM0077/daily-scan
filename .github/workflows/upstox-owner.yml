@@ -49,10 +49,7 @@ jobs:
           REQUESTED_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
         run: |
           hhmm="$(TZ=Asia/Kolkata date +%H%M)"
-          if [[ "$REQUESTED_MODE" == delivery && "$(TZ=Asia/Kolkata date +%F)" == 2026-12-18 ]]; then
-            echo "::notice::Delivery is intentionally paused for 18 December 2026 IST."
-            echo "allowed=false" >> "$GITHUB_OUTPUT"
-          elif [[ "$REQUESTED_MODE" != close ]] && (( 10#$hhmm >= 1700 )); then
+          if [[ "$REQUESTED_MODE" != close ]] && (( 10#$hhmm >= 1700 )); then
             echo "::notice::No new stock scans at or after 17:00 IST."
             echo "allowed=false" >> "$GITHUB_OUTPUT"
           else
