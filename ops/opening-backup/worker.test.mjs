@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decideOwner, openingChecks } from "./worker.mjs";
+import { decideOwner, openingChecks, decideReportBackup } from "./worker.mjs";
 
 const time = Date.parse("2026-12-16T09:12:00+05:30");
 const event = { cron: "42 3 * * MON-FRI", scheduledTime: time };
@@ -131,10 +131,12 @@ test("after-close backups dispatch only dated owner checks, never shared workflo
       const f=fixtures();
       globalThis.fetch=f.fetcher;
       await worker.scheduled({cron:"12,48 10 * * MON-FRI",scheduledTime:start},env);
-      assert.equal(f.calls.length,mode?1:0);
+      assert.equal(f.calls.length,mode?3:0);
+      const submitted=posts(f);
+      assert.equal(submitted.length,mode?1:0);
       if (mode) {
-        assert.equal(f.calls[0][0],"https://api.github.com/repos/example/daily-scan/actions/workflows/upstox-owner.yml/dispatches");
-        assert.deepEqual(JSON.parse(f.calls[0][1].body).inputs,{mode,report_backup:"2026-12-16"});
+        assert.equal(submitted[0][0],"https://api.github.com/repos/example/daily-scan/actions/workflows/upstox-owner.yml/dispatches");
+        assert.deepEqual(JSON.parse(submitted[0][1].body).inputs,{mode,report_backup:"2026-12-16"});
       }
     }
   } finally { globalThis.Date=RealDate;globalThis.fetch=prev; }
@@ -154,4 +156,39 @@ test("private calendar permissions fall back to bundled verified year, never an 
  const f2=fixtures();
  const checkFuture=await decideOwner({...event,scheduledTime:future},env,(url,opts)=>url.includes('/contents/calendar_dates.json?')?new Response(null,{status:403}):f2.fetcher(url,opts),()=>new Date(future));
  assert.equal(checkFuture.result,'unverified_calendar'); assert.equal(posts(f2).length,0);
+});
+
+const reportAt = Date.parse("2026-12-17T15:42:00+05:30");
+const reportEvent = at => ({cron:"12,48 10 * * MON-FRI",scheduledTime:at});
+const reportCheck = (f,at=reportAt) => decideReportBackup(reportEvent(at),env,f.fetcher,()=>new Date(at));
+
+test("dated close and delivery report fallback retain their existing dispatches",async()=>{
+  for(const [mode,at] of [["close",reportAt],["delivery",reportAt+36*60000]]){
+    const f=fixtures();
+    assert.deepEqual(await reportCheck(f,at),{result:"report_check_submitted",mode,day:"2026-12-17"});
+    assert.equal(posts(f).length,1);
+    assert.deepEqual(JSON.parse(posts(f)[0][1].body),{ref:"professional-upgrade",inputs:{mode,report_backup:"2026-12-17"}});
+  }
+});
+test("report backup never dispatches on NSE holidays or unknown calendar years",async()=>{
+  const christmas=Date.parse("2026-12-25T15:42:00+05:30");
+  const f=fixtures();
+  assert.deepEqual(await reportCheck(f,christmas),{result:"market_holiday",day:"2026-12-25"});
+  assert.equal(posts(f).length,0);
+  const deny=fixtures();
+  const fetcher=(u,o)=>u.includes("/contents/")?new Response(null,{status:403}):deny.fetcher(u,o);
+  assert.equal((await decideReportBackup(reportEvent(christmas),env,fetcher,()=>new Date(christmas))).result,"market_holiday");
+  assert.equal(posts(deny).length,0);
+  const wrongYear=fixtures({holidays:{"2025-12-25":"Christmas"}});
+  assert.equal((await reportCheck(wrongYear)).result,"unverified_calendar");
+  assert.equal(posts(wrongYear).length,0);
+});
+test("report backup refuses mismatched repo ID and a calendar call past its deadline",async()=>{
+  const wrong=fixtures({repoId:123457});
+  await assert.rejects(()=>reportCheck(wrong),/Unexpected scanner repository identity/);
+  assert.equal(posts(wrong).length,0);
+  const late=fixtures();let now=reportAt;
+  const fetcher=(u,o)=>{if(u.includes("/contents/"))now+=11*60000;return late.fetcher(u,o);};
+  assert.equal((await decideReportBackup(reportEvent(reportAt),env,fetcher,()=>new Date(now))).result,"outside_report_window");
+  assert.equal(posts(late).length,0);
 });

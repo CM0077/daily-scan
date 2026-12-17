@@ -38,6 +38,29 @@ async function request(fetcher, url, label, init = {}) {
   return res;
 }
 
+async function verifiedRoute(day, env, fetcher, inWindow) {
+  if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
+  const {id, names} = target(env);
+  const headers = { "User-Agent": "workspace-backup/1.0", Accept: "application/vnd.github+json", Authorization: "Bearer " + env.NSE_GITHUB_TOKEN };
+  const options = { headers, cache: "no-store" };
+  const repo = await (await request(fetcher, "https://api.github.com/repositories/" + id, "Resolve scanner repository", options)).json();
+  if (repo.id !== id || !names.has(repo.full_name)) throw new Error("Unexpected scanner repository identity");
+  if (!inWindow()) return { result: "outside_window", day };
+  const root = "https://api.github.com/repos/" + repo.full_name;
+  let holidays;
+  // The scoped dispatcher can lack Contents read; retain an approved calendar for that case.
+  try {
+    holidays = await (await request(fetcher, root + "/contents/calendar_dates.json?ref=" + REF, "NSE calendar", { headers: {...headers, Accept:"application/vnd.github.raw+json"}, cache: "no-store" })).json();
+  } catch (error) {
+    if (!["NSE calendar returned HTTP 403","NSE calendar returned HTTP 404"].includes(error?.message)) throw error;
+    holidays = verifiedCalendar;
+  }
+  if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
+      !Object.keys(holidays).some(k => k.startsWith(day.slice(0, 4) + "-"))) return { result: "unverified_calendar", day };
+  if (Object.hasOwn(holidays, day)) return { result: "market_holiday", day };
+  return { API: root + "/actions", headers, options };
+}
+
 export async function decideOwner(event, env, fetcher = fetch, clock = () => new Date()) {
   const cron = event.cron?.trim().toUpperCase();
   if (![CRON, "42 3 * * 2-6"].includes(cron)) return { result: "unexpected_trigger" };
@@ -51,28 +74,11 @@ export async function decideOwner(event, env, fetcher = fetch, clock = () => new
   if (scheduled.week === 0 || scheduled.week === 6 || (scheduled.minute !== 552) || !goodWindow()) return { result: "outside_opening_window", day: current.day };
 
   const day = scheduled.day;
-  if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
-  const {id: REPO_ID, names: REPO_NAMES} = target(env);
-  const headers = { "User-Agent": "workspace-backup/1.0", Accept: "application/vnd.github+json", Authorization: "Bearer " + env.NSE_GITHUB_TOKEN };
-  const repo = await (await request(fetcher, "https://api.github.com/repositories/" + REPO_ID, "Resolve scanner repository", { headers, cache: "no-store" })).json();
-  if (repo.id !== REPO_ID || !REPO_NAMES.has(repo.full_name)) throw new Error("Unexpected scanner repository identity");
-  const API = "https://api.github.com/repos/" + repo.full_name + "/actions";
-  const HOLIDAYS = "https://api.github.com/repos/" + repo.full_name + "/contents/calendar_dates.json?ref=" + REF;
-  if (!goodWindow()) return { result: "outside_opening_window", day };
-  let holidays;
-  // The scoped dispatcher can lack Contents read; retain an approved calendar for that case.
-  try {
-    holidays = await (await request(fetcher, HOLIDAYS, "NSE calendar", { headers: {...headers, Accept:"application/vnd.github.raw+json"}, cache: "no-store" })).json();
-  } catch (error) {
-    if (!["NSE calendar returned HTTP 403","NSE calendar returned HTTP 404"].includes(error?.message)) throw error;
-    holidays = verifiedCalendar;
-  }
-  if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
-      !Object.keys(holidays).some(k => k.startsWith(day.slice(0, 4) + "-"))) return { result: "unverified_calendar", day };
-  if (Object.hasOwn(holidays, day)) return { result: "market_holiday", day };
+  const gate = await verifiedRoute(day, env, fetcher, goodWindow);
+  if (gate.result) return gate.result === "outside_window" ? { result: "outside_opening_window", day } : gate;
+  const { API, headers, options } = gate;
   const since = new Date(day + "T08:45:00+05:30").toISOString();
   const query = new URLSearchParams({ branch: REF, created: ">=" + since, per_page: "50" });
-  const options = { headers, cache: "no-store" };
   if (!goodWindow()) return { result: "outside_opening_window", day };
   const listing = await (await request(fetcher, API + workflow + "/runs?" + query, "List workflow runs", options)).json();
   if (!Array.isArray(listing.workflow_runs) || !Number.isInteger(listing.total_count) ||
@@ -130,24 +136,34 @@ export async function openingChecks(event, env, fetcher = fetch, clock = () => n
   });
 }
 
+export async function decideReportBackup(event, env, fetcher = fetch, clock = () => new Date()) {
+  const cron = event.cron?.trim().toUpperCase();
+  if (!["12,48 10 * * MON-FRI", "12,48 10 * * 2-6"].includes(cron)) return { result: "unexpected_trigger" };
+  const at = session(new Date(event.scheduledTime));
+  const mode = at.minute === 942 ? "close" : "delivery";
+  const inWindow = () => {
+    const now = session(clock());
+    return at.day === now.day && at.week !== 0 && at.week !== 6 &&
+      [942,978].includes(at.minute) && now.minute >= at.minute && now.minute <= at.minute + 10;
+  };
+  if (!inWindow()) return { result: "outside_report_window", day: at.day };
+  const gate = await verifiedRoute(at.day, env, fetcher, inWindow);
+  if (gate.result === "outside_window" || !inWindow()) return { result: "outside_report_window", day: at.day };
+  if (gate.result) return gate;
+  // This dispatch is only a request. The Workflow rechecks the dated receipt before scanning.
+  await request(fetcher, gate.API + UPSTOX_WORKFLOW + "/dispatches", "Dispatch workflow", {
+    method: "POST",
+    headers: { ...gate.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ ref: REF, inputs: { mode, report_backup: at.day } }),
+  });
+  return { result: "report_check_submitted", mode, day: at.day };
+}
+
 export default {
   async scheduled(event, env) {
-    const cron = event.cron?.trim().toUpperCase();
-    if (["12,48 10 * * MON-FRI", "12,48 10 * * 2-6"].includes(cron)) {
-      const at = session(new Date(event.scheduledTime));
-      const now = session(new Date());
-      if (at.day !== now.day || at.week === 0 || at.week === 6 ||
-          ![942,978].includes(at.minute) || now.minute < at.minute || now.minute > at.minute + 10) return;
-      const mode = at.minute === 942 ? "close" : "delivery";
-      if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing owner backup credential");
-      const url = "https://api.github.com/repos/" + target(env).name + "/actions/workflows/upstox-owner.yml/dispatches";
-      await request(fetch, url, "Dispatch workflow", {
-        method: "POST",
-        headers: { "User-Agent": "upstox-report-backup", "Content-Type": "application/json",
-          Authorization: "Bearer " + env.NSE_GITHUB_TOKEN },
-        body: JSON.stringify({ ref: REF, inputs: { mode, report_backup: at.day } })
-      });
-      console.log("Owner report check submitted", mode);
+    const report = await decideReportBackup(event, env);
+    if (report.result !== "unexpected_trigger") {
+      console.log(JSON.stringify(report));
       return;
     }
     for (const result of await openingChecks(event, env)) {
