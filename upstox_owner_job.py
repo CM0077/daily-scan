@@ -45,7 +45,7 @@ class OwnerJob:
                 if status!=expect:
                     label="portal authorization" if buf==b"Forbidden." else "remote response"
                     if status==429:
-                        raise FeedError("Upstox rate limit reached; no Yahoo fallback.")
+                        raise FeedError("Upstox rate limit reached; no Retired feed fallback.")
                     if status==401:
                         raise FeedError(f"Feed bridge or Upstox rejected the token on {path} (HTTP 401).")
                     if status==403:

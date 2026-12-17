@@ -4,7 +4,7 @@
     python report.py                 # today's report -> reports/signals_report_YYYY-MM-DD.pdf
     python report.py --date 2026-12-14
 
-PDF checkpoints use the exact completed five-minute candles from Yahoo data.
+PDF checkpoints use the exact completed five-minute candles from Retired feed data.
 Research only. No orders are placed.
 """
 from __future__ import annotations
@@ -38,9 +38,9 @@ def fetch_5m(symbols: list[str], day) -> dict[str, pd.DataFrame]:
         data = {}
         for i in range(0, len(symbols), 40):
             try:
-                data.update(scr.download_yahoo_batch(symbols[i:i + 40], interval="5m", period="1mo"))
+                data.update(scr.download_retired_feed_batch(symbols[i:i + 40], interval="5m", period="1mo"))
             except Exception as exc:
-                print(f"Yahoo batch failed: {str(exc)[:150]}")
+                print(f"Retired feed batch failed: {str(exc)[:150]}")
         if day != today:
             break
         now = pd.Timestamp.now(tz=scr.IST)
@@ -277,7 +277,7 @@ def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> 
     ]))
     story += [table, Spacer(1,4*mm), Paragraph(
         "Peak uses full five-minute candles after the signal through 3:30 PM. "
-        "Score is the screener’s ranking at signal time, not a percentage. A dash means unavailable. The 3:30 PM Yahoo reference is not the official NSE auction close.",
+        "Score is the screener’s ranking at signal time, not a percentage. A dash means unavailable. The 3:30 PM Retired feed reference is not the official NSE auction close.",
         foot)]
     doc.build(story)
 

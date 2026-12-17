@@ -39,7 +39,7 @@ r=await app.fetch(new Request(origin+'/owner?data=upstox-scan&mode=delivery',{he
 stored.set('index.html',`<title>NSE PRO SCREENER</title><h1>NSE PRO SCREENER</h1>
 ?mode= const endpoints=['snapshot.json']; fetch('delivery-directory.json'
  const base=location.origin+'/reports/';
-'Latest Yahoo candle' 'Shared NSE index feed · ' 'nse-
+'Latest Retired feed candle' 'Shared NSE index feed · ' 'nse-
 (lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.')
   const last=sessionOf(obj(currentModel().snapshot));`);
 r=await app.fetch(new Request(origin+'/owner?data=upstox-scan&mode=delivery',{headers:{Cookie:await cookie('owner')}}),env);assert.equal(r.status,200);assert.match(await r.text(),/Upstox · Owner only/);
