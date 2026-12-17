@@ -93,7 +93,7 @@ class TestPrivateOwnerNotices(unittest.TestCase):
     def test_no_alerts_for_late_replay_or_ineligible_and_retry_is_possible(self, post):
         n = OwnerNotices(self.telegram, clock=self.clock)
         for x in (
-            {"data_source": "Yahoo"}, {"replay": True}, {"scoped": True}, {"status": "WAIT"},
+            {"data_source": "Retired feed"}, {"replay": True}, {"scoped": True}, {"status": "WAIT"},
             {"time_ist": "2026-12-16T09:05:00+05:30"}, {"time_ist": "2026-12-16T09:23:00"},
             {"time_ist": "2026-12-16T09:28:00+05:30"}, {"candle_end": None},
         ):

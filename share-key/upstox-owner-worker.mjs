@@ -489,7 +489,7 @@ async function ownerUpstoxScanPage(req,env,u){
  '<main><h1>Upstox '+(mode==='intraday'?'Intraday':'Delivery')+'</h1><b>'+esc(status)+'</b><p>'+esc(reason)+'</p><p>'+checked+'</p>'+
  (rows?'<div class="scroll"><table><tr><th>Symbol</th><th>Score</th><th>Entry</th><th>Stop</th><th>T1</th><th>T2</th></tr>'+rows+'</table></div>':'')+
  (lookup?'<details><summary>Delivery coverage and scores</summary><div class="scroll"><table><tr><th>Symbol</th><th>Name</th><th>State</th><th>Score</th></tr>'+lookup+'</table></div></details>':'')+
- '<p>Owner only. Research signals, no orders. No Yahoo fallback.</p></main></html>',200,'text/html; charset=utf-8',sec);
+ '<p>Owner only. Research signals, no orders. No Retired feed fallback.</p></main></html>',200,'text/html; charset=utf-8',sec);
 }
 
 
@@ -508,7 +508,7 @@ function ownerDashboardTemplate(html) {
  change("const endpoints=['snapshot.json'];","const endpoints=['/owner?data=upstox-data'];");
  change("fetch('delivery-directory.json'","fetch('/owner?data=upstox-directory'");
  change(" const base=location.origin+'/reports/';"," const base=location.origin+'/owner?data=upstox-report&name=';");
- change("'Latest Yahoo candle'","'Latest Upstox candle'");
+ change("'Latest Retired feed candle'","'Latest Upstox candle'");
  change("'Shared NSE index feed · '","'Upstox NSE index feed · '");
  change("'nse-","'owner-upstox-");
  change("(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.')",
