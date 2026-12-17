@@ -1,0 +1,69 @@
+"""Synthetic owner-state fixtures. No feed, archive or RPC calls."""
+from datetime import date
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import Mock, patch
+
+import learning_report as lr
+import provider_quality as quality
+
+
+DAY = date(2026, 1, 5)
+PAPER = dict(version="owner-v1", state="closed", first="stop",
+             opened="2026-01-05T09:25:00+05:30", ended="2026-01-05T09:30:00+05:30",
+             fill=100., exit=98., fees=.198, net=-2.198, pct=-2.198)
+ROW = dict(session=DAY.isoformat(), sym="TEST", time="09:21:00", score=80,
+           result="Target 1 hit", entry=100, stop=98, t1=102, paper=PAPER)
+
+
+def intraday(*rows):
+    return {"outcome_sessions": {DAY.isoformat(): list(rows)}}
+
+
+class OwnerLearningTests(unittest.TestCase):
+    def test_owner_reports_never_turn_unfilled_hits_into_wins(self):
+        root = Path(__file__).resolve().parents[1]
+        for folder in (root, root / "ops/research-engine"):
+            learning = runpy.run_path(str(folder / "provider_owner_research.py"))["learning"]
+            job = Mock()
+            job.state.side_effect = [intraday(dict(ROW, paper=dict(PAPER, state="no fill"))), {}]
+            with patch.object(lr, "external_context", return_value=None), \
+                    patch.object(lr, "evaluate", wraps=lr.evaluate) as evaluate:
+                result = learning(job, DAY)
+                self.assertEqual(evaluate.call_args_list[0].args[:2], ([], 1))
+                self.assertEqual(result["evidence"]["intraday"], "Collecting evidence")
+
+    def test_settled_exit_overrides_price_hit_without_double_charging(self):
+        rows, total = lr.owner_history(intraday(ROW), "intraday", DAY)
+        self.assertEqual((len(rows), total), (1, 1))
+        pairs = [(rows[0], True)]
+        base = lr.summarize(pairs, lr.BASE_COST)
+        self.assertEqual(base["hit"], 0)
+        self.assertAlmostEqual(base["trade_bp"], -219.8)
+        self.assertAlmostEqual(lr.summarize(pairs, lr.STRESS_COST)["trade_bp"],
+                               quality.stress(PAPER) * 100)
+        self.assertEqual(lr.summarize([(rows[0], False)], lr.BASE_COST)["day_bp"], 0)
+
+    def test_duplicate_or_unverifiable_exits_stay_out(self):
+        self.assertEqual(lr.owner_history(intraday(ROW, dict(ROW, sym=" test ")), "intraday", DAY), ([], 2))
+        for changes in (dict(state="pending"), dict(state="ambiguous"), dict(version="other"),
+                        dict(ended=None), dict(ended="2026-01-05T09:20:00+05:30"),
+                        dict(opened="2026-01-05T09:25:00"), dict(ended="2026-01-06T09:30:00+05:30"),
+                        dict(pct=float("nan")), dict(fees=None), dict(fill=0)):
+            row = dict(ROW, paper=dict(PAPER, **changes))
+            self.assertEqual(lr.owner_history(intraday(row), "intraday", DAY), ([], 1))
+        for row in (dict(ROW, provider="Yahoo"), dict(ROW, time=None), dict(ROW, time="09:26:00")):
+            self.assertEqual(lr.owner_history(intraday(row), "intraday", DAY), ([], 1))
+
+    def test_delivery_early_stop_waits_for_full_window(self):
+        stamp = "2026-01-06T00:00:00+05:30"
+        maturity = date(2026, 2, 3)
+        row = dict(ROW, paper=dict(PAPER, opened=stamp, ended=stamp),
+                   price_hit=dict(horizon=20, maturity_session=maturity.isoformat()))
+        state = {"outcomes": [row]}
+        self.assertEqual(lr.owner_history(state, "delivery", date(2026, 2, 2)), ([], 1))
+        rows, total = lr.owner_history(state, "delivery", maturity)
+        self.assertEqual((rows[0].known, total), (maturity, 1))
+        row["paper"] = PAPER
+        self.assertEqual(lr.owner_history(state, "delivery", maturity), ([], 1))

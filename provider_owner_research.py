@@ -28,30 +28,11 @@ def payload_pdf(path, name):
 def learning(job, asof):
     research={}
     for mode in ("intraday","delivery"):
-        s=job.state(mode)
-        rows=[]
-        if mode=="intraday":
-            settled=s.get("outcome_sessions",{})
-            for key,exits in settled.items():
-                day=date.fromisoformat(key)
-                for x in exits:
-                    if x.get("result") in ("Unmeasured","Stop and target touched in same candle; order unknown"):
-                        rows.append(None);continue
-                    note=x.get("result")
-                    name="Open" if note=="No stop or target reached" else note
-                    mark={**x,"result":name,
-                        "status":"neither" if name=="Open" else "resolved","missing_candles":0,
-                        "p330":{"kind":"ok","price":x.get("end_price")}}
-                    rows.append(learner.example(mark,mode,day,x.get("score"),asof))
-        else:
-            scores={(x["session"],x["symbol"]):x.get("score") for x in s.get("dashboard_history",[])}
-            for x in s.get("outcomes",[]):
-                day=date.fromisoformat(x["session"])
-                rows.append(learner.example(x,mode,day,scores.get((x["session"],x.get("sym"))),asof))
-        research[mode]=learner.evaluate([x for x in rows if x is not None],len(rows),asof,30)
+        valid, total = learner.owner_history(job.state(mode), mode, asof)
+        research[mode] = learner.evaluate(valid, total, asof, learner.BASE_COST)
     with TemporaryDirectory() as tmp:
         path=Path(tmp)/"learning.pdf"
-        learner.pdf(path,research,asof,30)
+        learner.pdf(path, research, asof, learner.BASE_COST, owner=True)
         return {"kind":"research","scope":"learning","asof":asof.isoformat(),
                 "private_pdf":payload_pdf(path,"upstox_learning_latest.pdf"),
                 "evidence":{m:v["status"] for m,v in research.items()}}
