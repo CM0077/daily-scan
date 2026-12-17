@@ -1,7 +1,7 @@
 """Replay the unchanged screener using only completed candles at each signal time.
 
 Use a fixed symbol list chosen before the tested session. This is not a historical NSE
-membership reconstruction. Free Yahoo data is limited, may have gaps and is not a trade simulator.
+membership reconstruction. Free Retired feed data is limited, may have gaps and is not a trade simulator.
 """
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def main():
     symbols = list(dict.fromkeys(s.strip().upper() for s in a.symbols.split(",") if s.strip()))
     if not symbols or any(not re.fullmatch(r"[A-Z0-9&-]{1,24}", s) or s == "NIFTY" for s in symbols):
         p.error("Supply valid NSE ticker symbols, excluding the Nifty market index")
-    data, _ = scr.fetch_intraday_yahoo(symbols)
+    data, _ = scr.fetch_intraday_retired_feed(symbols)
     rows, quality = run_session({k: quality_frame(v, for_replay=True) for k, v in data.items()}, symbols, day)
     counts = {"start": day.isoformat(), "end": day.isoformat(), **summarise(rows, int(quality["complete"]))}
     warnings = [f"Universe: {len(symbols)} supplied symbols.",
