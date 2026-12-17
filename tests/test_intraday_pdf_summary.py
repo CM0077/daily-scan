@@ -8,7 +8,7 @@ from reportlab.platypus import Table
 
 import pandas as pd
 
-from nse_live_screener import IST
+from workspace_engine import IST
 from report import build_pdf, build_rows, peak_after_signal
 
 

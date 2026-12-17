@@ -3,8 +3,8 @@ from datetime import time
 import numpy as np
 import pandas as pd
 
-from nse_live_screener import IST, add_indicators, rel_volume, signal_outcome
-from delivery_screener import headline_mentions_company
+from workspace_engine import IST, add_indicators, rel_volume, signal_outcome
+from extended_review import headline_mentions_company
 
 
 class IndicatorAuditTests(unittest.TestCase):

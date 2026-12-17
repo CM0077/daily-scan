@@ -187,8 +187,8 @@ def evaluate(rows, total, asof, cost):
     return {"status":status,"eligible":len(rows),"total":total,"coverage":eligible,**result}
 
 def external_context(histories, asof, cost, loader=None):
-    from market_context_research import context_bundle, study
-    days, events = context_bundle(asof, histories, loader, Path(__file__).resolve().parent/"exchange_holidays.json")
+    from context_review import context_bundle, study
+    days, events = context_bundle(asof, histories, loader, Path(__file__).resolve().parent/"calendar_dates.json")
     result={mode:study(rows,days,events,asof,cost,choose,summarize)
             for mode,(rows,_total) in histories.items()}
     return {"modes":result,"rates":events,"days":len(days)}
@@ -200,7 +200,7 @@ def pdf(path, reports, asof, cost, context=None):
     styles=getSampleStyleSheet()
     styles.add(ParagraphStyle("Note", parent=styles["BodyText"], textColor=HexColor("#35475a"),fontSize=9))
     def p(x,style="BodyText"): return Paragraph(x,styles[style])
-    story=[p("Daily Scan | Learning report","Title"),p(f"Through {asof:%d %b %Y} IST · Research only. Live rules are unchanged.","Note")]
+    story=[p("Project Workspace | Learning report","Title"),p(f"Through {asof:%d %b %Y} IST · Research only. Live rules are unchanged.","Note")]
     def val(x): return "—" if x is None else f"{x:.1f}"
     for name,result in reports.items():
         total=result["rows"]
@@ -259,7 +259,7 @@ def pdf(path, reports, asof, cost, context=None):
        p("The simulation exits at first target, stop, or final marked close. It assumes fills at research levels; gaps, real fills, taxes, capital overlap and position sizing can change results. Skipped signals count as zero in the per-day comparison. This is not a portfolio backtest.","Note"),
        p("This learner compares filters on already logged BUYs. It cannot discover stocks the scanner never logged. The original +2% and +5% price-hit benchmarks are separate and unchanged. Nothing is promoted automatically.","Note")])
     path.parent.mkdir(parents=True,exist_ok=True)
-    SimpleDocTemplate(str(path),title="Daily Scan learning report",author="Daily Scan").build(story)
+    SimpleDocTemplate(str(path),title="Project Workspace learning report",author="Project Workspace").build(story)
 
 def main():
     ap=argparse.ArgumentParser()

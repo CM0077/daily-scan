@@ -65,7 +65,7 @@ class EntryHitRateTests(unittest.TestCase):
         (self.root / "signals_log.csv").write_text(
             f"time_ist,symbol,side,entry\n{a} 09:35,A,BUY,100\n", encoding="utf-8")
         with patch.object(dashboard, "ROOT", self.root):
-            s = dashboard.snapshot()["entry_hit_rate"]
+            s = dashboard.intraday_entry_hit_rate(self.reports, dashboard.signal_rows(self.root / "signals_log.csv"), datetime(2026,12,16,16))
         self.assertEqual((s["hits"], s["measured"], s["sessions"], s["rate"]), (0, 1, 1, 0))
         self.assertEqual(s["latest"]["session"], b)
         self.assertIsNone(s["latest"]["rate"])

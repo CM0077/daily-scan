@@ -1,5 +1,5 @@
 import unittest
-from delivery_screener import nifty100_universe
+from extended_review import nifty100_universe
 
 
 class PublishedUniverseTests(unittest.TestCase):

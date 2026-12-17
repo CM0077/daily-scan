@@ -129,9 +129,9 @@ def build_summary_pdf(path: Path, label: str, summary: dict, rows: list[dict], *
         "Defined as a completed post-signal close back at/below the opening-range high before T1.",
         ("Average move at exactly 15:30: unavailable" if not summary["close_samples"] else
          f"Average move at exactly 15:30: {summary['average_close_change']:+.2f}% "
-         f"({summary['close_samples']} samples). Yahoo end-of-continuous-session reference, not official close."),
+         f"({summary['close_samples']} samples). Upstox end-of-continuous-session reference, not official close."),
         ("Hypothetical candle replay only; universe selection is user-supplied. No fills, costs or real returns." if replay else
-         "Recorded scanner alerts measured against Yahoo candles, not actual executed trades or guaranteed future results."),
+         "Recorded scanner alerts measured against Upstox candles, not actual executed trades or guaranteed future results."),
     ):
         story.extend([Paragraph(escape(line), styles["Normal"]), Spacer(1, 5)])
     story.extend(Paragraph(escape(str(line)), styles["Normal"]) for line in warnings)

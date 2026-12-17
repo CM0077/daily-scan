@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from delivery_screener import delivery_lookup, nse_company_names
+from extended_review import delivery_lookup, nse_company_names
 
 
 class DeliveryLookupTests(unittest.TestCase):

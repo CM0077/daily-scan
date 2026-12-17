@@ -1,12 +1,3 @@
-#!/usr/bin/env python3
-"""End-of-day Intraday BUY snapshot: signal time, initial buy price, post-signal peak and 15:30 reference.
-
-    python report.py                 # today's report -> reports/signals_report_YYYY-MM-DD.pdf
-    python report.py --date 2026-12-14
-
-PDF checkpoints use the exact completed five-minute candles from Yahoo data.
-Research only. No orders are placed.
-"""
 from __future__ import annotations
 
 import argparse
@@ -25,32 +16,9 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-import nse_live_screener as scr
+import workspace_engine as scr
 
 NOON, CLOSE_CHECK, FINAL_CHECK = dtime(12, 0), dtime(15, 15), dtime(15, 30)
-
-
-def fetch_5m(symbols: list[str], day) -> dict[str, pd.DataFrame]:
-    """Download 5-minute candles; for today's report, retry briefly until the 15:25-15:30 closing candle is available."""
-    today = pd.Timestamp.now(tz=scr.IST).date()
-    data: dict[str, pd.DataFrame] = {}
-    for attempt in range(1, 5):
-        data = {}
-        for i in range(0, len(symbols), 40):
-            try:
-                data.update(scr.download_yahoo_batch(symbols[i:i + 40], interval="5m", period="1mo"))
-            except Exception as exc:
-                print(f"Yahoo batch failed: {str(exc)[:150]}")
-        if day != today:
-            break
-        now = pd.Timestamp.now(tz=scr.IST)
-        late = [s for s in symbols if (scr.price_at(data.get(s), day, FINAL_CHECK) is None
-                or scr.price_at(data.get(s), day, FINAL_CHECK)[1] != pd.Timestamp(datetime.combine(day, FINAL_CHECK), tz=scr.IST))]
-        if not late or attempt == 4 or now.time() >= dtime(15, 40) or now.time() < CLOSE_CHECK:
-            break
-        print(f"Attempt {attempt}: 15:30 closing price not yet available for {len(late)} stock(s); waiting 45 s...")
-        time.sleep(45)
-    return data
 
 
 def money(x) -> str:
@@ -161,7 +129,7 @@ def peak_after_signal(df: pd.DataFrame | None, day, sig_time: dtime, available_a
 
 
 def report_company_names(path: Path | None = None) -> dict[str, str]:
-    path = path or Path(__file__).resolve().with_name("nse_equity_universe.csv")
+    path = path or Path(__file__).resolve().with_name("directory_index.csv")
     try:
         with path.open(encoding="utf-8-sig", newline="") as file:
             source = csv.reader(file)
@@ -237,7 +205,7 @@ def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> 
                           textColor=colors.HexColor("#53647a"))
     doc = SimpleDocTemplate(str(out), pagesize=landscape(A4), leftMargin=17*mm, rightMargin=17*mm,
                             topMargin=13*mm, bottomMargin=13*mm,
-                            title=f"Intraday BUY summary - {day}", author="NSE PRO Screener")
+                            title=f"Workspace summary - {day}", author="Project Workspace")
     story = [Paragraph("Intraday BUY Summary", label),
              Paragraph(f"{day:%A, %d %B %Y} · IST", foot), Spacer(1, 5*mm)]
     if not rows:
@@ -277,52 +245,8 @@ def build_pdf(rows: list[dict], day, out: Path, run_status: str = "unknown") -> 
     ]))
     story += [table, Spacer(1,4*mm), Paragraph(
         "Peak uses full five-minute candles after the signal through 3:30 PM. "
-        "Score is the screener’s ranking at signal time, not a percentage. A dash means unavailable. The 3:30 PM Yahoo reference is not the official NSE auction close.",
+        "Score is the screener’s ranking at signal time, not a percentage. A dash means unavailable. The 3:30 PM Upstox reference is not the official NSE auction close.",
         foot)]
     doc.build(story)
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description="Build the end-of-day BUY signal PDF.")
-    ap.add_argument("--date", help="YYYY-MM-DD (default: today, IST)")
-    ap.add_argument("--out", default="reports", help="output folder")
-    args = ap.parse_args()
-    day = (datetime.strptime(args.date, "%Y-%m-%d").date() if args.date
-           else pd.Timestamp.now(tz=scr.IST).date())
-
-    if day > pd.Timestamp.now(tz=scr.IST).date():
-        ap.error("Cannot report a future date")
-    out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        context = json.loads((out_dir / f"signal_context_{day}.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        context = {}
-    if not isinstance(context, dict):
-        context = {}
-    buys = scr.read_buys(day)
-    symbols = sorted(set(buys["symbol"])) if not buys.empty else []
-    print(f"{len(buys)} BUY signal(s) logged on {day}.")
-    data = fetch_5m(symbols, day) if symbols else {}
-    rows = build_rows(buys, data, day, signal_context=context) if symbols else []
-
-    out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"signals_report_{day.isoformat()}.pdf"
-    status = "historical/scan status not recorded"
-    try:
-        h = json.loads(Path("system_status.json").read_text(encoding="utf-8"))
-        if str(h.get("heartbeat_ist", ""))[:10] == day.isoformat():
-            status = h.get("status", status)
-    except (OSError, ValueError, TypeError):
-        pass
-    build_pdf(rows, day, out, run_status=status)
-    outcomes = out_dir / f"outcomes_{day.isoformat()}.json"
-    tmp = outcomes.with_suffix(".tmp")
-    tmp.write_text(json.dumps(rows, default=str, allow_nan=False), encoding="utf-8")
-    tmp.replace(outcomes)
-    print(f"Report saved: {out}")
-
-
-if __name__ == "__main__":
-    main()
