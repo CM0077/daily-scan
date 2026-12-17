@@ -1,6 +1,6 @@
 # NSE PRO Screener
 
-An NSE equity research dashboard with opening-range stock setups, a market overview, signal history, notifications, and PDF reports. It uses free, unofficial Yahoo Finance data; it does not place orders. Use Groww manually.
+An NSE equity research dashboard with opening-range stock setups, a market overview, signal history, notifications, and PDF reports. It uses free, unofficial retired data feed data; it does not place orders. Use Groww manually.
 
 ## Run locally
 
@@ -19,10 +19,10 @@ The dashboard opens at <http://127.0.0.1:8765>. During the regular trading sessi
 
 - **09:05**: Cloud preparation when the schedule is activated. A next-session liquidity shortlist is warmed after the prior session where available.
 - **09:20–09:34**: Early BUY checks on up to 60 liquid stocks; a Nifty 100 liquidity shortlist is used temporarily if the full cache is unavailable. Uses the completed opening candle, Nifty trend, relative volume and the existing momentum/risk filters. It is not a 15-minute opening-range breakout. Missing or delayed bars show WAIT.
-- **09:30**: WATCH candidates can appear after the opening range is complete and Yahoo has supplied the data. A WATCH is not a BUY.
+- **09:30**: WATCH candidates can appear after the opening range is complete and Retired feed has supplied the data. A WATCH is not a BUY.
 - **09:35 or later**: First possible confirmed BUY with a completed 5-minute breakout candle. The existing strategy and its signal thresholds are unchanged.
 - **14:30**: Existing new-entry cutoff; the second job keeps tracking prior signals.
-- **15:30**: End-of-continuous-session reference from the 5-minute Yahoo candle, **not** the official NSE closing-auction price. The PDF is generated after close to allow for data delivery.
+- **15:30**: End-of-continuous-session reference from the 5-minute Retired feed candle, **not** the official NSE closing-auction price. The PDF is generated after close to allow for data delivery.
 - If coverage is inadequate, candles have gaps, or the feed is stale, the dashboard displays **WAIT** and reports missing checkpoints instead of filling in prices.
 
 ## GitHub and alerts
