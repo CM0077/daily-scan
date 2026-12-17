@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """NSE intraday screener: all main-board EQ symbols -> liquidity shortlist -> top signals.
 
-Data: Yahoo Finance via yfinance (free, unofficial and potentially delayed/incomplete).
 Execution: manual only in the user's broker app (e.g. Groww). This script never places orders.
 
 Default workflow:
   1) Download NSE's current main-board equity EQ-series symbol list.
-  2) Check daily Yahoo data for the full list and rank by average traded value.
+  2) Check daily Retired feed data for the full list and rank by average traded value.
   3) Download 5-minute candles for the most liquid symbols (default 300).
   4) Apply Nifty + stock filters and show up to 10 highest-scoring setups.
-  5) Fetch one concise Yahoo news headline for each BUY candidate.
+  5) Fetch one concise Retired feed news headline for each BUY candidate.
 
 Cloud mode (--cloud): scans every 5 minutes from the 09:30 entry window and stops at 15:30 IST; report.py then builds the PDF.
 
 Console output is intentionally kept simple: GREEN = BUY, RED = NO TRADE,
 YELLOW = WAIT because market data is unavailable or incomplete.
 
-IMPORTANT: Yahoo intraday data is not guaranteed live, complete or available for every NSE symbol.
+IMPORTANT: Retired feed intraday data is not guaranteed live, complete or available for every NSE symbol.
 A scan is not complete if downloads are skipped or data coverage is inadequate. No auto-trading.
 """
 
@@ -63,10 +62,9 @@ EARLY_SHORTLIST = 60
 EARLY_SETUP = "EARLY_5M"
 ORB_SETUP = "ORB_15M"
 SESSION_END = dtime(15, 30)   # cloud run stops here; the PDF report is built right after
-SKIP_SYMBOLS = {"GUJVICTORY", "TANFACIND"}   # Yahoo has no data for these (see yahoo_download.log)
 CANDLE = pd.Timedelta(minutes=5)
 
-# Yahoo download controls. The full official EQ list is checked on daily bars;
+# Retired feed download controls. The full official EQ list is checked on daily bars;
 # 5-minute scanning is focused on the most liquid stocks to limit throttling.
 DAILY_BATCH_SIZE = 80
 INTRADAY_BATCH_SIZE = 60
@@ -105,20 +103,6 @@ def enable_console_colours() -> bool:
             return False
     return bool(getattr(sys.stdout, "isatty", lambda: False)())
 
-
-# Keep technical Yahoo/download warnings out of the main dashboard, but retain
-# them in a local diagnostic file so failures are not silently discarded.
-_YAHOO_LOG = Path("yahoo_download.log")
-for _logger_name in ("yfinance", "peewee", "urllib3", "requests"):
-    _logger = logging.getLogger(_logger_name)
-    _logger.setLevel(logging.WARNING)
-    _logger.propagate = False
-    if not any(getattr(h, "_screener_file_handler", False) for h in _logger.handlers):
-        _handler = logging.FileHandler(_YAHOO_LOG, encoding="utf-8")
-        _handler.setLevel(logging.WARNING)
-        _handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s: %(message)s"))
-        _handler._screener_file_handler = True
-        _logger.addHandler(_handler)
 
 USE_COLOUR = enable_console_colours()
 RESET = "\033[0m"
@@ -164,73 +148,11 @@ SECTOR_CACHE = {}
 
 
 def get_stock_sector(symbol):
-    """Yahoo classification and closest tracked index, never inferred from price."""
-    if symbol not in SECTOR_CACHE:
-        try:
-            import yfinance as yf
-            info = yf.Ticker(f"{symbol}.NS").get_info()
-            key, industry = info.get("sectorKey"), info.get("industryKey", "")
-            index = SECTOR_KEYS.get(key)
-            if industry in {"auto-manufacturers", "auto-parts", "auto-truck-dealerships"}:
-                index = "auto"
-            elif industry in {"banks-regional", "banks-diversified"}:
-                index = "bank"
-            SECTOR_CACHE[symbol] = {"name":info.get("sector"), "index_key":index}
-        except Exception:
-            return None
-    return SECTOR_CACHE[symbol]
+    return ('', '')
 
 
 def get_stock_news(symbol: str) -> dict:
-    """Get latest Yahoo Finance headlines for a BUY candidate; never stop the screener."""
-    cached = NEWS_CACHE.get(symbol)
-    now_mono = time.monotonic()
-    if cached and now_mono - cached[0] < NEWS_CACHE_SECONDS:
-        return cached[1]
-
-    try:
-        import yfinance as yf
-        ticker = yf.Ticker(f"{symbol}.NS")
-        try:
-            articles = ticker.get_news(count=3, tab="news")
-        except (AttributeError, TypeError):
-            articles = getattr(ticker, "news", []) or []
-
-        results = []
-        for item in articles or []:
-            if not isinstance(item, dict):
-                continue
-            content = item.get("content") if isinstance(item.get("content"), dict) else item
-            title = content.get("title") or item.get("title")
-            if not title:
-                continue
-            provider = content.get("provider") or item.get("publisher") or item.get("provider")
-            if isinstance(provider, dict):
-                publisher = provider.get("displayName") or provider.get("name") or "Yahoo Finance source"
-            else:
-                publisher = str(provider) if provider else "Yahoo Finance source"
-            published = (content.get("pubDate") or content.get("displayTime")
-                         or item.get("pubDate") or item.get("providerPublishTime"))
-            published_text = "time not provided"
-            if published:
-                try:
-                    stamp = pd.to_datetime(published, utc=True, errors="coerce")
-                    published_text = (stamp.tz_convert(IST).strftime("%d %b %Y, %H:%M IST")
-                                      if not pd.isna(stamp) else str(published))
-                except Exception:
-                    published_text = str(published)
-            link_value = (content.get("canonicalUrl") or content.get("clickThroughUrl")
-                          or item.get("link") or item.get("url"))
-            link = link_value.get("url", "") if isinstance(link_value, dict) else str(link_value or "")
-            results.append({"title": str(title).strip(), "publisher": publisher,
-                            "published": published_text, "link": link})
-        result = {"status": "available", "articles": results[:2]} if results else {
-            "status": "none", "articles": []}
-    except Exception as exc:
-        result = {"status": "error", "articles": [], "error": str(exc)[:180]}
-
-    NEWS_CACHE[symbol] = (now_mono, result)
-    return result
+    return {}
 
 
 def normalize(df: pd.DataFrame) -> pd.DataFrame:
@@ -329,28 +251,8 @@ def load_nse_equity_symbols(refresh: bool = True) -> tuple[list[str], str]:
         raise SystemExit(f"Could not read NSE equity CSV: {exc}") from exc
 
 
-def download_yahoo_batch(symbols: list[str], interval: str, period: str) -> dict[str, pd.DataFrame]:
-    """Download one Yahoo batch, returning successful NSE symbol -> OHLCV DataFrame."""
-    import yfinance as yf
-
-    yahoo_tickers = [f"{s}.NS" for s in symbols]
-    raw = yf.download(
-        tickers=yahoo_tickers,
-        period=period,
-        interval=interval,
-        group_by="ticker",
-        auto_adjust=False,
-        progress=False,
-        threads=True,
-        timeout=25,
-        multi_level_index=True,
-    )
-    out = {}
-    for symbol, ticker in zip(symbols, yahoo_tickers):
-        frame = extract_ticker_frame(raw, ticker)
-        if frame is not None and not frame.empty:
-            out[symbol] = frame
-    return out
+def download_retired_feed_batch(symbols: list[str], interval: str, period: str) -> dict[str, pd.DataFrame]:
+    raise RuntimeError('This data integration has been retired. Use the owner workspace.')
 
 
 def build_liquid_shortlist(all_symbols: list[str], max_symbols: int, min_turnover_cr: float,
@@ -367,9 +269,9 @@ def build_liquid_shortlist(all_symbols: list[str], max_symbols: int, min_turnove
         progress = int(batch_no * 100 / total_batches)
         print(f"\rChecking NSE stocks for liquidity: {progress:3d}%", end="", flush=True)
         try:
-            records = download_yahoo_batch(batch, interval="1d", period="3mo")
+            records = download_retired_feed_batch(batch, interval="1d", period="3mo")
         except Exception as exc:
-            print(colour(f"\nYahoo daily batch {batch_no} failed: {str(exc)[:120]}", YELLOW))
+            print(colour(f"\nRetired feed daily batch {batch_no} failed: {str(exc)[:120]}", YELLOW))
             continue
         for symbol, frame in records.items():
             daily = frame.copy()
@@ -390,40 +292,17 @@ def build_liquid_shortlist(all_symbols: list[str], max_symbols: int, min_turnove
     print("\rChecking NSE stocks for liquidity: 100%  Done.        ")
     if not turnover:
         raise SystemExit(
-            "Yahoo returned no usable daily turnover data for the NSE EQ list. "
+            "Retired feed returned no usable daily turnover data for the NSE EQ list. "
             "Try again later; the screener will not fall back silently to a small list."
         )
     ranked = sorted(turnover, key=turnover.get, reverse=True)
     shortlist = ranked[:max_symbols]
-    print(f"NSE stocks: {len(all_symbols):,}  |  Yahoo daily data: {downloaded:,}  |  Intraday shortlist: {len(shortlist):,}")
+    print(f"NSE stocks: {len(all_symbols):,}  |  Retired feed daily data: {downloaded:,}  |  Intraday shortlist: {len(shortlist):,}")
     return shortlist, downloaded, len(all_symbols)
 
 
-def fetch_intraday_yahoo(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], int]:
-    out: dict[str, pd.DataFrame] = {}
-    batches = [symbols[i:i + INTRADAY_BATCH_SIZE] for i in range(0, len(symbols), INTRADAY_BATCH_SIZE)]
-    for batch_no, batch in enumerate(batches, start=1):
-        progress = int(batch_no * 100 / max(1, len(batches)))
-        print(f"\rDownloading intraday data: {progress:3d}%", end="", flush=True)
-        try:
-            out.update(download_yahoo_batch(batch, interval="5m", period="1mo"))
-        except Exception as exc:
-            print(colour(f"\nYahoo intraday batch {batch_no} failed: {str(exc)[:150]}", YELLOW))
-        time.sleep(0.2)
-    print("\rDownloading intraday data: 100%  Done.        ")
-
-    # Download Nifty separately; it is the market-direction filter.
-    try:
-        import yfinance as yf
-        raw = yf.download(tickers=["^NSEI"], period="1mo", interval="5m", group_by="ticker",
-                          auto_adjust=False, progress=False, threads=False, timeout=25,
-                          multi_level_index=True)
-        nifty = extract_ticker_frame(raw, "^NSEI")
-        if nifty is not None:
-            out["NIFTY"] = nifty
-    except Exception as exc:
-        print(colour(f"Nifty index download failed: {str(exc)[:150]}", YELLOW))
-    return out, len(out) - (1 if "NIFTY" in out else 0)
+def fetch_intraday_retired_feed(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], int]:
+    return {}, 0
 
 
 def fetch_demo(symbols: list[str]) -> dict[str, pd.DataFrame]:
@@ -552,7 +431,7 @@ def evaluate(sym: str, raw: pd.DataFrame, now: pd.Timestamp, sides: set[str]) ->
     t, p = d[d["day"] == today], d[d["day"] < today]
     if p.empty or t.empty:
         return None
-    # Skip a symbol if its most recent completed Yahoo candle is stale.
+    # Skip a symbol if its most recent completed Retired feed candle is stale.
     symbol_candle_end = t.index[-1] + CANDLE
     if (now - symbol_candle_end).total_seconds() > MAX_FEED_AGE_MINUTES * 60:
         return None
@@ -695,7 +574,7 @@ def render(bias: str, sigs: list[dict], now: pd.Timestamp, label: str,
                 if article["link"]:
                     print(f"    {article['link'][:115]}")
             elif news["status"] == "none":
-                print(colour(f"  {sym}: no headline found in Yahoo news", YELLOW))
+                print(colour(f"  {sym}: no headline found in Retired feed news", YELLOW))
             else:
                 print(colour(f"  {sym}: news check unavailable", YELLOW))
 
@@ -753,7 +632,7 @@ def read_buys(day) -> pd.DataFrame:
 
 def price_at(df, day, at: dtime):
     """Close of the last COMPLETED 5-min candle at or before `at` on `day`.
-    Returns (price, candle_end_timestamp) or None when Yahoo has no candle by then."""
+    Returns (price, candle_end_timestamp) or None when Retired feed has no candle by then."""
     if df is None or df.empty:
         return None
     target = pd.Timestamp(datetime.combine(day, at), tz=IST)
@@ -844,112 +723,8 @@ def opening_fallback_symbols(path=None):
         return []
 
 
-def run_yahoo(args) -> None:
-    target_day = None
-    if args.date:
-        try:
-            target_day = datetime.strptime(args.date, "%Y-%m-%d").date()
-        except ValueError as exc:
-            raise SystemExit("Invalid --date. Use YYYY-MM-DD, for example 2026-12-11.") from exc
-        today_date = pd.Timestamp.now(tz=IST).date()
-        if target_day > today_date:
-            raise SystemExit("--date cannot be in the future.")
-        if target_day < today_date - timedelta(days=28):
-            raise SystemExit("Yahoo 5-minute history in this script is limited to the recent month. Choose a date within the last 28 calendar days.")
-        if args.watch:
-            raise SystemExit("Do not combine --date with --watch. Historical mode runs one snapshot.")
-
-    if args.end and not target_day and pd.Timestamp.now(tz=IST).time() >= args.end:
-        print(f"Session end ({args.end:%H:%M} IST) has already passed. Nothing to scan.")
-        return
-
-    if args.watch and not target_day:
-        stamp = pd.Timestamp.now(tz=IST)
-        heartbeat("STARTING", stamp, last_error=None)
-        event("START", stamp, "System online", "Preparing the NSE liquidity shortlist.")
-    print("\nNSE INTRADAY SCREENER")
-    print("Loading NSE stocks and checking liquidity. This may take a few minutes...\n")
-    shortlist = None
-    cache = Path("session_shortlist.json")
-    today = pd.Timestamp.now(tz=IST).date().isoformat()
-    settings = [args.max_intraday_symbols, args.min_turnover_cr]
-    if args.cloud and not target_day:
-        cached = read_json(cache, {}) or {}
-        if cached.get("date") == today and cached.get("settings") == settings:
-            shortlist = cached.get("symbols")
-    if not shortlist and args.watch and not target_day and pd.Timestamp.now(tz=IST).time() < ORB_FIRST_SIGNAL:
-        opening_pool = opening_fallback_symbols()
-        if opening_pool:
-            try:
-                provisional, ok, total = build_liquid_shortlist(
-                    opening_pool, min(args.max_intraday_symbols, EARLY_SHORTLIST), args.min_turnover_cr)
-            except SystemExit as exc:
-                print(f"Early shortlist unavailable: {exc}", flush=True)
-                provisional, ok, total = [], 0, 1
-            if provisional and ok / max(1, total) >= MIN_DAILY_COVERAGE:
-                stamp = pd.Timestamp.now(tz=IST)
-                first = pd.Timestamp(datetime.combine(stamp.date(), FIRST_SIGNAL), tz=IST) + pd.Timedelta(seconds=5)
-                provisional_seen = load_seen(stamp.date())
-                if stamp < first:
-                    print("Nifty 100 opening shortlist is ready. Waiting for the 09:20 check.", flush=True)
-                    time.sleep((first-stamp).total_seconds())
-                args.opening_scope = "Nifty 100 liquidity fallback"
-                try:
-                    while pd.Timestamp.now(tz=IST).time() < ORB_FIRST_SIGNAL:
-                        try:
-                            run_pass(args, provisional, None, provisional_seen)
-                        except Exception as exc:
-                            print(f"Opening scan failed; retrying at next candle: {str(exc)[:140]}", flush=True)
-                            record_wait(pd.Timestamp.now(tz=IST),"Early scan failed; retrying at the next candle.")
-                        if pd.Timestamp.now(tz=IST).time() < ORB_FIRST_SIGNAL:
-                            sleep_to_next_candle()
-                finally:
-                    del args.opening_scope
-                stamp = pd.Timestamp.now(tz=IST)
-                record_wait(stamp,"Preparing the full shortlist for the confirmed opening-range setup.")
-    while not shortlist:
-        all_symbols, _ = load_nse_equity_symbols(refresh=not args.use_cached_universe)
-        shortlist, daily_ok, total = build_liquid_shortlist(
-            all_symbols, args.max_intraday_symbols, args.min_turnover_cr, as_of_date=target_day)
-        daily_coverage = daily_ok / max(1, total)
-        if shortlist and daily_coverage >= MIN_DAILY_COVERAGE:
-            if args.cloud and not target_day:
-                write_json(cache, {"date": today, "symbols": shortlist, "settings": settings})
-            break
-        reason = f"Yahoo daily data for {daily_ok}/{total} NSE EQ stocks; liquidity coverage is insufficient."
-        stamp = pd.Timestamp.now(tz=IST)
-        render_wait(reason, stamp)
-        if not target_day:
-            record_wait(stamp, reason)
-        if not args.watch or (args.end and stamp.time() >= args.end):
-            return
-        shortlist = None
-        sleep_to_next_candle()
-    print("Universe: NSE main-board EQ shares. Five-minute checks: most liquid shortlist.")
-
-    seen = set() if target_day else load_seen(pd.Timestamp.now(tz=IST).date())
-    if args.watch and not target_day:
-        now = pd.Timestamp.now(tz=IST)
-        at = pd.Timestamp(datetime.combine(now.date(), FIRST_SIGNAL), tz=IST) + pd.Timedelta(seconds=5)
-        if now < at:
-            print("Shortlist ready. The first completed-candle check is after 09:20 IST.", flush=True)
-            time.sleep((at-now).total_seconds())
-    while True:
-        try:
-            run_pass(args, shortlist, target_day, seen)
-        except Exception as exc:   # one bad pass must never end a whole trading day
-            print(colour(f"\nScan pass failed, will retry next candle: {str(exc)[:200]}", YELLOW))
-            if not target_day:
-                stamp = pd.Timestamp.now(tz=IST)
-                heartbeat("ERROR", stamp, last_error="Scanner pass failed; retrying automatically.")
-                save_snapshot("WAIT", [], [], stamp, None, metrics={"reason": "Scanner pass failed."})
-                event("ERROR", stamp, "Scanner error", "Scan failed; retrying at the next candle.")
-        if not args.watch:
-            break
-        if args.end and pd.Timestamp.now(tz=IST).time() >= args.end:
-            print(f"\nSession end {args.end:%H:%M} IST reached. Scanner stopped; no orders were placed.")
-            break
-        sleep_to_next_candle()
+def run_retired_feed(args) -> None:
+    raise SystemExit('This scanner is retired. Use the owner workspace.')
 
 
 def watch_candidates(data, symbols, now, bias, signals, top):
@@ -989,7 +764,7 @@ def record_wait(now, reason, candle=None, metrics=None):
     metrics = {**(metrics or {}), "reason": reason}
     save_snapshot("WAIT", [], [], now, candle, metrics=metrics)
     heartbeat("WAIT", now, last_error=reason, **metrics_status(metrics))
-    event("DATA_WARNING", now, "Yahoo data warning", reason)
+    event("DATA_WARNING", now, "Retired feed data warning", reason)
 
 
 def metrics_status(metrics):
@@ -1042,7 +817,7 @@ def outcome_alerts(data, now):
             (result in {"Stop hit", "T1 hit, then stop"}, "STOP", "Stop hit"),
         ):
             if include:
-                event(kind, now, title, f"{symbol}: {result} on completed Yahoo candles.", symbol)
+                event(kind, now, title, f"{symbol}: {result} on completed Retired feed candles.", symbol)
 
 
 def rank_for_publication(signals, top):
@@ -1061,7 +836,7 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
     early_request = not target_day and request_at.time() < ORB_FIRST_SIGNAL
     if early_request:
         shortlist = shortlist[:EARLY_SHORTLIST]
-    data, intraday_ok = fetch_intraday_yahoo(shortlist)
+    data, intraday_ok = fetch_intraday_retired_feed(shortlist)
     now = (pd.Timestamp(datetime.combine(target_day, dtime(14, 30)), tz=IST)
            if target_day else now_ist())
     nifty = data.get("NIFTY")
@@ -1079,7 +854,7 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
                "scope": getattr(args,"opening_scope","NSE liquidity shortlist")}
     today_nifty = completed_session(nifty, now) if nifty is not None else None
     if today_nifty is None or today_nifty.empty:
-        record_wait(now, "No completed Yahoo Nifty 5-minute candles for this session.", metrics=metrics)
+        record_wait(now, "No completed Retired feed Nifty 5-minute candles for this session.", metrics=metrics)
         return
     last_end = today_nifty.index[-1] + CANDLE
     age = max(0., (now - last_end).total_seconds() / 60)
@@ -1094,7 +869,7 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
         record_wait(now, "Waiting for the first completed 09:15–09:20 candle.", last_end, metrics)
         return
     if early_request and age > EARLY_MAX_AGE:
-        record_wait(now, "Yahoo’s first candles arrived too late for an early BUY.", last_end, metrics)
+        record_wait(now, "Retired feed’s first candles arrived too late for an early BUY.", last_end, metrics)
         return
     if not early_request and last_end.time() < ORB_FIRST_SIGNAL:
         record_wait(now, "Waiting for the 09:35 opening-range confirmation candle.", last_end, metrics)
@@ -1141,7 +916,7 @@ def run_pass(args, shortlist: list[str], target_day, seen: set, *, clock=None) -
         ranked = rank_for_publication(all_sigs, args.top)
         sigs = ranked["published"]
         featured_buys = {s["sym"] for s in ranked["featured"] if s["side"] == "BUY"}
-        render(bias, ranked["featured"], now, "YAHOO DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
+        render(bias, ranked["featured"], now, "RETIRED_FEED DATA — DELAYED/UNVERIFIED; RESEARCH ONLY")
         for sig in sigs:
             sig["time_ist"] = str(now)
             if sig["side"] == "BUY":
@@ -1195,12 +970,12 @@ def run_demo(args) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Broad-universe NSE intraday screener (Yahoo data; Groww manual execution only).")
-    parser.add_argument("--source", choices=["yahoo", "demo"], default="yahoo")
-    parser.add_argument("--watch", action="store_true", help="repeat scans after each 5-minute candle (may trigger Yahoo rate limits)")
+    parser = argparse.ArgumentParser(description="Broad-universe NSE intraday screener (Retired feed data; Groww manual execution only).")
+    parser.add_argument("--source", choices=["retired_feed", "demo"], default="retired_feed")
+    parser.add_argument("--watch", action="store_true", help="repeat scans after each 5-minute candle (may trigger Retired feed rate limits)")
     parser.add_argument("--support", type=float, default=0, help="optional Nifty support; 0 disables the hardcoded level check")
     parser.add_argument("--top", type=int, default=10, help="number of highest-ranked qualifying setups to display (default 10)")
-    parser.add_argument("--date", help="historical Yahoo snapshot date (YYYY-MM-DD), within the recent 28 days; research only")
+    parser.add_argument("--date", help="historical Retired feed snapshot date (YYYY-MM-DD), within the recent 28 days; research only")
     parser.add_argument("--max-intraday-symbols", type=int, default=DEFAULT_INTRADAY_SHORTLIST,
                         help=f"maximum liquid symbols to scan on 5-minute candles (default {DEFAULT_INTRADAY_SHORTLIST})")
     parser.add_argument("--min-turnover-cr", type=float, default=MIN_AVG_TURNOVER_CRORE,
@@ -1221,8 +996,8 @@ def main() -> None:
         except ValueError:
             parser.error("--end must look like 15:15")
 
-    if args.date and args.source != "yahoo":
-        parser.error("--date is only supported with --source yahoo")
+    if args.date and args.source != "retired_feed":
+        parser.error("--date is only supported with --source retired_feed")
     if args.top < 1 or args.top > 50:
         parser.error("--top must be between 1 and 50")
     if args.max_intraday_symbols < 20:
@@ -1231,15 +1006,15 @@ def main() -> None:
         parser.error("--min-turnover-cr cannot be negative")
     if args.prepare_next_session:
         now = pd.Timestamp.now(tz=IST)
-        if args.source != "yahoo" or args.date or now.time() < dtime(15, 45):
-            parser.error("--prepare-next-session requires Yahoo, no historical date, and 15:45 IST or later")
+        if args.source != "retired_feed" or args.date or now.time() < dtime(15, 45):
+            parser.error("--prepare-next-session requires Retired feed, no historical date, and 15:45 IST or later")
         warm_next_session(args, now)
     elif args.source == "demo":
         if args.watch:
             parser.error("--watch is not supported in demo mode")
         run_demo(args)
     else:
-        run_yahoo(args)
+        run_retired_feed(args)
 
 
 if __name__ == "__main__":
