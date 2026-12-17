@@ -27,6 +27,86 @@ class Example:
     target_first: bool
     symbol: str = ''
 
+    def return_bp(self, cost):
+        return self.gross_bp - cost
+
+
+@dataclass(frozen=True)
+class PaperExample:
+    day: date
+    known: date
+    score: float
+    symbol: str
+    target_first: bool
+    net_bp: float
+    stress_bp: float
+
+    def return_bp(self, cost):
+        # Owner fills already include slippage and the net result includes fees.
+        return {BASE_COST: self.net_bp, STRESS_COST: self.stress_bp}[cost]
+
+
+def owner_history(state, mode, asof):
+    """Read only owner outcomes. Never infer a fill from a price-hit label."""
+    from provider_quality import day as valid_day, finite, stress
+
+    if mode == "intraday":
+        rows = [(key, row) for key, batch in state.get("outcome_sessions", {}).items()
+                for row in batch]
+    elif mode == "delivery":
+        rows = [(None, row) for row in state.get("outcomes", [])]
+    else:
+        raise ValueError("Unknown owner mode")
+
+    def identity(row):
+        if isinstance(row, dict) and valid_day(row.get("session")) and isinstance(row.get("sym"), str):
+            return row["session"], row["sym"].strip().upper()
+
+    # A conflicting duplicate must not be decided by storage order.
+    counts = Counter(identity(row) for _, row in rows)
+    valid = []
+    for key, row in rows:
+        ident = identity(row)
+        if not ident or counts[ident] != 1:
+            continue
+        session, symbol = ident
+        if not symbol or (mode == "intraday" and key != session):
+            continue
+        paper = row.get("paper")
+        if not isinstance(paper, dict) or paper.get("version") != "owner-v1" or paper.get("state") != "closed":
+            continue
+        if any(str(record.get("provider", "upstox")).lower() != "upstox" for record in (state, row, paper)):
+            continue
+        if paper.get("first") not in ("target", "target gap", "stop", "stop gap", "time exit"):
+            continue
+        try:
+            day = date.fromisoformat(session)
+            score = number(row["score"])
+            opened, ended = (datetime.fromisoformat(paper[k]) for k in ("opened", "ended"))
+            if not opened.tzinfo or not ended.tzinfo or ended < opened or not 0 <= score <= 1000:
+                continue
+            start, end = (dt.astimezone(IST).date() for dt in (opened, ended))
+            if mode == "intraday":
+                signal = datetime.fromisoformat(session + "T" + row["time"])
+                if signal.tzinfo or opened < signal.replace(tzinfo=IST) or not day == start == end <= asof:
+                    continue
+                known = day
+            else:
+                known = date.fromisoformat(row["price_hit"]["maturity_session"])
+                if row["price_hit"].get("horizon") != 20 or not day < start <= end <= known <= asof:
+                    continue
+            if not all(finite(paper[k]) for k in ("net", "pct", "fees")) or paper["fees"] < 0:
+                continue
+            doubled = stress(paper)
+            if doubled is None or not math.isfinite(paper["pct"] * 100.):
+                continue
+            valid.append(PaperExample(day, known, score, symbol, paper["first"].startswith("target"),
+                                      paper["pct"] * 100., doubled * 100.))
+        except (KeyError, ValueError, TypeError, OverflowError):
+            continue
+    return valid, len(rows)
+
+
 def number(v):
     if isinstance(v, bool):
         raise ValueError("Invalid numeric value")
@@ -122,7 +202,7 @@ def summarize(pairs, cost):
     days = defaultdict(list)
     filled, hits = [], 0
     for x, take in pairs:
-        net = (x.gross_bp - cost) if take else 0.
+        net = x.return_bp(cost) if take else 0.
         days[x.day].append(net)
         if take:
             filled.append(net)
@@ -193,7 +273,7 @@ def external_context(histories, asof, cost, loader=None):
             for mode,(rows,_total) in histories.items()}
     return {"modes":result,"rates":events,"days":len(days)}
 
-def pdf(path, reports, asof, cost, context=None):
+def pdf(path, reports, asof, cost, context=None, *, owner=False):
     from reportlab.lib.colors import HexColor
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
@@ -216,7 +296,8 @@ def pdf(path, reports, asof, cost, context=None):
                 a,b=(val(x[key]*100) if x[key] is not None else "—" for x in (base,cand))
             else: a,b=(val(x[key]) for x in (base,cand))
             table.append([label,a,b])
-        table.append([f"Net bp/day at {cost*2:g} bp costs",val(result["stress_base"]["day_bp"]),val(result["stress_filtered"]["day_bp"])])
+        stress_label = "Net bp/day at double fees and slippage" if owner else f"Net bp/day at {cost*2:g} bp costs"
+        table.append([stress_label,val(result["stress_base"]["day_bp"]),val(result["stress_filtered"]["day_bp"])])
         t=Table(table,colWidths=[250,105,115],hAlign="LEFT")
         t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),HexColor("#142848")),("TEXTCOLOR",(0,0),(-1,0),HexColor("#ffffff")),("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),[HexColor("#eef4fa"),HexColor("#ffffff")])]))
         story.append(t)
@@ -255,8 +336,12 @@ def pdf(path, reports, asof, cost, context=None):
         if rates["end"]:
             story.append(p(f"Verified rate log through {rates['end'].astimezone(IST):%d %b %Y %H:%M} IST. Unknown periods are not treated as a hold.","Note"))
         story.append(p("Only information available before 09:15 IST can affect a simulated entry. Same-day gainers are review-only. The added filters compete against the same score-only baseline on later sessions; they never change live BUY rules.","Note"))
-    story.extend([Spacer(1,12),p(f"Method: each five-cohort block uses only earlier outcomes that were already known. Delivery waits for its full 20-session window. Assumed round-trip costs: {cost:g} bp, with a {2*cost:g} bp stress test. One basis point is 0.01%.","Note"),
-       p("The simulation exits at first target, stop, or final marked close. It assumes fills at research levels; gaps, real fills, taxes, capital overlap and position sizing can change results. Skipped signals count as zero in the per-day comparison. This is not a portfolio backtest.","Note"),
+    method = ("Owner paper results include next-bar fills, 5 bp slippage and 10 bp fees per side. "
+              "Stress doubles both on the same exits. Only unique, settled owner-v1 trades qualify."
+              if owner else f"Assumed round-trip costs are {cost:g} bp, with a {2*cost:g} bp stress test. "
+              "The simulation assumes fills at research levels.")
+    story.extend([Spacer(1,12),p("Each five-cohort block uses only earlier outcomes already known. Delivery waits for its full 20-session window. " + method + " One basis point is 0.01%.","Note"),
+       p("The simulation exits at first target, stop, or final marked close. Skipped signals count as zero in the per-day comparison. This is not a portfolio backtest.","Note"),
        p("This learner compares filters on already logged BUYs. It cannot discover stocks the scanner never logged. The original +2% and +5% price-hit benchmarks are separate and unchanged. Nothing is promoted automatically.","Note")])
     path.parent.mkdir(parents=True,exist_ok=True)
     SimpleDocTemplate(str(path),title="Project Workspace learning report",author="Project Workspace").build(story)
