@@ -1208,7 +1208,7 @@ function ownerReadiness(v){
    recorded:count.missing<63||i||d,opening:slots['560']||'Unverified'};
   // Leave today's jobs time for their scheduled report retries. Never skip a
   // missing past weekday, even if the scanner recorded no event for it.
-  if(day===v.day&&(v.m<950||!i||!d)){pending=row;continue}
+  if(day===v.day&&(v.m<950||(v.m<23*60&&(!i||!d)))){pending=row;continue}
   rows.push(row);
  }
  let streak=0;
