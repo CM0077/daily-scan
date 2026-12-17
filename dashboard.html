@@ -124,6 +124,16 @@ summary{font-size:.9rem;font-weight:650}summary .badge{margin-left:6px}
 .checklist{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.3rem 1rem;padding:0;list-style:none}
 .checklist li{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--border);padding:.4rem 0}
 .checks-heading{margin-top:.5rem}
+.delivery-range-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:.6rem;margin-top:.6rem}
+.delivery-range-chart{min-width:0;border:1px solid var(--border);border-radius:8px;padding:.65rem}
+.delivery-range-header{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+.delivery-range-header h4{margin:0}
+.delivery-range-chart{--price-trend:var(--muted)}
+.delivery-range-chart[data-trend="up"]{--price-trend:var(--green)}
+.delivery-range-chart[data-trend="down"]{--price-trend:var(--red)}
+.delivery-range-chart .range-change{color:var(--price-trend);font-variant-numeric:tabular-nums;white-space:nowrap}
+.delivery-range-chart .chart polyline{stroke:var(--price-trend)}
+.delivery-range-chart .chart-point{fill:var(--price-trend)}
 .price-figure{margin:.65rem 0;max-width:680px;min-width:0}
 .price-figure figcaption{font-size:.77rem;color:var(--muted);margin:0 0 .15rem}
 .chart{width:100%;max-width:680px;height:auto;aspect-ratio:600/112;display:block}
@@ -854,6 +864,7 @@ function closingChart(snapshot,symbol,strategy){
  const format=new Intl.DateTimeFormat('en-GB',daily?{day:'numeric',month:'short',timeZone:'UTC'}:{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Kolkata'});
  const axis=t=>format.format(new Date(t));
  const figure=el('figure',null,'price-figure');
+ figure.dataset.changePct=String(100*(lastPrice/valid[0][1]-1));
  figure.append(el('figcaption',(daily?'Completed daily closes':'Completed 5-minute closes')+' · Last '+money(lastPrice)+' · Range '+money(lo)+'–'+money(hi)));
  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
  svg.setAttribute('viewBox','0 0 600 112');svg.setAttribute('class','chart');svg.setAttribute('role','img');
@@ -889,7 +900,7 @@ function deliveryRangeCharts(snapshot,symbol,intraday){
  const monthStart=Number.isFinite(anchor.getTime())?new Date(Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()-1,1)):null;
  if(monthStart)monthStart.setUTCDate(Math.min(anchor.getUTCDate(),new Date(Date.UTC(monthStart.getUTCFullYear(),monthStart.getUTCMonth()+1,0)).getUTCDate()));
  const monthFrom=monthStart?monthStart.toISOString().slice(0,10):null;
- const cutoff=monthFrom?(monthFrom):null;
+ const cutoff=monthFrom;
  const dailyPoints=points(daily,'sessions');
  const recentDays=cutoff?dailyPoints.filter(x=>x.time>=cutoff&&x.time<=end):[];
  const sessionLabel=dateKey(day.session??intraday.candle_end??intraday.session);
@@ -905,11 +916,21 @@ function deliveryRangeCharts(snapshot,symbol,intraday){
   {title:'1 Month',bars:recentDays,mode:'delivery',detail:monthComplete?'Completed daily closes':'Available daily closes · history may be partial',missing:'No verified recent daily prices are available for this stock.'},
   {title:'1 Year',bars:usableYear,mode:'delivery',detail:yearCoverage?'Weekly closing prices':'Available weekly closes · less than one year of history',missing:'One-year chart data has not been published for this stock.'}
  ]){
-  const panel=el('section',null,'delivery-range-chart'),heading=el('h4',range.title);
+  const panel=el('section',null,'delivery-range-chart'),heading=el('h4',range.title),header=el('div',null,'delivery-range-header');
+  header.append(heading);
   const snap={charts:{[symbol]:range.bars},chart_time_basis:range.basis};
   const chart=closingChart(snap,symbol,range.mode);
-  if(chart){const caption=chart.querySelector('figcaption');if(caption)caption.textContent=caption.textContent.replace(/^.*?(?= · Last)/,range.detail);}
-  panel.append(heading,chart??empty(range.missing));node.append(panel);
+  if(chart){
+   const caption=chart.querySelector('figcaption');if(caption)caption.textContent=caption.textContent.replace(/^.*?(?= · Last)/,range.detail);
+   const actual=Number(chart.dataset.changePct),visible=Number(actual.toFixed(2));
+   if(Number.isFinite(visible)){
+    panel.dataset.trend=visible>0?'up':visible<0?'down':'flat';
+    const pctLabel=(visible>0?'+':visible<0?'−':'')+Math.abs(visible).toFixed(2)+'%';
+    const value=el('strong',pctLabel,'range-change');value.title='Price change from the first to the last plotted close, not trade profit';
+    header.append(value);
+   }
+  }
+  panel.append(header,chart??empty(range.missing));node.append(panel);
  }
  return node;
 }
