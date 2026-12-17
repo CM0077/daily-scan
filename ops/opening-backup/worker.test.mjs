@@ -18,7 +18,7 @@ function fixtures({ runs = [], holidays = {"2026-12-25":"Christmas"}, post = 204
     async fetcher(url, opts) {
       calls.push([url, opts]);
       if (url === "https://api.github.com/repositories/123456") return Response.json({ id: repoId, full_name: repoName });
-      if (url.endsWith("/contents/exchange_holidays.json?ref=professional-upgrade")) return Response.json(holidays);
+      if (url.endsWith("/contents/calendar_dates.json?ref=professional-upgrade")) return Response.json(holidays);
       if (url.includes("/jobs?")) return Response.json({total_count:jobsTotal, jobs});
       if (url.includes("/runs?")) return Response.json({total_count:total, workflow_runs:runs});
       if (url.endsWith("/dispatches")) return post === 200
@@ -102,7 +102,7 @@ test("owner fallback never calls out for early, late, mismatched, or weekend cro
 test("an owner request that runs past 09:20 stops before lookup or dispatch",async()=>{
   const f=fixtures();
   const fetcher=async (url,opts)=>{
-    if(url.endsWith("/contents/exchange_holidays.json?ref=professional-upgrade")) late=true;
+    if(url.endsWith("/contents/calendar_dates.json?ref=professional-upgrade")) late=true;
     return f.fetcher(url,opts);
   };
   let late=false;
@@ -144,4 +144,14 @@ test("a missing scanner target cannot issue a request", async () => {
   const f=fixtures();
   await assert.rejects(()=>check(f,time,{NSE_GITHUB_TOKEN:"synthetic",SCAN_REPOSITORY_ID:-1}),/repository is not configured/);
   assert.equal(f.calls.length,0);
+});
+
+test("private calendar permissions fall back to bundled verified year, never an unverified year", async()=> {
+ const f=fixtures(); const fetcher=(url,opts)=>url.includes('/contents/calendar_dates.json?')?new Response(null,{status:404}):f.fetcher(url,opts);
+ const state=await decideOwner(event,env,fetcher,()=>new Date(time));
+ assert.equal(state.result,'backup_dispatched'); assert.equal(posts(f).length,1);
+ const future=Date.parse("2027-01-05T09:12:00+05:30");
+ const f2=fixtures();
+ const checkFuture=await decideOwner({...event,scheduledTime:future},env,(url,opts)=>url.includes('/contents/calendar_dates.json?')?new Response(null,{status:403}):f2.fetcher(url,opts),()=>new Date(future));
+ assert.equal(checkFuture.result,'unverified_calendar'); assert.equal(posts(f2).length,0);
 });

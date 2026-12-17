@@ -18,6 +18,7 @@ const UPSTOX_NOT_OPENING = new Set([
   "Upstox owner scanner (close)",
   "Upstox owner scanner (intraday manual)",
 ]);
+const verifiedCalendar = Object.freeze({"2026-01-26":"Republic Day","2026-03-03":"Holi","2026-03-26":"Ram Navami","2026-03-31":"Mahavir Jayanti","2026-04-03":"Good Friday","2026-04-14":"Ambedkar Jayanti","2026-05-01":"Maharashtra Day","2026-05-28":"Bakri Id","2026-06-26":"Muharram","2026-09-14":"Ganesh Chaturthi","2026-10-02":"Gandhi Jayanti","2026-10-20":"Dussehra","2026-11-10":"Diwali Balipratipada","2026-11-24":"Guru Nanak Jayanti","2026-12-25":"Christmas"});
 const offset = 330 * 60 * 1000;
 const failed = new Set(["failure", "startup_failure", "timed_out", "cancelled", "action_required", "stale"]);
 
@@ -56,9 +57,16 @@ export async function decideOwner(event, env, fetcher = fetch, clock = () => new
   const repo = await (await request(fetcher, "https://api.github.com/repositories/" + REPO_ID, "Resolve scanner repository", { headers, cache: "no-store" })).json();
   if (repo.id !== REPO_ID || !REPO_NAMES.has(repo.full_name)) throw new Error("Unexpected scanner repository identity");
   const API = "https://api.github.com/repos/" + repo.full_name + "/actions";
-  const HOLIDAYS = "https://api.github.com/repos/" + repo.full_name + "/contents/exchange_holidays.json?ref=" + REF;
+  const HOLIDAYS = "https://api.github.com/repos/" + repo.full_name + "/contents/calendar_dates.json?ref=" + REF;
   if (!goodWindow()) return { result: "outside_opening_window", day };
-  const holidays = await (await request(fetcher, HOLIDAYS, "NSE calendar", { headers: {...headers, Accept:"application/vnd.github.raw+json"}, cache: "no-store" })).json();
+  let holidays;
+  // The scoped dispatcher can lack Contents read; retain an approved calendar for that case.
+  try {
+    holidays = await (await request(fetcher, HOLIDAYS, "NSE calendar", { headers: {...headers, Accept:"application/vnd.github.raw+json"}, cache: "no-store" })).json();
+  } catch (error) {
+    if (!["NSE calendar returned HTTP 403","NSE calendar returned HTTP 404"].includes(error?.message)) throw error;
+    holidays = verifiedCalendar;
+  }
   if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
       !Object.keys(holidays).some(k => k.startsWith(day.slice(0, 4) + "-"))) return { result: "unverified_calendar", day };
   if (Object.hasOwn(holidays, day)) return { result: "market_holiday", day };
