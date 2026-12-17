@@ -1,8 +1,17 @@
 {
   "version": 1,
-  "checked_at": "2026-12-17T09:59:28.787+05:30",
+  "checked_at": "2026-12-17T10:29:30.246+05:30",
   "status": "verified",
   "items": [
+    {
+      "category": "CRUDE",
+      "status": "market_move",
+      "headline": "Brent rises another 2.1% to $87.99 as Gulf shipping concerns grow",
+      "impact": "Brent extended Wednesday’s 3.6% gain in Thursday trade. If higher oil prices persist, India’s import bill could rise and fuel costs could increase for airlines and transport companies.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/business/energy/oil-prices-rise-middle-east-tanker-attacks-revive-supply-concerns-2026-12-17/",
+      "published_at": "2026-12-17T01:28:11Z"
+    },
     {
       "category": "TRADE",
       "status": "confirmed",
@@ -11,15 +20,6 @@
       "source": "Reuters",
       "url": "https://www.reuters.com/world/india/india-secures-eu-carbon-rule-safeguards-funding-alongside-landmark-trade-pact-2026-12-16/",
       "published_at": "2026-12-16T15:15:55Z"
-    },
-    {
-      "category": "CRUDE",
-      "status": "market_move",
-      "headline": "Brent settles 3.6% higher at $86.18 after surprise US crude draw",
-      "impact": "US crude stocks fell by 2.1 million barrels, and Gulf shipping risks supported prices. If higher prices persist, India’s oil import bill could rise.",
-      "source": "Reuters",
-      "url": "https://www.reuters.com/business/energy/oil-prices-edge-higher-us-inventory-draw-2026-12-16/",
-      "published_at": "2026-12-16T02:04:24Z"
     },
     {
       "category": "INFLATION",
