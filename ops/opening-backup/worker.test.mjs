@@ -10,15 +10,17 @@ const run = (extra = {}) => ({
   created_at: "2026-12-16T03:35:00Z", status: "in_progress", ...extra,
 });
 
-function fixtures({ runs = [], holidays = {"2026-12-25":"Christmas"}, post = 204,
+function fixtures({ privateRepo = false, runs = [], holidays = {"2026-12-25":"Christmas"}, post = 204,
   total = runs.length, jobs = [], jobsTotal = jobs.length, repoName = "CM0077/daily-scan", repoId = 1495913792 } = {}) {
   const calls = [];
   return {
     calls,
     async fetcher(url, opts) {
       calls.push([url, opts]);
-      if (url === "https://api.github.com/repositories/1495913792") return Response.json({ id: repoId, full_name: repoName });
-      if (url.endsWith("exchange_holidays.json")) return Response.json(holidays);
+      if (url === "https://api.github.com/repositories/1495913792") return Response.json({ id: repoId, full_name: repoName, private: privateRepo });
+      if (url.endsWith("exchange_holidays.json")) {
+        return privateRepo ? new Response(null, { status: 404 }) : Response.json(holidays);
+      }
       if (url.includes("/jobs?")) return Response.json({total_count:jobsTotal, jobs});
       if (url.includes("/runs?")) return Response.json({total_count:total, workflow_runs:runs});
       if (url.endsWith("/dispatches")) return post === 200
@@ -40,6 +42,32 @@ test("dispatches once with the intended branch if there is no run", async () => 
   assert.match(f.calls[1][0], /CM0077\/daily-scan\/.*exchange_holidays\.json$/);
   assert.equal(f.calls[1][1].headers, undefined);
 });
+test("private opening checks need no public calendar or extra token scope", async () => {
+  for (const [day, expected] of [
+    ["2026-12-17", "backup_dispatched"],
+    ["2026-12-25", "market_holiday"],
+    ["2099-01-05", "unverified_calendar"],
+  ]) {
+    const scheduledTime = Date.parse(day + "T09:12:00+05:30");
+    const f = fixtures({ privateRepo: true });
+    const results = await openingChecks({ ...event, scheduledTime }, env, f.fetcher,
+      () => new Date(scheduledTime));
+    assert.deepEqual(results.map(r => r.result), [expected, expected]);
+    assert.equal(posts(f).length, expected === "backup_dispatched" ? 2 : 0);
+    for (const [url] of f.calls) {
+      assert.equal(new URL(url).origin, "https://api.github.com");
+      assert.ok(url.endsWith("/repositories/1495913792") || url.includes("/actions/workflows/"));
+    }
+  }
+});
+
+test("private opening checks still suppress overlapping scans", async () => {
+  const f = fixtures({ privateRepo: true, runs: [run({ display_title: "Upstox owner scanner (intraday)" })] });
+  const results = await openingChecks(event, env, f.fetcher, () => new Date(time));
+  assert.deepEqual(results.map(r => r.result), ["run_already_active", "run_already_active"]);
+  assert.equal(posts(f).length, 0);
+});
+
 test("does not start a second workflow while scheduled or manual run is active", async () => {
   for (const event of ["schedule", "workflow_dispatch"]) {
     const f = fixtures({ runs:[run({event,status:"queued"})] });

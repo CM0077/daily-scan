@@ -1,4 +1,6 @@
 // Cloudflare Cron-only fallback for the NSE PRO Screener. No public HTTP handler.
+import bundledHolidays from "../../exchange_holidays.json" with { type: "json" };
+
 const REPO_ID = 1495913792;
 const REPO_NAMES = new Set(["CM0077/nse-screener", "CM0077/daily-scan"]);
 const REF = "professional-upgrade";
@@ -51,7 +53,10 @@ async function decideFor(event, env, fetcher, clock, upstox) {
   const API = "https://api.github.com/repos/" + repo.full_name + "/actions";
   const HOLIDAYS = "https://raw.githubusercontent.com/" + repo.full_name + "/refs/heads/" + REF + "/exchange_holidays.json";
   if (upstox && !goodWindow()) return { result: "outside_opening_window", day };
-  const holidays = await (await request(fetcher, HOLIDAYS, "NSE calendar", { cache: "no-store" })).json();
+  // Private raw URLs require access the Actions-only backup should never need.
+  const holidays = repo.private === true
+    ? bundledHolidays
+    : await (await request(fetcher, HOLIDAYS, "NSE calendar", { cache: "no-store" })).json();
   if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
       !Object.keys(holidays).some(k => k.startsWith(day.slice(0, 4) + "-"))) return { result: "unverified_calendar", day };
   if (Object.hasOwn(holidays, day)) return { result: "market_holiday", day };

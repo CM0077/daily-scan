@@ -1,7 +1,11 @@
 # NSE opening backup (Cloudflare Workers)
-The primary 09:05 IST GitHub schedule stays unchanged. Cloudflare checks independently at 09:12 IST on weekdays, consults the branch's NSE holiday file, and dispatches only during 09:12–09:19 IST if no current qualifying run is found. GitHub's existing concurrency group serializes runs; a very late primary start can still queue separately. For Yahoo, an overlapping scheduled or manual run causes the backup to skip. The backup fails closed if it cannot verify the run list or calendar, and has no public HTTP endpoint or trading access.
+The primary 09:05 IST GitHub schedule stays unchanged. Cloudflare checks independently at 09:12 IST on weekdays, consults the NSE holiday calendar, and dispatches only during 09:12–09:19 IST if no current qualifying run is found. GitHub's existing concurrency group serializes runs; a very late primary start can still queue separately. For Yahoo, an overlapping scheduled or manual run causes the backup to skip. The backup fails closed if it cannot verify the run list or calendar, and has no public HTTP endpoint or trading access.
 
 Both GitHub primary schedules start at 09:05 IST. The one 09:12 IST Worker trigger checks Yahoo and owner-only Upstox Intraday independently and in parallel, with separate results in the Worker log. The Upstox check disregards Delivery, Close and ordinary manual Intraday runs, and submits at most one observed Upstox opening backup inside the 09:12–09:19 IST window. No backup is submitted when GitHub's run listing or mode is ambiguous. A backup submission is not proof of fresh candles or a live scan. A narrowly simultaneous GitHub schedule and dispatch is still possible; the workflow concurrency group prevents simultaneous execution, but a later run can be queued separately.
+
+## Private repository calendar
+
+For private repositories the Worker bundles the repository's `exchange_holidays.json` at build time. Build from a checkout that includes this file and redeploy the Worker whenever the calendar changes. Keep the existing Actions-only token scope. The Worker skips opening dispatches for holidays and for years missing from its calendar. Public repositories still read the branch calendar at run time.
 
 ## First deployment
 1. Use your own Cloudflare Workers Free account. From this directory, run `npx wrangler login` and then `npx wrangler deploy`. Alternatively set up a Workers Git build from `CM0077/daily-scan`, branch `professional-upgrade`, root directory `ops/opening-backup`, deploy command `npx wrangler deploy`.
