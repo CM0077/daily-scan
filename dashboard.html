@@ -879,6 +879,40 @@ function closingChart(snapshot,symbol,strategy){
  figure.append(svg,headings);
  return figure;
 }
+function deliveryRangeCharts(snapshot,symbol,intraday){
+ const node=el('div',null,'delivery-range-charts');
+ node.setAttribute('aria-label','Upstox price charts');
+ const daily=obj(snapshot.price_history),year=obj(snapshot.chart_1y),day=obj(intraday.chart_1d);
+ const points=(series,key)=>{const times=list(series[key]),prices=list(obj(series.close)[symbol]);return times.length&&times.length===prices.length?times.map((time,i)=>({time,price:prices[i]})):[]};
+ const end=dateKey(snapshot.session??snapshot.candle_end);
+ const anchor=new Date(end+'T00:00:00Z');
+ const monthStart=Number.isFinite(anchor.getTime())?new Date(Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()-1,1)):null;
+ if(monthStart)monthStart.setUTCDate(Math.min(anchor.getUTCDate(),new Date(Date.UTC(monthStart.getUTCFullYear(),monthStart.getUTCMonth()+1,0)).getUTCDate()));
+ const monthFrom=monthStart?monthStart.toISOString().slice(0,10):null;
+ const cutoff=monthFrom?(monthFrom):null;
+ const dailyPoints=points(daily,'sessions');
+ const recentDays=cutoff?dailyPoints.filter(x=>x.time>=cutoff&&x.time<=end):[];
+ const sessionLabel=dateKey(day.session??intraday.candle_end??intraday.session);
+ const compactDay=points(day,'times');
+ const oneDay=(compactDay.length?compactDay:list(obj(intraday.charts)[symbol])).filter(x=>dateKey(x.time)===sessionLabel);
+ const monthComplete=cutoff!==null&&dailyPoints.some(x=>x.time<=cutoff)&&recentDays.some(x=>x.time===end&&isNum(x.price));
+ const usableYear=points(year,'sessions').filter(x=>x.time<=end);
+ const yearAvailable=usableYear.filter(x=>isNum(x.price)&&Number(x.price)>0);
+ const yearOld=yearAvailable.length?Date.parse(yearAvailable[0].time+'T00:00:00Z'):NaN;
+ const yearCoverage=Number.isFinite(yearOld)&&Number.isFinite(anchor.getTime())&&(anchor-yearOld)>=350*86400000;
+ for(const range of [
+  {title:'1 Day',bars:oneDay,mode:'intraday',basis:compactDay.length?'candle_end':intraday.chart_time_basis,detail:sessionLabel?'Latest scanned session · '+sessionLabel+' · 5-minute closes':'5-minute closes',missing:'No verified 5-minute prices were retained for this stock.'},
+  {title:'1 Month',bars:recentDays,mode:'delivery',detail:monthComplete?'Completed daily closes':'Available daily closes · history may be partial',missing:'No verified recent daily prices are available for this stock.'},
+  {title:'1 Year',bars:usableYear,mode:'delivery',detail:yearCoverage?'Weekly closing prices':'Available weekly closes · less than one year of history',missing:'One-year chart data has not been published for this stock.'}
+ ]){
+  const panel=el('section',null,'delivery-range-chart'),heading=el('h4',range.title);
+  const snap={charts:{[symbol]:range.bars},chart_time_basis:range.basis};
+  const chart=closingChart(snap,symbol,range.mode);
+  if(chart){const caption=chart.querySelector('figcaption');if(caption)caption.textContent=caption.textContent.replace(/^.*?(?= · Last)/,range.detail);}
+  panel.append(heading,chart??empty(range.missing));node.append(panel);
+ }
+ return node;
+}
 function articleNode(a,symbol){const n=el('p',null,'rowline');if(symbol)n.append(el('strong',symbol+' · '));n.append(safeLink(a.title||'Headline',a.link),el('small',' · '+(a.publisher||'Source not supplied')+(a.published?' · '+a.published:'')));return n}
 let lookupChoice='';
 let deliveryDirectory=null,deliveryDirectoryRetry=0,deliveryLookupView=null;
@@ -985,7 +1019,7 @@ function drawDeliveryLookup(d,c){
   card.append(details);
  }
  if(ownerView())ownerDailyCard(card,row.research);
- const plotted=closingChart(c.snap,row.symbol,"delivery");if(plotted)card.append(plotted);
+ card.append(deliveryRangeCharts(c.snap,row.symbol,obj(model.snapshot)));
  card.append(growwLink(row));
  set('deliveryLookupResult',[card]);
 }
