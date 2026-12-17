@@ -8,8 +8,6 @@ on:
     - cron: '40 10 * * 1-5' # 16:10 IST; completed daily bars
     - cron: '27 10 * * 1-5' # 15:57 IST close retry
     - cron: '12 11 * * 1-5' # 16:42 IST delivery retry
-    - cron: '07 13 * * 1-5' # 18:37 IST if daily candles were delayed
-    - cron: '17 16 * * 1-5' # 21:47 IST last same-day attempt
   workflow_dispatch:
     inputs:
       mode:
@@ -45,18 +43,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 358
     steps:
+      - name: Enforce stock scan cutoff
+        id: scan_window
+        env:
+          REQUESTED_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
+        run: |
+          hhmm="$(TZ=Asia/Kolkata date +%H%M)"
+          if [[ "$REQUESTED_MODE" != close ]] && (( 10#$hhmm >= 1700 )); then
+            echo "::notice::No new stock scans at or after 17:00 IST."
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.scan_window.outputs.allowed == 'true'
         with:
           ref: 41912da886c8f65c7464892f6c6ffae77ec99661
           persist-credentials: false
       - uses: actions/setup-python@v5
+        if: steps.scan_window.outputs.allowed == 'true'
         with:
           python-version: "3.12"
       - name: Install scanner requirements
+        if: steps.scan_window.outputs.allowed == 'true'
         run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
       - name: Validate rules without live credentials
+        if: steps.scan_window.outputs.allowed == 'true'
         run: python -m unittest discover -s tests -p 'test_provider*.py' -v
       - name: Run and publish to the owner-only view
+        if: steps.scan_window.outputs.allowed == 'true'
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
           SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
@@ -67,6 +82,11 @@ jobs:
           set -euo pipefail
           umask 077
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
+          hhmm="$(TZ=Asia/Kolkata date +%H%M)"
+          if [[ "$SCAN_MODE" != close ]] && (( 10#$hhmm >= 1700 )); then
+            echo "::notice::No new stock scans at or after 17:00 IST."
+            exit 0
+          fi
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           if [[ -n "$REPORT_BACKUP" && ( "$SCAN_MODE" == intraday || "$REPORT_BACKUP" != "$(TZ=Asia/Kolkata date +%F)" ) ]]; then exit 0; fi
