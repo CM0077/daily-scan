@@ -773,9 +773,21 @@ function showAll(c){
  set('liveRows',[signalTable(items.slice(livePage*size,(livePage+1)*size),c.live?'No ranked BUY signals match this filter.':'No current BUY signals. Earlier signals are in Signal History.',buyNameExpires(c,mode))]);
 }
 function compactQuotes(d,keys,day,actualDay=day){return keys.map(([k,n])=>{
- const q=obj(obj(d.indices)[k]);
- if(dateKey(q.time)!==day||!isNum(q.price))return tile(n,'—','Waiting for today’s quote');
- return tile(n,num(q.price,2),pct(q.session_change)+(day!==actualDay?' · Previous day':q.delayed?' · Delayed':''),Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'');
+ const q=obj(obj(d.indices)[k]), isVix=k==='vix';
+ const available=dateKey(q.time)===day&&isNum(q.price);
+ const delta=available&&isNum(q.session_change)?Number(q.session_change):null;
+ const tone=delta===null||delta===0?'neutral':(isVix?delta<0:delta>0)?'good':'bad';
+ const note=isVix?(delta===null?'':delta===0?' · Steady':delta<0?' · Calmer market':' · More volatility'):'';
+ const context=available?(day!==actualDay?' · Previous day':q.delayed?' · Delayed':''):'';
+ const box=tile(n,available?num(q.price,2):'—','',tone==='neutral'?'':tone);
+ const line=box.lastElementChild;
+ line.style.gridColumn='1/-1';
+ line.append(b(delta===null?'WAIT':delta===0?'NEUTRAL':tone.toUpperCase(),delta===null?'wait':tone),
+   document.createTextNode(available?' '+(delta===null?'Change unavailable':pct(delta))+note+context:' Waiting for today’s quote'));
+ box.title=isVix?'India VIX measures expected Nifty volatility over the next 30 calendar days, not market direction.':
+   'Market context only: positive change is Good; negative change is Bad. Not a BUY or SELL signal.';
+ if(isVix){const meaning=el('small','Expected 30-day volatility, not market direction.');box.append(meaning);}
+ return box;
 })}
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
