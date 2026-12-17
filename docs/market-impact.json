@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "checked_at": "2026-12-17T06:29:31.151+05:30",
+  "checked_at": "2026-12-17T07:59:26.901+05:30",
   "status": "verified",
   "items": [
     {
@@ -29,15 +29,6 @@
       "source": "Reuters",
       "url": "https://www.reuters.com/markets/asia/india-business-growth-hits-7-month-high-confidence-dips-pmi-shows-2026-12-16/",
       "published_at": "2026-12-16T05:05:00Z"
-    },
-    {
-      "category": "TRADE",
-      "status": "announced",
-      "headline": "India details tariff preferences in interim US trade deal",
-      "impact": "Textiles, jewellery and certain auto parts could gain better US access. The agreement is not in force; final text and domestic procedures are still pending.",
-      "source": "India PIB",
-      "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2350011&lang=2&reg=48",
-      "published_at": "2026-12-15T19:50:00+05:30"
     }
   ]
 }
