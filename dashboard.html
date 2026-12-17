@@ -819,10 +819,11 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  set('liveState',[decisionBadge(c.decision),el('span',c.reason+(m.reason&&!c.ready?' '+m.reason:''),'decision-note')]);
  showAll(c);
  const watch=c.ready?list(s.watches):[];
- const watchTable=table(['Stock','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume'],watch.map(w=>{
+ const scores=isDelivery()?new Map(list(s.lookup).map(x=>[x.symbol,x.score])):null;
+ const watchTable=table(['Stock','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume',...(scores?['Score']:[])],watch.map(w=>{
   const symbol=w.symbol??w.sym, price=money(w.price??w.current_price), href=isDelivery()?deliveryWatchLookupUrl(symbol):null;
   const ticker=(isDelivery()&&growwDestination(symbol,w.groww_url).direct?growwLink({...w,symbol},true):symbol);
-  return [ticker,href?deliveryWatchLookupLink(symbol,price,href):price,money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—'];
+  return [ticker,href?deliveryWatchLookupLink(symbol,price,href):price,money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—',...(scores?[num(scores.get(symbol))]:[])];
  }),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.');
  if(isDelivery())for(const row of watchTable.querySelectorAll('tbody tr')){
   const link=row.querySelector('.watch-lookup-link');if(!link)continue;
