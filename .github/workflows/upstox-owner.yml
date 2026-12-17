@@ -1,11 +1,15 @@
 name: Upstox owner scanner
-run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && inputs.mode || github.event.schedule == '10 4 * * 1-5' && '09:45 IST' || github.event.schedule == '55 5 * * 1-5' && '11:30 IST' || '16:00 IST Delivery and close' }})
+run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
   schedule:
-    - cron: '10 4 * * 1-5' # Prepare at 09:40 IST; scan only the 09:45 candle
-    - cron: '55 5 * * 1-5' # Prepare at 11:25 IST; scan only the 11:30 candle
-    - cron: '30 10 * * 1-5' # 16:00 IST Delivery and closing reports
+    - cron: '19 3 * * 1-5' # 08:49 IST; first possible signal 09:20
+    - cron: '04 10 * * 1-5' # 15:34 IST; private Intraday close report
+    - cron: '40 10 * * 1-5' # 16:10 IST; completed daily bars
+    - cron: '27 10 * * 1-5' # 15:57 IST close retry
+    - cron: '12 11 * * 1-5' # 16:42 IST delivery retry
+    - cron: '07 13 * * 1-5' # 18:37 IST if daily candles were delayed
+    - cron: '17 16 * * 1-5' # 21:47 IST last same-day attempt
   workflow_dispatch:
     inputs:
       mode:
@@ -15,11 +19,11 @@ on:
         required: true
         default: delivery
       report_backup:
-        description: "Legacy backup input; no scan runs with this input"
+        description: "Optional IST session date for an idempotent after-close check"
         type: string
         required: false
       opening_backup:
-        description: "Legacy backup input; no scan runs with this input"
+        description: "Run the full Intraday session when called by the opening backup"
         type: boolean
         required: false
         default: false
@@ -28,19 +32,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: daily-scan-upstox-owner-checkpoints
+  group: daily-scan-upstox-owner-${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
   cancel-in-progress: false
 
 jobs:
   owner-scan:
     name: Scan privately with Upstox only
-    if: github.event_name == 'schedule' || (!inputs.opening_backup && inputs.report_backup == '')
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'schedule' && github.event.schedule != '30 10 * * 1-5' && 12 || 35 }}
+    timeout-minutes: 358
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ca645df585bf13f636d0a7f2a435393944374539
+          ref: 271c2a61da53c4a34c2c19e2fd532193cd753b4c
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -52,31 +55,38 @@ jobs:
       - name: Run and publish to the owner-only view
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          SCAN_MODE: ${{ inputs.mode }}
+          SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
+          REPORT_BACKUP: ${{ inputs.report_backup }}
           JOB_EVENT: ${{ github.event_name }}
-          JOB_SCHEDULE: ${{ github.event.schedule }}
+          OPENING_BACKUP: ${{ inputs.opening_backup }}
         run: |
           set -euo pipefail
           umask 077
+          case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
-          run_mode() {
-            local mode="$1" checkpoint="${2:-}" rc=0
-            local -a flags=()
-            case "$mode" in intraday|delivery|close) ;; *) return 2 ;; esac
-            rm -f "$d/skip" "$d/snapshot.json" || return $?
-            if [[ "$JOB_EVENT" == schedule ]]; then
-              python upstox_schedule.py "$mode" "$d/skip" || return $?
-              if [[ -e "$d/skip" ]]; then return 0; fi
-            fi
-            if [[ -n "$checkpoint" ]]; then flags=(--watch --checkpoint "$checkpoint"); fi
-            python upstox_owner_scan.py "$mode" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
-            if (( rc != 0 )); then
-              echo "::warning::Owner $mode did not confirm a completed scan (exit $rc)."
-              return "$rc"
-            fi
-            if [[ -s "$d/snapshot.json" ]]; then
-          python - "$d/snapshot.json" <<'VERIFY' || return $?
+          if [[ -n "$REPORT_BACKUP" && ( "$SCAN_MODE" == intraday || "$REPORT_BACKUP" != "$(TZ=Asia/Kolkata date +%F)" ) ]]; then exit 0; fi
+          if [[ "$JOB_EVENT" == schedule || "$OPENING_BACKUP" == true || -n "$REPORT_BACKUP" ]]; then
+            python upstox_schedule.py "$SCAN_MODE" "$d/skip"
+            if [[ -e "$d/skip" ]]; then exit 0; fi
+          fi
+          flags=()
+          if [[ "$OPENING_BACKUP" == true && "$SCAN_MODE" != intraday ]]; then
+            echo "The opening backup only supports the Intraday scanner."
+            exit 2
+          fi
+          if [[ "$SCAN_MODE" == intraday && ( "$JOB_EVENT" == schedule || "$OPENING_BACKUP" == true ) ]]; then
+            flags+=("--watch")
+          fi
+          rc=0
+          python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
+          if (( rc == 2 )); then
+            echo "::warning::Owner WAIT published. No completed scan inferred."
+            if [[ "$SCAN_MODE" != intraday && ( "$JOB_EVENT" == schedule || -n "$REPORT_BACKUP" ) ]]; then exit 2; fi
+          elif (( rc != 0 )); then
+            exit "$rc"
+          elif [[ -s "$d/snapshot.json" ]]; then
+            python - "$d/snapshot.json" <<'VERIFY'
           import json,sys
           from pathlib import Path
           from upstox_owner_job import OwnerJob
@@ -93,29 +103,7 @@ jobs:
               else:
                   sys.exit("Missing private report receipt after publication")
           VERIFY
-            elif [[ -z "$checkpoint" ]]; then
-              echo "::error::No result file was produced for $mode."
-              return 1
-            fi
-          }
-          if [[ "$JOB_EVENT" != schedule ]]; then
-            run_mode "$SCAN_MODE"
-            exit
+            echo "Owner-only Upstox result published; no shared scanner files changed."
+          else
+            echo "The entry window ended before a scan could publish."
           fi
-          case "$JOB_SCHEDULE" in
-            '10 4 * * 1-5') run_mode intraday 09:45 ;;
-            '55 5 * * 1-5') run_mode intraday 11:30 ;;
-            '30 10 * * 1-5')
-              now="$(TZ=Asia/Kolkata date +%H%M)"
-              if (( 10#$now < 1600 || 10#$now > 1630 )); then
-                echo "::error::Runner missed the 16:00 IST report window."
-                exit 1
-              fi
-              close_rc=0
-              delivery_rc=0
-              run_mode close || close_rc=$?
-              run_mode delivery || delivery_rc=$?
-              if (( close_rc || delivery_rc )); then exit 1; fi
-              ;;
-            *) echo "::error::Unknown scheduled scan."; exit 2 ;;
-          esac

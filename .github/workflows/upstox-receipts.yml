@@ -1,6 +1,12 @@
 name: Upstox owner publication checks
 on:
+  schedule:
+    - cron: '54 3 * * 1-5' # 09:24 IST
+    - cron: '08 9 * * 1-5' # 14:38 IST
   workflow_dispatch:
+  push:
+    branches: [professional-upgrade]
+    paths: ['.github/workflows/upstox-receipts.yml']
 permissions:
   contents: read
 jobs:
