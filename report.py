@@ -4,7 +4,7 @@
     python report.py                 # today's report -> reports/signals_report_YYYY-MM-DD.pdf
     python report.py --date 2026-12-14
 
-Prices are the close of the last completed 5-minute candle at or before each time (Yahoo data).
+Prices are the close of the last completed 5-minute candle at or before each time (Retired feed data).
 Research only. No orders are placed.
 """
 from __future__ import annotations
@@ -35,9 +35,9 @@ def fetch_5m(symbols: list[str], day) -> dict[str, pd.DataFrame]:
         data = {}
         for i in range(0, len(symbols), 40):
             try:
-                data.update(scr.download_yahoo_batch(symbols[i:i + 40], interval="5m", period="1mo"))
+                data.update(scr.download_retired_feed_batch(symbols[i:i + 40], interval="5m", period="1mo"))
             except Exception as exc:
-                print(f"Yahoo batch failed: {str(exc)[:150]}")
+                print(f"Retired feed batch failed: {str(exc)[:150]}")
         if day != today:
             break
         now = pd.Timestamp.now(tz=scr.IST)
@@ -97,7 +97,7 @@ def build_pdf(rows: list[dict], day, out: Path) -> None:
                             title=f"NSE BUY signals {day.isoformat()}", author="NSE intraday screener")
     story = [Paragraph(f"NSE Intraday Screener &mdash; BUY Signal Report", styles["Title"]),
              Paragraph(f"{day:%A, %d %B %Y} &nbsp;|&nbsp; generated {pd.Timestamp.now(tz=scr.IST):%d %b %Y, %H:%M} IST "
-                       f"&nbsp;|&nbsp; Yahoo Finance 5-minute data", body), Spacer(1, 5 * mm)]
+                       f"&nbsp;|&nbsp; retired data feed 5-minute data", body), Spacer(1, 5 * mm)]
 
     if not rows:
         story.append(Paragraph("No BUY signals were generated today.", body))
@@ -155,9 +155,9 @@ def build_pdf(rows: list[dict], day, out: Path) -> None:
     story += [t, Spacer(1, 5 * mm)]
     notes = [
         "Signal price is the price the screener showed when the signal was logged. 12:00 PM and 3:15 PM prices are the close of "
-        "the last completed 5-minute candle at or before that time; where Yahoo's data lagged, the candle time used is shown as 'as of'.",
+        "the last completed 5-minute candle at or before that time; where Retired feed's data lagged, the candle time used is shown as 'as of'.",
         "Result by 3:15 uses 5-minute highs and lows after the signal. If one candle touches both the stop and a target, the stop is assumed first.",
-        "Only BUY signals are listed; SELL setups, if any, are left out. Data is free, unofficial Yahoo Finance data and may be delayed or incomplete. "
+        "Only BUY signals are listed; SELL setups, if any, are left out. Data is free, unofficial retired data feed data and may be delayed or incomplete. "
         "Research only, not investment advice; the screener never places orders.",
     ]
     story += [Paragraph(n, small) for n in notes]
