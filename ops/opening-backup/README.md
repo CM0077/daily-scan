@@ -1,10 +1,3 @@
-# NSE opening backup (Cloudflare Workers)
-The primary 09:05 IST GitHub schedule stays unchanged. Cloudflare checks independently at 09:12 IST on weekdays, consults the branch's NSE holiday file, and dispatches only during 09:12–09:19 IST if no current qualifying run is found. GitHub's existing concurrency group serializes runs; a very late primary start can still queue separately. An overlapping scheduled or manual run causes the backup to skip. The backup fails closed if it cannot verify the run list or calendar, and has no public HTTP endpoint or trading access.
+# Scheduled backup
 
-## First deployment
-1. Use your own Cloudflare Workers Free account. From this directory, run `npx wrangler login` and then `npx wrangler deploy`. Alternatively set up a Workers Git build from `CM0077/nse-screener`, branch `professional-upgrade`, root directory `ops/opening-backup`, deploy command `npx wrangler deploy`.
-2. Create an expiring [GitHub fine-grained token](https://github.com/settings/personal-access-tokens/new) scoped to **only** `CM0077/nse-screener` and repository **Actions: Read and write** (GitHub adds Metadata: Read automatically). No Contents write or broker permissions. Run `npx wrangler secret put NSE_GITHUB_TOKEN` and paste the token only into that prompt, or set it in Cloudflare under **Settings → Variables and Secrets** as a **Secret**. Never paste it into chat, commit it, or put it in `wrangler.toml`.
-3. Confirm one UTC cron trigger `42 3 * * MON-FRI` (09:12 IST), no public URL, and the secret is present. Cloudflare cron changes can take up to 15 minutes to propagate.
-4. At the next NSE session, check Worker logs and [GitHub Actions](https://github.com/CM0077/nse-screener/actions/workflows/screener.yml). `run_already_active` means the scan was already started; `backup_dispatched` means GitHub accepted a fallback start. Confirm a real opening scan separately on the dashboard. Do not test by cancelling the primary at market open. Revoke the token and remove the trigger to disable the backup. Rotate the token before its expiry.
-
-Run local decision tests: `node --test worker.test.mjs`. The scheduler cannot compensate for a GitHub Actions outage or unavailable market data.
+The cron worker checks for an active owner job before starting an opening run. After the close it requests dated report checks. Configure SCAN_REPOSITORY, SCAN_REPOSITORY_ID and the PROJECT_GITHUB_TOKEN secret in the private installation. Check that the ref, workflow filename, job and run title match the deployment. Never include the token in a repository.
