@@ -698,6 +698,16 @@ def next_slot(now):
     return marker if marker<=close else None
 
 
+def checkpoint_target(now, checkpoint):
+    """A fixed candle boundary; never substitute a later scan for a late runner."""
+    if checkpoint not in qa.CHECKPOINTS:
+        raise ValueError("Unknown Intraday checkpoint.")
+    boundary = now.normalize() + pd.Timedelta(minutes=qa.CHECKPOINTS[checkpoint])
+    if not boundary-pd.Timedelta(minutes=12) <= now <= boundary+pd.Timedelta(seconds=90):
+        raise FeedError(f"Runner missed the {checkpoint} IST checkpoint window.")
+    return boundary+pd.Timedelta(seconds=8)
+
+
 def publish_result(job, mode, out, result):
     write_private(out,result)
     if job is not None:
@@ -705,7 +715,7 @@ def publish_result(job, mode, out, result):
     print("Owner-only",mode,result["status"],result["metrics"].get("received",0),"evaluated",flush=True)
 
 
-def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, delay=sleep):
+def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, delay=sleep, checkpoint=None):
     system_clock=clock is None
     clock=clock or (lambda: pd.Timestamp.now(tz=intra.IST))
     session=clock().date()
@@ -733,8 +743,9 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
     # Opening and mid-session starts otherwise stack cold requests into the first
     # five-minute slot. Use idle time before the next boundary to load history.
     started = clock()
-    first_slot = next_slot(started)
-    if started.hour==9 and 20<=started.minute<=22:
+    fixed_slot = checkpoint_target(started, checkpoint) if checkpoint else None
+    first_slot = fixed_slot if fixed_slot is not None else next_slot(started)
+    if fixed_slot is None and started.hour==9 and 20<=started.minute<=22:
         # A late startup must attempt the opening immediately, not warm for 09:25.
         first_slot=None
     if first_slot is not None:
@@ -753,10 +764,12 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
     last_options=None
     attempted_open=False
     session_key=str(session)
-    while clock().date()==session:
+    attempted_checkpoint=False
+    while clock().date()==session and not attempted_checkpoint:
         current=clock()
-        target=next_slot(current)
-        if (not attempted_open and job is not None and current.strftime("%H:%M") in ("09:20","09:21","09:22")
+        target=fixed_slot if fixed_slot is not None else next_slot(current)
+        attempted_checkpoint = fixed_slot is not None
+        if (fixed_slot is None and not attempted_open and job is not None and current.strftime("%H:%M") in ("09:20","09:21","09:22")
                 and (audit is None or audit["days"][session_key].get(str(qa.OPEN))!="ok")):
             target=current.floor("5min")+pd.Timedelta(seconds=8)
         if target is None:
@@ -801,6 +814,9 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                     result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock,news=job.news)
                 except (FeedError,OSError,ValueError):
                     pass
+            if checkpoint:
+                audit["checkpoint_start"]=audit.get("checkpoint_start") or session_key
+                audit["message"]=qa.checkpoint_message(audit["days"][session_key])
             result["events"]=[audit]
             result["paper_summary"]=audit.get("summary",{})
             for signal in result["signals"]:
@@ -824,6 +840,8 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             audit["time_ist"]=ack.isoformat()
             days=audit["days"][str(session)]
             audit["message"]=f'{audit["streak"]}/20 sessions · 09:20 {days.get("560","missed")} · {sum(x=="ok" for x in days.values())}/{qa.SLOTS} timely'
+            if checkpoint:
+                audit["message"]=qa.checkpoint_message(days)
             if status!="ok":
                 print(f"::warning::Upstox owner {slot:%H:%M} IST publication {status}",flush=True)
             # Optional diagnostics follow the first successful publication only.
@@ -854,6 +872,10 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             print("::warning::Owner publication failed. Retrying at the next cycle.",str(exc),flush=True)
     if job is not None:
         slots=audit["days"][session_key] if audit is not None else {}
+        if checkpoint:
+            if slots.get(str(qa.CHECKPOINTS[checkpoint]))!="ok":
+                raise FeedError(f"No on-time {checkpoint} IST publication was acknowledged.")
+            return
         if not any(value=="ok" for value in slots.values()):
             raise FeedError("No on-time publication was acknowledged during this session.")
         if system_clock and any(slots.get(str(i))!="ok" for i in range(qa.OPEN,qa.LAST+1,5)):
@@ -867,7 +889,10 @@ def main():
     p.add_argument("--symbols", help="Optional pilot-only comma-delimited NSE symbols")
     p.add_argument("--cloud-owner", action="store_true", help="Use the encrypted owner-only Cloudflare bridge")
     p.add_argument("--watch", action="store_true", help="Run one market session of 5-minute Intraday checks")
+    p.add_argument("--checkpoint", choices=tuple(qa.CHECKPOINTS), help="Run only the specified IST candle boundary")
     a = p.parse_args()
+    if a.checkpoint and not a.watch:
+        p.error("--checkpoint requires --watch")
     if a.watch and (a.mode!="intraday" or not a.cloud_owner):
         p.error("--watch requires cloud owner Intraday mode")
     now=pd.Timestamp.now(tz=intra.IST)
@@ -890,7 +915,7 @@ def main():
                 ranked=prior.get("opening_liquidity_symbols",[]) if prior.get("opening_liquidity_session")==previous else []
                 try:
                     watch_intraday(job,a.out,lambda:Client("owner-bridge-placeholder-unused",reader=job.read),
-                                   requested or ranked or intra.opening_fallback_symbols(),holidays)
+                                   requested or ranked or intra.opening_fallback_symbols(),holidays,checkpoint=a.checkpoint)
                 except FeedError as exc:
                     print("::error::",str(exc),flush=True)
                     return 3

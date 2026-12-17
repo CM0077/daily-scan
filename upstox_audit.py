@@ -11,6 +11,7 @@ import delivery_screener as delivery
 OPEN = 560
 LAST = 870
 SLOTS = (LAST-OPEN)//5+1
+CHECKPOINTS = {'09:45': 585, '11:30': 690}
 GRACE = 180
 VERSION = 'owner-v1'
 
@@ -86,18 +87,30 @@ def audit(events, now, holidays):
         days.setdefault(str(d),{})
     days = dict(sorted(days.items())[-21:])
     streak = 0
+    checkpoint_start = prior.get('checkpoint_start')
     for date,slots in days.items():
-        if date==day and now.hour*60+now.minute < LAST+5:
+        sparse = bool(checkpoint_start and date >= checkpoint_start)
+        if sparse and date == checkpoint_start:
+            streak = 0
+        expected = tuple(CHECKPOINTS.values()) if sparse else range(OPEN,LAST+1,5)
+        if date==day and now.hour*60+now.minute < max(expected)+5:
             continue
-        streak = streak+1 if all(slots.get(str(i))=='ok' for i in range(OPEN,LAST+1,5)) else 0
+        streak = streak+1 if all(slots.get(str(i))=='ok' for i in expected) else 0
     current = days.get(day,{})
+    message = (checkpoint_message(current) if checkpoint_start else
+               f'{min(streak,20)}/20 complete sessions · 09:20 {current.get(str(OPEN),"unverified")}')
     return dict(id='audit-'+day,type='OWNER_AUDIT',time_ist=now.isoformat(),title='Unattended scans',
-                message=f'{min(streak,20)}/20 complete sessions · 09:20 {current.get(str(OPEN),"unverified")}',
+                message=message,checkpoint_start=checkpoint_start,
                 days=days,streak=min(streak,20),version=VERSION,
                 comparisons=prior.get('comparisons',{}),
                 trials=prior.get('trials',{}) if prior.get('time_ist','')[:10]==day else {},
                 forecasts=prior.get('forecasts',{}) if prior.get('time_ist','')[:10]==day else {},
                 fills=prior.get('fills',{}) if prior.get('time_ist','')[:10]==day else {})
+
+
+def checkpoint_message(slots):
+    return 'Scheduled checkpoints · ' + ' · '.join(
+        f'{label} {slots.get(str(minute), "unverified")}' for label,minute in CHECKPOINTS.items())
 
 
 def acknowledge(event, target, result, ack):
