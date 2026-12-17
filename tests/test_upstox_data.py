@@ -80,7 +80,7 @@ class UpstoxTests(unittest.TestCase):
         def reader(*args):
             hits.append(t[0])
             if len(hits)<=2:
-                raise FeedError("Upstox rate limit reached; no Yahoo fallback.")
+                raise FeedError("Upstox rate limit reached; no Retired feed fallback.")
             return reply()
         client=Client("synthetic_"+"a"*30,reader)
         with patch.object(upstox_data,"monotonic",side_effect=lambda:t[0]), patch.object(upstox_data,"sleep"):

@@ -1,4 +1,4 @@
-"""Owner-only Upstox NSE research scanner. No orders, Yahoo calls, or site publishing."""
+"""Owner-only Upstox NSE research scanner. No orders, Retired feed calls, or site publishing."""
 from __future__ import annotations
 
 import argparse
@@ -84,7 +84,7 @@ def index_quote(raw, day, *, candle=False):
 
 
 def report_status(result, history, out, mode):
-    """Attach isolated Upstox history and outcomes; no Yahoo files are read."""
+    """Attach isolated Upstox history and outcomes; no Retired feed files are read."""
     if result.get("private_pdf"):
         return result
     if mode=="delivery" and result["status"]!="WAIT":
@@ -421,7 +421,7 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
                           turnover_by_symbol=amounts, company_names=names)
     qa.align_levels(result["signals"],keys)
     result["data_source"] = SOURCE
-    result["metrics"]["reason"] = result["metrics"]["reason"].replace("Yahoo delivered", "Upstox delivered")
+    result["metrics"]["reason"] = result["metrics"]["reason"].replace("Retired feed delivered", "Upstox delivered")
     if len(members)==500:
         delivery.add_nifty500_lookup_entries(result,members)
     result["indices"]={}
