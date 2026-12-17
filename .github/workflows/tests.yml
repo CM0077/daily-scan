@@ -1,7 +1,7 @@
 name: Workspace automated tests
 on:
   push:
-    branches: [main]
+    branches: [professional-upgrade]
   pull_request:
   workflow_dispatch:
 permissions:

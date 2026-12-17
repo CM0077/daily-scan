@@ -1,22 +1,22 @@
 // Cloudflare Cron-only fallback for the Project Workspace. No public HTTP handler.
 function target(env) {
-  const id = Number(env.SCAN_REPOSITORY_ID);
-  const name = env.SCAN_REPOSITORY || "";
+  const id = Number(env.SCAN_REPOSITORY_ID ?? 1495913792);
+  const name = env.SCAN_REPOSITORY || "CM0077/daily-scan";
   const previous = env.SCAN_PREVIOUS_REPOSITORY || "";
   const valid = value => /^[a-zA-Z0-9-]+\/[a-zA-Z0-9_-]+$/.test(value);
   if (!Number.isSafeInteger(id) || id <= 0 || !valid(name) || (previous && !valid(previous)))
     throw new Error("Scanner repository is not configured");
   return {id,name,names:new Set(previous ? [name,previous] : [name])};
 }
-const REF = "main";
+const REF = "professional-upgrade";
 const CRON = "42 3 * * MON-FRI"; // 09:12 IST; primary at 08:49.
-const UPSTOX_WORKFLOW = "/workflows/private-run.yml";
-const UPSTOX_PRIMARY_TITLE = "Private process (intraday)";
-const UPSTOX_BACKUP_TITLE = "Private process (intraday backup)";
+const UPSTOX_WORKFLOW = "/workflows/upstox-owner.yml";
+const UPSTOX_PRIMARY_TITLE = "Upstox owner scanner (intraday)";
+const UPSTOX_BACKUP_TITLE = "Upstox owner scanner (intraday backup)";
 const UPSTOX_NOT_OPENING = new Set([
-  "Private process (delivery)",
-  "Private process (close)",
-  "Private process (intraday manual)",
+  "Upstox owner scanner (delivery)",
+  "Upstox owner scanner (close)",
+  "Upstox owner scanner (intraday manual)",
 ]);
 const offset = 330 * 60 * 1000;
 const failed = new Set(["failure", "startup_failure", "timed_out", "cancelled", "action_required", "stale"]);
@@ -50,13 +50,13 @@ export async function decideOwner(event, env, fetcher = fetch, clock = () => new
   if (scheduled.week === 0 || scheduled.week === 6 || (scheduled.minute !== 552) || !goodWindow()) return { result: "outside_opening_window", day: current.day };
 
   const day = scheduled.day;
-  if (!env.PROJECT_GITHUB_TOKEN) throw new Error("Missing PROJECT_GITHUB_TOKEN Worker secret");
+  if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
   const {id: REPO_ID, names: REPO_NAMES} = target(env);
-  const headers = { "User-Agent": "workspace-backup/1.0", Accept: "application/vnd.github+json", Authorization: "Bearer " + env.PROJECT_GITHUB_TOKEN };
+  const headers = { "User-Agent": "workspace-backup/1.0", Accept: "application/vnd.github+json", Authorization: "Bearer " + env.NSE_GITHUB_TOKEN };
   const repo = await (await request(fetcher, "https://api.github.com/repositories/" + REPO_ID, "Resolve scanner repository", { headers, cache: "no-store" })).json();
   if (repo.id !== REPO_ID || !REPO_NAMES.has(repo.full_name)) throw new Error("Unexpected scanner repository identity");
   const API = "https://api.github.com/repos/" + repo.full_name + "/actions";
-  const HOLIDAYS = "https://api.github.com/repos/" + repo.full_name + "/contents/calendar_dates.json?ref=" + REF;
+  const HOLIDAYS = "https://api.github.com/repos/" + repo.full_name + "/contents/exchange_holidays.json?ref=" + REF;
   if (!goodWindow()) return { result: "outside_opening_window", day };
   const holidays = await (await request(fetcher, HOLIDAYS, "NSE calendar", { headers: {...headers, Accept:"application/vnd.github.raw+json"}, cache: "no-store" })).json();
   if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
@@ -117,7 +117,7 @@ export async function openingChecks(event, env, fetcher = fetch, clock = () => n
     const reason = r.reason?.message ?? "";
     // Log only known internal status messages. A rejected fetch may contain
     // sensitive details and an ambiguous POST must not trigger a retry.
-    const safe = /^(?:(?:Resolve scanner repository|NSE calendar|List workflow runs|List workflow jobs|Dispatch workflow) returned HTTP \d{3}|Cannot verify the complete (?:run|job) list|Unexpected scanner repository identity|Invalid workflow run ID|Missing PROJECT_GITHUB_TOKEN Worker secret)$/.test(reason);
+    const safe = /^(?:(?:Resolve scanner repository|NSE calendar|List workflow runs|List workflow jobs|Dispatch workflow) returned HTTP \d{3}|Cannot verify the complete (?:run|job) list|Unexpected scanner repository identity|Invalid workflow run ID|Missing NSE_GITHUB_TOKEN Worker secret)$/.test(reason);
     return { scanner, result: "check_failed", reason: safe ? reason : "GitHub or network verification failed" };
   });
 }
@@ -131,12 +131,12 @@ export default {
       if (at.day !== now.day || at.week === 0 || at.week === 6 ||
           ![942,978].includes(at.minute) || now.minute < at.minute || now.minute > at.minute + 10) return;
       const mode = at.minute === 942 ? "close" : "delivery";
-      if (!env.PROJECT_GITHUB_TOKEN) throw new Error("Missing owner backup credential");
-      const url = "https://api.github.com/repos/" + target(env).name + "/actions/workflows/private-run.yml/dispatches";
+      if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing owner backup credential");
+      const url = "https://api.github.com/repos/" + target(env).name + "/actions/workflows/upstox-owner.yml/dispatches";
       await request(fetch, url, "Dispatch workflow", {
         method: "POST",
         headers: { "User-Agent": "upstox-report-backup", "Content-Type": "application/json",
-          Authorization: "Bearer " + env.PROJECT_GITHUB_TOKEN },
+          Authorization: "Bearer " + env.NSE_GITHUB_TOKEN },
         body: JSON.stringify({ ref: REF, inputs: { mode, report_backup: at.day } })
       });
       console.log("Owner report check submitted", mode);
