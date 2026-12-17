@@ -244,7 +244,8 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None,
         row["current_price"]=float(data[row["sym"]].close.iloc[-1])
         if row.get("setup")==intra.EARLY_SETUP and "opening_high" in row:
             row.setdefault("breakout",row["opening_high"])
-    if not near_boundary() and not early:
+    collect_charts = not near_boundary()
+    if collect_charts and not early:
         add_instrument_news(featured,keys,news)
     movers=[]
     breadth={"up":0,"down":0,"flat":0,"universe":len(data)}
@@ -252,7 +253,6 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None,
                                  expected_end - intra.CANDLE, freq=intra.CANDLE)
     chart_1d = {"session": day.isoformat(),
                 "times": [(t + intra.CANDLE).isoformat() for t in chart_starts], "close": {}}
-    collect_charts = not near_boundary()
     for sym,bars in data.items():
         matching=intra.completed_session(bars,expected_end)
         if collect_charts:
