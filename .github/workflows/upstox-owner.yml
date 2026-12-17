@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.scan_window.outputs.allowed == 'true'
         with:
-          ref: 41912da886c8f65c7464892f6c6ffae77ec99661
+          ref: c1cee3dd2ac1679afaa9776a4827e19e3d695e65
           persist-credentials: false
       - uses: actions/setup-python@v5
         if: steps.scan_window.outputs.allowed == 'true'
