@@ -72,7 +72,7 @@ class OwnerScanTests(unittest.TestCase):
         self.assertEqual(result["status"],"DO NOT BUY")
         self.assertEqual(result["lookup"][0]["symbol"],"RELIANCE")
         self.assertEqual(result["metrics"]["received"],1)
-        self.assertNotIn('Yahoo',str(result))
+        self.assertNotIn('Retired feed',str(result))
         self.assertTrue(all(c[1:3]==("days",1) and c[-1]==DAY for c in market.calls))
 
     def test_delivery_coverage_failure_no_buy(self):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NSE delivery-style (5–20 session) research. Free Yahoo data; no order placement."""
+"""NSE delivery-style (5–20 session) research. Free Retired feed data; no order placement."""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +21,7 @@ import pandas as pd
 import nse_live_screener as scr
 from screener_status import read_json, write_json
 
-READY_AFTER = time(15, 50)  # Yahoo session bar is still separately validated.
+READY_AFTER = time(15, 50)  # Retired feed session bar is still separately validated.
 MARKET_CLOSE = time(15, 30)
 HORIZON = 20
 PRICE_HIT_PCT = 5
@@ -171,26 +171,11 @@ def evaluate(symbol: str, frame: pd.DataFrame, day: date, holidays: set[str], bi
 
 
 def fetch(symbols: list[str], period: str) -> dict:
-    records = {}
-    for start in range(0, len(symbols), 48):
-        batch = symbols[start:start+48]
-        try:
-            records.update(scr.download_yahoo_batch(batch, interval="1d", period=period))
-        except Exception as exc:
-            print(f"Yahoo daily batch {1 + start // 48} failed: {str(exc)[:140]}", flush=True)
-        print(f"Delivery Yahoo {period}: {min(start + len(batch), len(symbols))}/{len(symbols)} requested", flush=True)
-    return records
+    return {}
 
 
 def fetch_benchmark():
-    try:
-        import yfinance as yf
-        raw = yf.download(tickers=["^NSEI"], period="2y", interval="1d", group_by="ticker",
-                          auto_adjust=False, progress=False, threads=False, timeout=25, multi_level_index=True)
-        return scr.extract_ticker_frame(raw, "^NSEI")
-    except Exception as exc:
-        print(f"Nifty daily data unavailable: {str(exc)[:140]}", flush=True)
-        return None
+    return None
 
 
 def nse_company_names(path=None) -> dict[str, str]:
@@ -275,7 +260,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
     if bias == "UNKNOWN":
         reason = "Nifty 50 completed daily/weekly data is missing or stale."
     elif intake_coverage < MIN_COVERAGE:
-        reason = "Yahoo delivered too few recent NSE equity bars to rank liquidity reliably."
+        reason = "Retired feed delivered too few recent NSE equity bars to rank liquidity reliably."
     elif shortlist_coverage < MIN_COVERAGE:
         reason = "Too many shortlisted stocks have missing or stale daily/weekly data."
     gate_reason = reason
@@ -295,7 +280,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
     return {
         "mode": "delivery", "time_ist": now.isoformat(), "session": day.isoformat(),
         "candle_end": session_stamp(day).isoformat() if not benchmark.empty and benchmark.index[-1].date() == day else None,
-        "status": status, "data_source": "Yahoo Finance daily OHLCV; weekly values aggregate completed daily bars.",
+        "status": status, "data_source": "retired data feed daily OHLCV; weekly values aggregate completed daily bars.",
         "universe_source": source, "signals": signals, "watches": watches, "charts": charts,
         "lookup": delivery_lookup(universe, scored, turnover_by_symbol or {}, company_names or {}, gate_reason),
         "price_history": price_history,
@@ -311,7 +296,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
 
 
 def headline_mentions_company(title: str, symbol: str, name: str) -> bool:
-    """Do not list generic Yahoo feed stories under an unrelated stock."""
+    """Do not list generic Retired feed feed stories under an unrelated stock."""
     words = re.findall(r"[A-Z0-9]+", title.upper())
     symbol = symbol.upper()
     if len(symbol) >= 3 and re.search(rf"(?<![A-Z0-9]){re.escape(symbol)}(?![A-Z0-9])", title.upper()):
@@ -348,7 +333,7 @@ def add_news(snapshot: dict, now: pd.Timestamp) -> None:
                 if title and headline_mentions_company(title, signal["sym"], names.get(signal["sym"], "")):
                     href = str(item.get("link", ""))
                     articles.append({"title": title, "published": item["published"],
-                                     "publisher": str(item.get("publisher") or "Yahoo Finance source")[:80],
+                                     "publisher": str(item.get("publisher") or "retired data feed source")[:80],
                                      "link": href if href.startswith("https://") else ""})
                     if len(articles) == 2:
                         break
@@ -582,7 +567,7 @@ def build_pdf(snapshot: dict, outcomes: list[dict], summary: dict, path: Path):
         story.append(Paragraph("Historical point-in-time scan only. No forward validation or real fills. "
                                "A current universe may introduce survivorship bias.", styles["Normal"]))
     story.append(Paragraph("Reference holding horizon 5 to 20 trading sessions. Stops and targets can "
-                           "be touched earlier. Prices are Yahoo research references, not executed fills. "
+                           "be touched earlier. Prices are Retired feed research references, not executed fills. "
                            "No Groww integration or automatic trading.", styles["Normal"]))
     for title, rows in (("BUY research setups", snapshot["signals"]), ("WATCH candidates", snapshot["watches"])):
         story.append(Paragraph(title, styles["Heading2"]))
@@ -599,7 +584,7 @@ def build_pdf(snapshot: dict, outcomes: list[dict], summary: dict, path: Path):
                                 for r in rows]))
     news = [(row["sym"], row["news_headline"]) for row in snapshot["signals"] if row.get("news_headline")]
     if news:
-        story.append(Paragraph("Recent Yahoo headlines at report time (context only)", styles["Heading2"]))
+        story.append(Paragraph("Recent Retired feed headlines at report time (context only)", styles["Heading2"]))
         for sym, title in news:
             story.append(Paragraph(escape(f"{sym}: {title}"), styles["Normal"]))
     if outcomes:
