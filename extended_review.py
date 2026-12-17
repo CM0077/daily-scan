@@ -41,6 +41,19 @@ def trading_days(start: date, end: date, holidays: set[str]) -> list[date]:
     return [d.date() for d in pd.date_range(start, end, freq="B") if d.date().isoformat() not in holidays]
 
 
+def year_chart_sessions(day: date, holidays: set[str]) -> list[date]:
+    """One calendar year, using the final completed trading day in each NSE week."""
+    try:
+        first = day.replace(year=day.year - 1)
+    except ValueError:  # Leap day has no counterpart the prior year.
+        first = day.replace(year=day.year - 1, day=28)
+    last_by_week = {}
+    for session in trading_days(first, day, holidays):
+        iso_year, iso_week, _ = session.isocalendar()
+        last_by_week[iso_year, iso_week] = session
+    return list(last_by_week.values())
+
+
 def latest_session(now: pd.Timestamp, holidays: set[str]) -> date:
     now = now.tz_convert(scr.IST)
     last = now.date() if now.time() >= READY_AFTER else now.date() - timedelta(days=1)
@@ -215,6 +228,8 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
     signals, watches, charts, daily_moves = [], [], {}, []
     chart_days = trading_days(day - timedelta(days=120), day, holidays)[-60:]
     price_history = {"sessions":[d.isoformat() for d in chart_days],"close":{}}
+    year_days = year_chart_sessions(day, holidays)
+    chart_1y = {"sessions": [d.isoformat() for d in year_days], "close": {}}
     rejected = 0
     missing, scored = [], {}
     for sym in shortlist:
@@ -236,6 +251,12 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
             round(indexed[d], 2) if d in indexed and math.isfinite(indexed[d]) else None
             for d in chart_days
         ]
+        # Keep a missing date blank rather than labeling a prior day's close
+        # as the week's last session.
+        chart_1y["close"][sym] = [
+            round(indexed[d], 2) if d in indexed and math.isfinite(indexed[d]) else None
+            for d in year_days
+        ]
         daily_moves.append((sym, float((close.iloc[-1] / close.iloc[-2] - 1) * 100)))
         if state in ("buy", "watch"):
             charts[sym] = [{"time": i.date().isoformat(), "price": round(float(v), 2)}
@@ -253,6 +274,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
     if reason:
         signals, watches, charts = [], [], {}
         price_history["close"] = {}
+        chart_1y["close"] = {}
         status = "WAIT"
     else:
         status = "BUY" if signals else "WATCH" if watches else "DO NOT BUY"
@@ -270,6 +292,7 @@ def scan(universe: list[str], shortlist: list[str], frames: dict, benchmark_ohlc
         "universe_source": source, "signals": signals, "watches": watches, "charts": charts,
         "lookup": delivery_lookup(universe, scored, turnover_by_symbol or {}, company_names or {}, gate_reason),
         "price_history": price_history,
+        **({"chart_1y": chart_1y} if chart_1y["close"] else {}),
         "breadth": {"advances": adv, "declines": dec, "unchanged": flat, "sample": len(daily_moves),
                     "scope": "Evaluated delivery shortlist", "advance": adv, "decline": dec, "flat": flat},
         "metrics": {"bias": bias, "buy_count": len(signals), "watch_count": len(watches),
