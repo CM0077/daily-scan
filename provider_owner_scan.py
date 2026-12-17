@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from getpass import getpass
 import json
+import math
 from pathlib import Path
 import os
 from tempfile import NamedTemporaryFile
@@ -116,6 +117,15 @@ def history_ready(rows, previous, key):
                 return True
             return i >= 74 and all(rows[i-j][0] == end - j*intra.CANDLE for j in range(75))
     return False
+
+
+def intraday_chart_row(close, starts):
+    """Map observed closes to this scan's regular completed candle grid."""
+    if not close.index.equals(starts):
+        # Never chart a misaligned or duplicated candle as a completed bar.
+        return None
+    return [round(value, 2) if math.isfinite(value) and value > 0 else None
+            for value in close.astype(float).tolist()]
 
 
 def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None, retry_delay=None):
@@ -238,8 +248,17 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None,
         add_instrument_news(featured,keys,news)
     movers=[]
     breadth={"up":0,"down":0,"flat":0,"universe":len(data)}
+    chart_starts = pd.date_range(expected_end.normalize() + pd.Timedelta(hours=9, minutes=15),
+                                 expected_end - intra.CANDLE, freq=intra.CANDLE)
+    chart_1d = {"session": day.isoformat(),
+                "times": [(t + intra.CANDLE).isoformat() for t in chart_starts], "close": {}}
+    collect_charts = not near_boundary()
     for sym,bars in data.items():
         matching=intra.completed_session(bars,expected_end)
+        if collect_charts:
+            row = intraday_chart_row(matching.close, chart_starts)
+            if row and any(value is not None for value in row):
+                chart_1d["close"][sym] = row
         before=bars[bars.index.date<day]
         if matching.empty or before.empty or before.close.iloc[-1]<=0:
             continue
@@ -285,6 +304,7 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None,
             "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": featured,
             "context":insights.environment(indices,breadth,bias),
             "basket":basket,"technical_rows":diagnostics,"paper_candidates":trials,
+            **({"chart_1d": chart_1d} if chart_1d["close"] else {}),
             "watches": watches, "lookup": [], "charts": charts, "indices": indices,"breadth":breadth,"chart_time_basis":"candle_end",
             "metrics": {**metrics, "reason":technical_reason, "bias": bias, "buy_count": len(results),
              "watch_count":len(watches),"rejected_count":max(0,len(data)-len(watches)-len(featured)),"phase":"EARLY" if early else "OPENING_RANGE"}}
