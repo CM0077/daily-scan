@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.scan_window.outputs.allowed == 'true'
         with:
-          ref: c1cee3dd2ac1679afaa9776a4827e19e3d695e65
+          ref: 0f5b8eecfbad114bb15662a7e92226e82df70613
           persist-credentials: false
       - uses: actions/setup-python@v5
         if: steps.scan_window.outputs.allowed == 'true'
@@ -78,6 +78,7 @@ jobs:
           REPORT_BACKUP: ${{ inputs.report_backup }}
           JOB_EVENT: ${{ github.event_name }}
           OPENING_BACKUP: ${{ inputs.opening_backup }}
+          OWNER_INTRADAY_CADENCE: double-v1
         run: |
           set -euo pipefail
           umask 077
