@@ -102,6 +102,9 @@ def task_definition(service, mode):
     task.Settings.StartWhenAvailable = True
     task.Settings.MultipleInstances = 2  # ignore overlapping instances
     task.Settings.ExecutionTimeLimit = "PT6H"
+    if mode == "sync":
+        task.Settings.RestartInterval = "PT15M"
+        task.Settings.RestartCount = 3
     task.Settings.DisallowStartIfOnBatteries = False
     task.Settings.StopIfGoingOnBatteries = False
     modes = {"intraday": ("08:49", "09:20"), "close": ("15:34", "15:44", "15:54"),
@@ -217,6 +220,115 @@ def configure():
     (STATE / "config.dpapi").write_bytes(win32crypt.CryptProtectData(blob, "Daily Scan", None, None, None, 1))
     print("Configuration saved; tasks remain disabled.")
 
+MODES = ("intraday", "close", "delivery", "sync")
+
+
+def read_config():
+    assert_private(STATE)
+    import win32crypt
+    cfg = json.loads(win32crypt.CryptUnprotectData((STATE / "config.dpapi").read_bytes(), None, None, None, 1)[1])
+    if cfg.get("origin") != "https://scan-k7m4q9.pages.dev":
+        raise ValueError("Unexpected coordinator address")
+    return cfg
+
+
+def installed_tasks():
+    folder = task_service().GetFolder("\\")
+    tasks = []
+    security, _, current, _ = windows()
+    for mode in MODES:
+        task = folder.GetTask("Daily Scan Hybrid - " + mode)
+        name = task.Definition.Principal.UserId
+        sid = (security.ConvertStringSidToSid(name) if name.startswith("S-1-")
+               else security.LookupAccountName(None, name)[0])
+        if sid != current:
+            raise ValueError("Unexpected task user")
+        actions = task.Definition.Actions
+        action = actions.Item(1)
+        expected = subprocess.list2cmdline(["-B", str(HERE / "windows_host.py"), mode])
+        if (actions.Count != 1 or action.Type != 0 or Path(action.Path) != Path(sys.executable)
+                or action.Arguments != expected or Path(action.WorkingDirectory) != ROOT
+                or task.Definition.Principal.RunLevel != 0 or task.Definition.Principal.LogonType != 3):
+            raise ValueError("Unexpected scheduled task")
+        tasks.append(task)
+    return tasks
+
+
+def check_setup():
+    """Check the existing installation. Do not acquire a lease or start a scanner."""
+    from hybrid_runner import Client, engine_check
+    from nightly_sync import check_archive
+    phase = "Windows configuration"
+    try:
+        if subprocess.check_output(["tzutil", "/g"], text=True, timeout=10).strip() != "India Standard Time":
+            raise ValueError("Use India Standard Time")
+        if (ROOT.parent / "DailyScanRunner" / "state" / "LIVE-ENABLED").exists():
+            raise ValueError("Old runner enabled")
+        cfg = read_config()
+        phase = "pinned engine and dependencies"
+        engine_check(ROOT / "engine")
+        subprocess.run([sys.executable, "-B", "-c",
+                        "import provider_owner_scan, provider_schedule, provider_owner_report"],
+                       cwd=ROOT / "engine", check=True, capture_output=True, timeout=60)
+        print("PASS  Windows private configuration and pinned engine")
+        phase = "scheduled task definitions"
+        tasks = installed_tasks()
+        print("PASS  Four Windows tasks verified. Enabled:", sum(bool(t.Enabled) for t in tasks))
+        phase = "coordinator status"
+        client = Client("pc", cfg["origin"], cfg["key"])
+        status = client.send("status")
+        print("Coordinator", json.dumps({k: status.get(k) for k in ("enabled","preference","active","mode","ready")}))
+        phase = "private archive round trip"
+        check_archive(cfg["archive"].encode())
+        print("PASS  Encrypted test record verified on private pc-archive")
+        return tasks, client, status
+    except Exception:
+        print("CHECK FAILED  " + phase, file=sys.stderr)
+        raise
+
+
+def activate():
+    from datetime import datetime
+    from hybrid_runner import IST
+    if datetime.now(IST).weekday() < 5 and 8 <= datetime.now(IST).hour < 17:
+        raise ValueError("Switch outside scan hours")
+    tasks, client, status = check_setup()
+    marker = STATE / "HYBRID-ENABLED"
+    if marker.exists() or any(t.Enabled or t.State == 4 for t in tasks):
+        raise ValueError("Tasks already active")
+    if status.get("enabled") is not True or status.get("ready") is not True or status.get("active"):
+        print("Cloud cutover pending. All local tasks remain disabled.")
+        return 2
+    flag = subprocess.check_output(["gh", "variable", "get", "DAILY_SCAN_HYBRID_ACTIVE",
+                                   "--repo", "CM0077/daily-scan"], text=True, stderr=subprocess.DEVNULL, timeout=45)
+    if flag.strip() != "yes":
+        raise ValueError("GitHub cutover pending")
+    result = client.send("preference", preference="AUTO")
+    if result.get("preference") != "AUTO" or result.get("active"):
+        raise ValueError("Coordinator not idle")
+    try:
+        for task in tasks:
+            task.Enabled = True
+            if not task.Enabled:
+                raise RuntimeError("Task did not enable")
+        # Write the marker last so a pending task cannot scan during setup.
+        marker.touch(exist_ok=False)
+    except BaseException:
+        for task in tasks:
+            task.Enabled = False
+        raise
+    print("AUTO enabled. Four Windows tasks ready for the next session.")
+    return 0
+
+
+def deactivate():
+    assert_private(STATE)
+    (STATE / "HYBRID-ENABLED").unlink(missing_ok=True)
+    for task in installed_tasks():
+        task.Enabled = False
+    print("Local starts disabled. An active lease may finish.")
+
+
 def run(mode):
     if mode in ("intraday", "close", "delivery", "sync"):
         if not (STATE / "HYBRID-ENABLED").is_file():
@@ -224,9 +336,7 @@ def run(mode):
             return 0
         if (ROOT.parent / "DailyScanRunner" / "state" / "LIVE-ENABLED").exists():
             raise ValueError("Legacy PC runner is still enabled")
-    assert_private(STATE)
-    import win32crypt
-    cfg = json.loads(win32crypt.CryptUnprotectData((STATE / "config.dpapi").read_bytes(), None, None, None, 1)[1])
+    cfg = read_config()
     env = os.environ.copy()
     if mode == "sync":
         env["DAILY_SCAN_ARCHIVE_KEY"] = cfg["archive"]
@@ -238,10 +348,16 @@ def run(mode):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=("test", "test-tasks", "prepare", "register", "bootstrap", "configure", "status", "AUTO", "PC", "CLOUD", "intraday", "close", "delivery", "sync"))
+    p.add_argument("command", choices=("check", "activate", "deactivate", "test", "test-tasks", "prepare", "register", "bootstrap", "configure", "status", "AUTO", "PC", "CLOUD", "intraday", "close", "delivery", "sync"))
     a = p.parse_args()
     try:
-        if a.command == "test":
+        if a.command == "check":
+            check_setup()
+        elif a.command == "activate":
+            return activate()
+        elif a.command == "deactivate":
+            deactivate()
+        elif a.command == "test":
             test_private()
         elif a.command == "test-tasks":
             register_tasks(test=True)

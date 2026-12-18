@@ -28,3 +28,60 @@ class BootstrapTests(unittest.TestCase):
                 self.assertFalse((state/"HYBRID-ENABLED").exists())
                 self.assertFalse((state/"bootstrap.pending.dpapi").exists())
                 with self.assertRaises(ValueError):host.bootstrap()
+
+
+class ActivationTests(unittest.TestCase):
+    def setUp(self):
+        import datetime
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.state = Path(temporary.name)
+        self.marker = self.state / "HYBRID-ENABLED"
+        self.tasks = [Mock(Enabled=False, State=1) for _ in range(4)]
+        self.client = Mock()
+        self.client.send.return_value = {"preference": "AUTO", "active": None}
+        self.status = {"enabled": True, "ready": True, "active": None}
+        self.enterContext(patch.object(host, "STATE", self.state))
+        self.enterContext(patch.object(host, "check_setup", return_value=(self.tasks,self.client,self.status)))
+        self.flag = self.enterContext(patch.object(host.subprocess, "check_output", return_value="yes"))
+        clock = self.enterContext(patch("datetime.datetime", wraps=datetime.datetime))
+        clock.now.return_value = datetime.datetime(2026,12,19,8)
+
+    def test_requires_verified_cloud(self):
+        self.status["ready"] = False
+        self.assertEqual(host.activate(), 2)
+        self.client.send.assert_not_called()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(any(t.Enabled for t in self.tasks))
+
+    def test_github_gate(self):
+        self.flag.return_value = "no"
+        with self.assertRaises(ValueError):
+            host.activate()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(any(t.Enabled for t in self.tasks))
+
+    def test_all_tasks_and_rollback(self):
+        self.assertEqual(host.activate(), 0)
+        self.assertTrue(self.marker.exists())
+        self.assertTrue(all(t.Enabled for t in self.tasks))
+        with patch.object(host, 'assert_private'), patch.object(host, 'installed_tasks', return_value=self.tasks):
+            host.deactivate()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(any(t.Enabled for t in self.tasks))
+
+    def test_partial_enable_rolls_back(self):
+        class Broken:
+            State = 1
+            @property
+            def Enabled(self):
+                return False
+            @Enabled.setter
+            def Enabled(self, value):
+                if value:
+                    raise RuntimeError("mock failure")
+        self.tasks[2] = Broken()
+        with self.assertRaises(RuntimeError):
+            host.activate()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(any(t.Enabled for t in self.tasks))

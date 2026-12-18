@@ -25,17 +25,29 @@ bar.addAction('Refresh', view.reload)
 bar.addSeparator()
 label = QLabel('Website mode | Coordinator not configured')
 bar.addWidget(label)
-runner = Path(os.environ.get('LOCALAPPDATA','')) / 'DailyScanHybrid' / 'Run-Hybrid.ps1'
+root = Path(os.environ.get('LOCALAPPDATA','')) / 'DailyScanHybrid'
+python = root / 'venv' / 'Scripts' / 'python.exe'
+host = root / 'supervisor' / 'ops' / 'pc-runner' / 'windows_host.py'
+runner = root / 'Run-Hybrid.ps1'
+native = python.is_file() and host.is_file() and (root / 'state' / 'config.dpapi').is_file()
+configured = native or (runner.is_file() and (root / 'coordinator.xml').is_file())
 process = QProcess(window)
 def command(mode):
-    if process.state() != QProcess.ProcessState.NotRunning or not runner.is_file():
+    if process.state() != QProcess.ProcessState.NotRunning or not configured:
         return
-    process.start('powershell.exe',['-NoProfile','-File',str(runner),'-Mode',mode])
+    if native:
+        process.start(str(python), ['-B', str(host), mode])
+        return
+    process.start('powershell.exe' ,['-NoProfile','-File',str(runner),'-Mode',mode])
 def completed(code, _status):
     try:
         if code != 0: raise ValueError()
         data=json.loads(bytes(process.readAllStandardOutput()))
-        label.setText('Mode: '+data['preference']+' | Active: '+(data.get('active') or 'Idle').upper())
+        if 'enabled' not in data:
+            QTimer.singleShot(100, lambda:command('status'))
+            return
+        state = (data.get('active') or 'Idle').upper() if data['enabled'] else 'Hybrid disabled'
+        label.setText('Preference: '+data['preference']+' | '+state)
     except (ValueError,KeyError):
         label.setText('Coordinator unavailable | Website remains available')
     process.readAllStandardError()
@@ -43,7 +55,7 @@ process.finished.connect(completed)
 process.errorOccurred.connect(lambda _: label.setText('Coordinator unavailable'))
 for mode in ('AUTO','PC','CLOUD'):
     action=bar.addAction(mode,lambda checked=False,m=mode:command(m))
-    action.setEnabled(runner.is_file())
+    action.setEnabled(configured)
 timer=QTimer(window)
 timer.timeout.connect(lambda:command('status'))
 timer.start(15000)

@@ -12,6 +12,7 @@ MODES=("intraday","close","delivery")
 
 class Denied(Exception): pass
 class LeaseLost(BaseException): pass
+class FeedResponse(Exception): pass
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
@@ -23,14 +24,25 @@ class Client:
         self.actor,self.origin,self.key=actor,origin,key
         self.opener=urllib.request.build_opener(NoRedirect())
     def send(self,op,**body):
-        req=urllib.request.Request(self.origin+"/coordinate",method="POST",headers={"Authorization":"Bearer "+self.key,"Content-Type":"application/json","User-Agent":"DailyScanHybrid/1.0"},data=json.dumps({"actor":self.actor,"op":op,**body},allow_nan=False).encode())
+        req=urllib.request.Request(self.origin+"/coordinate",method="POST",headers={"Authorization":"Bearer "+self.key,"Content-Type":"application/json","User-Agent":"DailyScanHybrid/1.0"},data=json.dumps({"actor":self.actor,"op":op,**body},allow_nan=False,separators=(",",":")).encode())
         try:
             with self.opener.open(req,timeout=25) as res:
-                if res.status==204:return None
+                expected = 204 if op == "bridge" and body.get("path") == "result" else 200
+                if res.status != expected:
+                    raise Denied("Missing coordinator acknowledgement")
+                if expected == 204:return None
                 raw=res.read(4_000_001)
                 if len(raw)>4_000_000:raise Denied("Oversized response")
                 return json.loads(raw)
-        except (OSError,ValueError,urllib.error.URLError) as e:
+        except urllib.error.HTTPError as exc:
+            # An upstream feed outage should use the engine's rate-limit and WAIT handling.
+            # Never retry an expired or unauthorized lease.
+            exc.close()
+            if op == 'bridge' and exc.code in (401,429,500,502,503,504):
+                label = 'Upstox rate limit' if exc.code == 429 else 'Owner feed'
+                raise FeedResponse(f"{label} HTTP {exc.code}") from None
+            raise Denied("Coordinator rejected the request") from None
+        except (OSError,ValueError,urllib.error.URLError):
             raise Denied("Coordinator request failed") from None
 
 class Lease:
@@ -99,7 +111,10 @@ def run(mode,engine,state,client):
             def __init__(self):
                 self._last_result=None
             def _post(self,path,payload,expect):
-                result=lease.bridge(path,payload)
+                try:
+                    result=lease.bridge(path,payload)
+                except FeedResponse as error:
+                    raise owner.FeedError(str(error)) from None
                 if path=="result":
                     # Acknowledge and preserve the actual published snapshot locally.
                     stamp=str(payload.get("time_ist",""))
@@ -109,12 +124,15 @@ def run(mode,engine,state,client):
                 return result
         owner.OwnerJob=CoordinatedJob
         schedule.OwnerJob=CoordinatedJob
-        if schedule.skip_reason(mode,pd.Timestamp.now(tz="Asia/Kolkata"),holidays,CoordinatedJob()):return 0
+        reason = schedule.skip_reason(mode,pd.Timestamp.now(tz="Asia/Kolkata"),holidays,CoordinatedJob())
+        if reason:
+            print("No scan started:", reason)
+            return 0
         out=state/"latest"/(mode+".json");out.parent.mkdir(parents=True,exist_ok=True)
         sys.argv=["provider_owner_scan.py",mode,"--cloud-owner","--out",str(out)]+(["--watch"] if mode=="intraday" else [])
         rc=scanner.main()
         if rc==0 and mode!="intraday":
-            result=json.loads(out.read_text());name=result.get("private_pdf",{}).get("name")
+            result=json.loads(out.read_text(encoding="utf-8"));name=result.get("private_pdf",{}).get("name")
             if not name:return 2
             strategy="intraday" if mode=="close" else "delivery"
             for pause in (1,10,25,30):

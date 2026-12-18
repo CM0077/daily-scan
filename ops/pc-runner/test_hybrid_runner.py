@@ -41,3 +41,24 @@ class Tests(unittest.TestCase):
       self.assertEqual(json.loads(p.read_text()),{'generation':2})
       self.assertEqual(list(p.parent.iterdir()),[p])
 if __name__=='__main__':unittest.main()
+
+
+class TransportTests(unittest.TestCase):
+    def test_success_without_receipt_must_not_be_archived(self):
+        from contextlib import nullcontext
+        client=Client("pc","https://fixture.pages.dev","a"*43)
+        client.opener=Mock()
+        client.opener.open.return_value=nullcontext(Mock(status=200))
+        with self.assertRaises(Denied):
+            client.send("bridge",path="result",payload={})
+
+    def test_preserve_feed_pause_but_fence_expired_lease(self):
+        client=Client("pc","https://fixture.pages.dev","a"*43)
+        client.opener=Mock()
+        lease=Lease(client,"intraday")
+        lease.record={"id":"mock"}
+        for status,exc in ((429,FeedResponse),(409,LeaseLost)):
+            client.opener.open.side_effect=urllib.error.HTTPError("https://fixture.pages.dev",status,"test",{},None)
+            with self.assertRaises(exc):
+                lease.bridge("read",{})
+            self.assertEqual(lease.lost.is_set(),status==409)
