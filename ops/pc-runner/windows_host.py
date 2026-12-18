@@ -157,6 +157,48 @@ def register_tasks(test=False):
             for name in created:
                 folder.DeleteTask(name, 0)
 
+def bootstrap():
+    """Provision only dormant coordinator credentials; no scan or live cutover."""
+    import secrets
+    import win32crypt
+    from cryptography.fernet import Fernet
+    make_private(STATE)
+    if (STATE / "HYBRID-ENABLED").exists():
+        raise ValueError("Stop active scanner before provisioning")
+    cfg_path = STATE / "config.dpapi"
+    pending = STATE / "bootstrap.pending.dpapi"
+    # Validate the exact private repository before any GitHub write.
+    repo = json.loads(subprocess.check_output(
+        ["gh", "api", "repos/CM0077/daily-scan"], text=True, timeout=60))
+    if not repo.get("private") or repo.get("id") != 1495913792:
+        raise ValueError("Wrong private repository")
+    if cfg_path.exists():
+        raise ValueError("Configuration already exists")
+    if pending.exists():
+        cfg = json.loads(win32crypt.CryptUnprotectData(pending.read_bytes(), None, None, None, 1)[1])
+    else:
+        cfg = {"origin": "https://scan-k7m4q9.pages.dev",
+               "key": secrets.token_urlsafe(32),
+               "cloud": secrets.token_urlsafe(32),
+               "archive": Fernet.generate_key().decode()}
+        pending.write_bytes(win32crypt.CryptProtectData(json.dumps(cfg).encode(), "Daily Scan bootstrap", None, None, None, 1))
+    def put(command, value, cwd=None):
+        result = subprocess.run(command, input=value, text=True, cwd=cwd,
+                                capture_output=True, timeout=180)
+        if result.returncode:
+            raise RuntimeError("Credential provisioning failed; existing pending credentials retained")
+    for name, key in (("PC_KEY", "key"), ("CLOUD_KEY", "cloud")):
+        put(["npx.cmd", "--yes", "wrangler@latest", "secret", "put", name, "--config", "wrangler.jsonc"], cfg[key], HERE)
+    put(["gh", "secret", "set", "DAILY_SCAN_CLOUD_KEY", "--repo", "CM0077/daily-scan"], cfg["cloud"])
+    # GitHub origin is not secret; no active flag is set.
+    put(["gh", "variable", "set", "DAILY_SCAN_COORDINATOR_ORIGIN", "--repo", "CM0077/daily-scan"], cfg["origin"])
+    del cfg["cloud"]
+    tmp = STATE / "config.dpapi.tmp"
+    tmp.write_bytes(win32crypt.CryptProtectData(json.dumps(cfg).encode(), "Daily Scan", None, None, None, 1))
+    tmp.replace(cfg_path)
+    pending.unlink()
+    print("Dormant coordinator credentials provisioned; no scanning activated.")
+
 def configure():
     from hybrid_runner import Client
     from cryptography.fernet import Fernet
@@ -196,7 +238,7 @@ def run(mode):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=("test", "test-tasks", "prepare", "register", "configure", "status", "AUTO", "PC", "CLOUD", "intraday", "close", "delivery", "sync"))
+    p.add_argument("command", choices=("test", "test-tasks", "prepare", "register", "bootstrap", "configure", "status", "AUTO", "PC", "CLOUD", "intraday", "close", "delivery", "sync"))
     a = p.parse_args()
     try:
         if a.command == "test":
@@ -208,6 +250,8 @@ def main():
         elif a.command == "prepare":
             make_private(STATE)
             print("Private state prepared; no scanning activated.")
+        elif a.command == "bootstrap":
+            bootstrap()
         elif a.command == "configure":
             configure()
         else:

@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Coordinator, session, due} from './coordinator.mjs';
-function setup(time='09:12:00'){
+function setup(time='09:12:00',active='yes'){
  let now=Date.parse('2026-12-21T'+time+'+05:30'),calls=[],map=new Map();
- const env={PC_KEY:'p'.repeat(43),CLOUD_KEY:'c'.repeat(43),BRIDGE_PROOF:'b'.repeat(43),BRIDGE_ORIGIN:'https://fixture.pages.dev',VERIFIED_HOLIDAYS:'{"2026-12-25":"holiday"}',BACKEND:{fetch:async req=>{calls.push(new URL(req.url).pathname);return new Response(null,{status:204})}}};
+ const env={PC_KEY:'p'.repeat(43),CLOUD_KEY:'c'.repeat(43),HYBRID_ACTIVE:active,BRIDGE_ORIGIN:'https://fixture.pages.dev',VERIFIED_HOLIDAYS:'{"2026-12-25":"holiday"}',BACKEND:{fetch:async req=>{calls.push(new URL(req.url).pathname);return new Response(null,{status:204})}}};
  const c=new Coordinator({storage:{get:async k=>structuredClone(map.get(k)),put:async(k,v)=>map.set(k,structuredClone(v))}},env,()=>now);
  const call=async(actor,op,more={},opt={})=>{const resp=await c.fetch(new Request('https://fixture.test/coordinate',{method:'POST',headers:{Authorization:'Bearer '+(opt.key||env[actor.toUpperCase()+'_KEY'])},body:JSON.stringify({actor,op,mode:'intraday',...more})}));return {status:resp.status,data:resp.status===204?null:await resp.json()}};
  return {call,calls,advance:ms=>now+=ms};
@@ -58,4 +58,13 @@ test('fallback only after absence, throttled, PC-only excludes cloud',async()=>{
  advance(301000);
  await call('pc','preference',{preference:'PC'});
  assert.equal((await call('cloud','fallback')).data.dispatch,false);
+});
+
+test('dormant coordinator cannot claim, dispatch or bridge',async()=>{
+ const {call}=setup('09:20:00','no');
+ assert.equal((await call('pc','status')).data.enabled,false);
+ await call('pc','preference',{preference:'AUTO'});
+ assert.equal((await call('pc','claim')).status,409);
+ assert.equal((await call('cloud','fallback')).status,409);
+ assert.equal((await call('pc','bridge',{path:'read',payload:{}})).status,409);
 });

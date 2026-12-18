@@ -25,12 +25,13 @@ export class Coordinator {
   let {lease,preference}=old;
   const alive=lease&&lease.until>now&&lease.day===s.day;
   const valid=alive&&lease.actor===actor&&lease.id===body.id&&lease.mode===body.mode;
-  if(body.op==='status')return json({preference,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
+  if(body.op==='status')return json({enabled:this.env.HYBRID_ACTIVE==='yes',preference,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
   if(body.op==='preference'){
    if(actor!=='pc'||!preferences.has(body.preference))return json({error:'invalid preference'},403);
    // Do not interrupt a scan already underway. Preference is applied on the next acquisition.
    await store.put('control',{preference:body.preference,lease});return json({preference:body.preference,active:alive?lease.actor:null});
   }
+  if(this.env.HYBRID_ACTIVE!=='yes'&&body.op!=='release')return json({error:'hybrid inactive'},409);
   if(!modes.has(body.mode))return json({error:'invalid mode'},400);
   if(body.op!=='release'&&!(due(body.mode,s)||(body.op==='renew'&&body.mode==='intraday'&&s.active&&s.m>=871&&s.m<875)))return json({error:'outside window'},409);
   if(body.op==='fallback'){
@@ -58,6 +59,7 @@ export class Coordinator {
   return json({error:'unknown operation'},400);
  }
  async bridge(body,actor){
+  if(this.env.HYBRID_ACTIVE!=='yes')return json({error:'hybrid inactive'},409);
   const record=await this.state.storage.get('control'),l=record?.lease,now=this.clock();
   const s=session(now,JSON.parse(this.env.VERIFIED_HOLIDAYS||'{}'));
   if(!l||l.until<=now||l.id!==body.id||l.actor!==actor||l.mode!==body.mode||l.day!==s.day||!(due(l.mode,s)||(l.mode==='intraday'&&s.active&&s.m>=871&&s.m<875)))return json({error:'lease expired'},409);
@@ -65,9 +67,12 @@ export class Coordinator {
   if(!['read','result','state'].includes(path)||!payload||typeof payload!=='object')return json({error:'bad route'},400);
   const strategy=l.mode==='close'?'intraday':l.mode;
   if(path==='result'&&(payload.mode!==strategy||payload.kind||String(payload.session??payload.time_ist??'').slice(0,10)!==s.day))return json({error:'bad snapshot'},400);
-  if(!/^https:\/\/[a-z0-9.-]+\.(?:pages|workers)\.dev$/.test(this.env.BRIDGE_ORIGIN||'')||!/^[A-Za-z0-9_-]{43}$/.test(this.env.BRIDGE_PROOF||''))return json({error:'bridge unavailable'},503);
-  const request=new Request(this.env.BRIDGE_ORIGIN+'/_publish/upstox/'+path,{method:'POST',headers:{'Authorization':'Bearer '+this.env.BRIDGE_PROOF,'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  // A service binding invokes only the existing private Upstox bridge.
+  if(!/^https:\/\/[a-z0-9.-]+\.pages\.dev$/.test(this.env.BRIDGE_ORIGIN||'')||!this.env.BACKEND?.fetch)return json({error:'bridge unavailable'},503);
+  const data=JSON.stringify(payload), size=new TextEncoder().encode(data).length;
+  if(size>(path==='result'?1500000:512))return json({error:'too large'},413);
+  const request=new Request(this.env.BRIDGE_ORIGIN+'/_publish/upstox/'+path,{method:'POST',headers:{'Content-Type':'application/json','Content-Length':String(size)},body:data});
+  // BACKEND must target the private named CoordinatorBridge service entrypoint,
+  // never the publicly reachable default Worker fetch handler.
   const result=await this.env.BACKEND.fetch(request);
   if(result.status===204&&path==='result'&&l.mode!=='intraday'&&payload.private_pdf?.name)
    await this.state.storage.put('done:'+s.day+':'+l.mode,true);

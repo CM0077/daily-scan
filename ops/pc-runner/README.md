@@ -15,7 +15,7 @@ the PC heartbeat expires. The cloud may retain ownership until its session ends.
 - Deploy coordinator.mjs in a separate Worker using a named Durable Object
   binding COORDINATOR (class Coordinator), SQLite DO migration and service
   binding BACKEND to the private owner bridge. Set BRIDGE_ORIGIN to the exact
-  existing private origin, BRIDGE_PROOF to the owner-job HMAC proof, verified
+  existing private origin and bind BACKEND exclusively to the named internal CoordinatorBridge entrypoint (requires a reviewed portal change), verified
   2026 holidays from the pinned engine, distinct random PC_KEY and CLOUD_KEY,
   plus a narrowly scoped private-repository Actions dispatch credential.
   Do not enable HYBRID_ACTIVE yet. Configure a five-minute cron trigger.
@@ -54,3 +54,5 @@ existing cloud runner until the above cutover is tested.
 Windows uses NTFS ACLs, not POSIX mode bits. The pinned engine's owner-only mode-bit test is Linux-specific; leave the immutable engine unchanged. The Windows setup protects the state directory with explicit current-user and SYSTEM permissions and checks that ACL before each active scan or sync. Run Test-PrivateState.ps1 to test the equivalent Windows permission check in an isolated temporary folder.
 
 For Windows systems that prohibit PowerShell scripts, the separate Python Windows host uses pywin32 for NTFS ACLs and Windows DPAPI. Install pywin32 in the engine venv, use windows_host.py test and then prepare. This does not modify execution policy. The Python host can configure the coordinator and run authorized commands after cutover; the register command creates four disabled tasks using Windows Task Scheduler COM. Use test-tasks to verify isolated disabled tasks that are removed after testing. Enable only at coordinated cutover.
+
+The bootstrap command generates independent credentials locally, validates the private repo ID, writes only coordinator PC_KEY/CLOUD_KEY and the matching GitHub cloud secret/neutral origin, and saves PC and archive keys using DPAPI. It does not publish or enable scans. Do not share the key material. Archive key recovery needs a separate owner-controlled backup before activation.
