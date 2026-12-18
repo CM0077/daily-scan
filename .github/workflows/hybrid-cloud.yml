@@ -1,0 +1,63 @@
+name: Hybrid cloud backup (activation gated)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        required: true
+        options:
+          - intraday
+          - close
+          - delivery
+          - status
+      day:
+        description: IST session date from the backup dispatcher
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: hybrid-cloud
+  cancel-in-progress: false
+jobs:
+  gated:
+    if: github.ref == 'refs/heads/professional-upgrade' && (inputs.mode == 'status' || vars.DAILY_SCAN_HYBRID_ACTIVE == 'yes')
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: supervisor
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.mode != 'status'
+        with:
+          ref: 0f5b8eecfbad114bb15662a7e92226e82df70613
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: inputs.mode != 'status'
+        run: python -m pip install -r engine/requirements.txt tzdata
+      - env:
+          DAILY_SCAN_COORDINATOR_ORIGIN: ${{ vars.DAILY_SCAN_COORDINATOR_ORIGIN }}
+          DAILY_SCAN_COORDINATOR_KEY: ${{ secrets.DAILY_SCAN_CLOUD_KEY }}
+          MODE: ${{ inputs.mode }}
+          SESSION_DAY: ${{ inputs.day }}
+        run: |
+          set -euo pipefail
+          umask 077
+          app=supervisor/ops/pc-runner/hybrid_runner.py
+          if [[ "$MODE" == status ]]; then
+            python -B "$app" status --actor cloud
+            exit 0
+          fi
+          case "$MODE" in intraday|close|delivery) ;; *) exit 2 ;; esac
+          if [[ "$SESSION_DAY" != "$(TZ=Asia/Kolkata date +%F)" ]] || (( 10#$(TZ=Asia/Kolkata date +%H%M) >= 1700 )); then
+            echo "::notice::Session expired. No scan started."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/hybrid"
+          touch "$RUNNER_TEMP/hybrid/HYBRID-ENABLED"
+          python -B "$app" "$MODE" --actor cloud --engine "$GITHUB_WORKSPACE/engine" --state "$RUNNER_TEMP/hybrid"

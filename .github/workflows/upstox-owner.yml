@@ -39,7 +39,7 @@ concurrency:
 jobs:
   owner-scan:
     name: Scan privately with Upstox only
-    if: github.ref == 'refs/heads/professional-upgrade'
+    if: github.ref == 'refs/heads/professional-upgrade' && vars.DAILY_SCAN_HYBRID_ACTIVE != 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 358
     steps:

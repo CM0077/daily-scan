@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createHmac} from 'node:crypto';
+import {Coordinator, fallback} from './coordinator.mjs';
+import gateway from './pages-gateway/production/_worker.js';
+import {coordinatorRequest,createApp} from '../../share-key/private-worker.mjs';
+import {hybridDispatch} from '../opening-backup/worker.mjs';
+
+const origin='https://scan-k7m4q9.pages.dev', day='2026-12-21';
+const time=t=>Date.parse(day+'T'+t+':00+05:30');
+const report=mode=>'upstox_'+mode+'_'+day+'.pdf';
+function snapshot(mode='intraday',pdf=false){
+  const result={mode,session:day,time_ist:day+'T09:20:10+05:30',data_source:'Upstox V3 OHLCV',
+    status:'WAIT',signals:[],lookup:[],events:[{type:'mock'}]};
+  if(pdf)result.private_pdf={name:report(mode),base64:btoa('%PDF-1.4\n%%EOF')};
+  return result;
+}
+
+function setup(at='09:20'){
+  let now=time(at);
+  const data=new Map(),store=new Map(),dispatched=[];
+  const portal={
+    ENABLE_ACCESS:'yes',HYBRID_ONLY:'yes',ACCESS_SESSION_SECRET:'s'.repeat(43),PUBLISH_TOKEN:'t'.repeat(43),
+    UPSTOX_ANALYTICS_TOKEN:'x'.repeat(32),SITE_ORIGIN:'https://daily-scan-private-portal.christojohnmathew01.workers.dev',
+    ACCESS_DB:{prepare(){throw Error('Unexpected authentication read')}},
+    PRIVATE:{get:async(k,t)=>t==='json' && data.has(k)?JSON.parse(new TextDecoder().decode(data.get(k))):data.get(k),
+             put:async(k,v)=>data.set(k,v)},
+  };
+  const repo={private:true,id:1495913792,full_name:'CM0077/daily-scan',default_branch:'professional-upgrade'};
+  async function github(url,opts){
+    assert.equal(opts.redirect,'manual');
+    const base='https://api.github.com/repos/CM0077/daily-scan';
+    if(url===base)return Response.json(repo);
+    assert.equal(url,base+'/actions/workflows/hybrid-cloud.yml/dispatches');
+    assert.equal(opts.method,'POST');
+    dispatched.push(JSON.parse(opts.body));
+    return new Response(null,{status:204});
+  }
+  const env={
+    PC_KEY:'p'.repeat(43),CLOUD_KEY:'c'.repeat(43),HYBRID_ACTIVE:'yes',BRIDGE_ORIGIN:origin,
+    VERIFIED_HOLIDAYS:'{"2026-12-25":"holiday"}',
+    BACKEND:{fetch:req=>coordinatorRequest(req,portal)},
+    DISPATCH:{fetch:req=>hybridDispatch(req,{NSE_GITHUB_TOKEN:'test'},github,()=>new Date(now))}
+  };
+  const coordinator=new Coordinator({storage:{
+    get:async k=>structuredClone(store.get(k)),put:async(k,v)=>store.set(k,structuredClone(v))
+  }},env,()=>now);
+  env.COORDINATOR={idFromName:n=>n,get:()=>coordinator};
+  portal.HYBRID_COORDINATOR=coordinator;
+  const app=createApp();
+  const post=(url,token,body)=>{
+    const text=JSON.stringify(body);
+    return gateway.fetch(new Request(origin+url,{method:'POST',body:text,headers:{
+      'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(text)),Authorization:'Bearer '+token
+    }}),{BACKEND:{fetch:req=>app.fetch(req,portal)}});
+  };
+  const direct=(route,body)=>post('/_publish/upstox/'+route,
+    createHmac('sha256',portal.PUBLISH_TOKEN).update('daily-scan:owner-upstox-job:v1').digest('base64url'),body);
+  const call=(actor,op,fields={})=>post('/coordinate',env[actor.toUpperCase()+'_KEY'],{actor,op,...fields});
+  const claim=async(actor,mode='intraday')=>{
+    const r=await call(actor,'claim',{mode});
+    assert.equal(r.status,200);const {id}=await r.json();
+    return {bridge:(path,payload)=>call(actor,'bridge',{mode,id,path,payload}),
+            release:()=>call(actor,'release',{mode,id})};
+  };
+  return {portal,env,repo,call,claim,direct,data,store,dispatched,at:t=>now=time(t),tick:()=>fallback(env,now)};
+}
+
+test('authenticated gateway, portal, coordinator, feed read and snapshot receipt',async t=>{
+  const h=setup();
+  assert.equal((await h.call('pc','status').then(r=>r.json())).ready,true);
+  await h.call('pc','preference',{preference:'AUTO'});
+  const pc=await h.claim('pc');
+  const reader=t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    assert.equal(String(url),'https://api.upstox.com/v3/historical-candle/intraday/NSE_INDEX%7CNifty%2050/minutes/5');
+    assert.equal(opts.redirect,'manual');
+    return Response.json({data:{candles:[]}});
+  });
+  const read=await pc.bridge('read',{path:'/v3/historical-candle/intraday/NSE_INDEX%7CNifty%2050/minutes/5'});
+  assert.equal(read.status,200);
+  assert.equal(reader.mock.callCount(),1);
+  assert.deepEqual((await read.json()).data.candles,[]);
+  assert.equal((await pc.bridge('result',snapshot())).status,204);
+  const state=await pc.bridge('state',{mode:'intraday'});
+  assert.deepEqual((await state.json()).events,[{type:'mock'}]);
+  assert.equal((await h.direct('result',snapshot())).status,409);
+  assert.equal((await h.direct('state',{mode:'intraday'})).status,200);
+  assert.equal((await pc.bridge('result',{...snapshot(),kind:'research'})).status,400);
+  assert.equal((await pc.bridge('result',snapshot('intraday',true))).status,400);
+  assert.equal((await pc.bridge('result',{...snapshot(),session:'2026-12-18'})).status,400);
+});
+
+test('no double publish on network loss, backup dispatch, late PC reconnect and clean handback',async()=>{
+  const h=setup('08:49');
+  await h.call('pc','preference',{preference:'AUTO'});
+  const first=await h.claim('pc');
+  h.at('09:11');await h.tick();assert.equal(h.dispatched.length,0);
+  h.at('09:12');await h.tick();await h.tick();
+  assert.deepEqual(h.dispatched,[{ref:'professional-upgrade',inputs:{mode:'intraday',day}}]);
+  const cloud=await h.claim('cloud');
+  h.at('09:13');await h.tick();
+  assert.equal((await first.bridge('result',snapshot())).status,409);
+  assert.equal((await h.call('pc','claim',{mode:'intraday'})).status,409);
+  assert.equal(h.dispatched.length,1);
+  assert.equal((await cloud.bridge('result',snapshot())).status,204);
+  assert.equal((await cloud.release()).status,200);
+  const pc=await h.claim('pc');
+  assert.equal((await cloud.bridge('result',snapshot())).status,409);
+  assert.deepEqual((await (await pc.bridge('state',{mode:'intraday'})).json()).events,[{type:'mock'}]);
+});
+
+test('both reports need a stored, dated PDF receipt before suppressing retries',async()=>{
+  const h=setup('15:34');
+  await h.call('pc','preference',{preference:'AUTO'});
+  for(const [mode,strategy,at] of [['close','intraday','15:34'],['delivery','delivery','16:10']]){
+    h.at(at);
+    const pc=await h.claim('pc',mode);
+    assert.equal((await pc.bridge('result',snapshot(strategy,true))).status,204);
+    const key='done:'+day+':'+mode;
+    assert.equal(h.store.has(key),false);
+    const response=await pc.bridge('state',{mode:strategy});
+    assert.deepEqual((await response.json()).report_files,[report(strategy)]);
+    assert.ok(h.data.has('owner-upstox/reports/'+report(strategy)));
+    assert.equal(h.store.get(key),true);
+    await pc.release();
+    assert.equal((await h.call('pc','claim',{mode})).status,409);
+  }
+  h.at('16:22');await h.tick();
+  assert.equal(h.dispatched.length,0);
+});
+
+test('backup retries missing close after Delivery, respects 17:00 and private repository identity',async()=>{
+  const h=setup('16:12');
+  h.store.set('done:'+day+':delivery',true);
+  await h.tick();
+  assert.equal(h.dispatched[0].inputs.mode,'close');
+  h.at('16:19');h.repo.private=false;
+  await assert.rejects(h.tick,/Backup dispatch failed/);
+  h.at('17:00');await h.tick();
+  assert.equal(h.dispatched.length,1);
+});
+
+test('pending cutover, wrong service and disabled coordinator stay inert',async()=>{
+  const h=setup();
+  h.portal.HYBRID_ONLY='no';
+  assert.deepEqual(await (await h.call('cloud','probe')).json(),{connected:true,exclusive:false});
+  assert.equal((await h.call('cloud','claim',{mode:'intraday'})).status,503);
+  assert.equal((await h.direct('result',snapshot())).status,204);
+  h.portal.HYBRID_ONLY='yes';
+  h.env.DISPATCH=null;
+  assert.equal((await h.call('cloud','claim',{mode:'intraday'})).status,503);
+  h.env.HYBRID_ACTIVE='no';
+  await h.tick();assert.equal(h.dispatched.length,0);
+  assert.equal((await h.call('pc','claim',{mode:'intraday'})).status,409);
+  assert.equal((await h.call('pc','status').then(r=>r.json())).ready,false);
+});
