@@ -37,10 +37,15 @@ $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhen
 $settings.Enabled = $false
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $runner = Join-Path $root 'Run-Hybrid.ps1'
-$schedules = @{intraday=@('08:49')+@(0..62 | ForEach-Object { ([datetime]'09:20').AddMinutes(5*$_).ToString('HH:mm') });close=@('15:34','15:44','15:54');delivery=@('16:10','16:20','16:35','16:45');sync=@('22:00')}
+$schedules = @{intraday=@('08:49','09:20');close=@('15:34','15:44','15:54');delivery=@('16:10','16:20','16:35','16:45');sync=@('22:00')}
 foreach ($mode in $schedules.Keys) {
     $action = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -File "'+$runner+'" -Mode '+$mode) -WorkingDirectory $root
     $triggers = @($schedules[$mode] | ForEach-Object { New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At (Get-Date -Date $_) })
+    if ($mode -eq 'intraday') {
+        # Two weekly triggers, not 64 separate triggers (Task Scheduler limit).
+        $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date -Date '09:20') -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Minutes 311)
+        $triggers[1].Repetition = $repeat.Repetition
+    }
     if ($mode -ne 'sync') { $triggers += New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name) }
     $name = 'Daily Scan Hybrid - '+$mode
     Register-ScheduledTask -TaskName $name -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Force | Out-Null
