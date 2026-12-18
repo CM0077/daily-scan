@@ -1,34 +1,43 @@
 {
   "version": 1,
-  "checked_at": "2026-12-17T21:59:39+05:30",
+  "checked_at": "2026-12-18T14:03:48+05:30",
   "status": "verified",
   "items": [
     {
       "category": "CRUDE",
       "status": "market_move",
-      "headline": "Brent extends rally, up 3.1% to $88.83 on Gulf supply concerns",
-      "impact": "Brent was up 3.1% at 18:44 IST after gaining 3.6% the prior session. Sustained higher oil prices could widen India’s import bill and add to inflation pressure.",
+      "headline": "Gulf tanker attacks put oil supply back in focus",
+      "impact": "Brent was up about 5.6% for the week on Friday morning. A sustained rise could increase India’s import bill and put pressure on fuel-intensive businesses.",
       "source": "Reuters",
-      "url": "https://www.reuters.com/business/energy/oil-prices-rise-middle-east-tanker-attacks-revive-supply-concerns-2026-12-17/",
-      "published_at": "2026-12-17T01:28:11Z"
+      "url": "https://www.reuters.com/world/india/indian-shares-likely-open-higher-elevated-crude-prices-weigh-2026-12-18/",
+      "published_at": "2026-12-18T02:32:19Z"
     },
     {
-      "category": "TRADE",
-      "status": "confirmed",
-      "headline": "India and EU sign trade pact alongside €500 million climate package",
-      "impact": "The EU pledged support to cut emissions in Indian industries and supply chains. India is not exempt from the EU’s carbon levy, and the trade pact’s tariff cuts are not yet in effect.",
+      "category": "INDIA_TAX",
+      "status": "in_force",
+      "headline": "India cuts export taxes on diesel and aviation fuel",
+      "impact": "The change took effect on 17 December. It reduces the tax cost for refiners exporting these fuels. Domestic pump prices depend on other factors.",
       "source": "Reuters",
-      "url": "https://www.reuters.com/world/india/india-secures-eu-carbon-rule-safeguards-funding-alongside-landmark-trade-pact-2026-12-16/",
-      "published_at": "2026-12-16T15:15:55Z"
+      "url": "https://www.reuters.com/world/india/india-slashes-windfall-tax-diesel-jet-fuel-exports-2026-12-17/",
+      "published_at": "2026-12-17T14:30:55Z"
     },
     {
-      "category": "INFLATION",
-      "status": "confirmed",
-      "headline": "India flash PMI jumps to 58.2 as selling-price inflation picks up",
-      "impact": "Business growth beat the 56.5 forecast as manufacturing and services strengthened. Selling prices rose at their fastest pace in four months, adding to RBI inflation concerns.",
+      "category": "GLOBAL",
+      "status": "announced",
+      "headline": "Bank of Japan raises its policy rate by 0.25 percentage points to 1.5%",
+      "impact": "Higher yen borrowing costs could affect investors who borrow in yen to buy other assets, including emerging-market equities.",
       "source": "Reuters",
-      "url": "https://www.reuters.com/markets/asia/india-business-growth-hits-7-month-high-confidence-dips-pmi-shows-2026-12-16/",
-      "published_at": "2026-12-16T05:05:00Z"
+      "url": "https://www.reuters.com/markets/asia/boj-raises-interest-rates-31-year-high-2026-12-18/",
+      "published_at": "2026-12-18T03:00:46Z"
+    },
+    {
+      "category": "FED",
+      "status": "confirmed",
+      "headline": "US Fed officials differ on how far rates should rise in 2027",
+      "impact": "Officials voiced concerns about inflation but made no new rate decision in these remarks. Shifts in US rate expectations can affect the rupee and foreign investment flows.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/markets/us/feds-hammack-says-a-few-more-rate-hikes-needed-2026-12-17/",
+      "published_at": "2026-12-17T12:43:17Z"
     }
   ]
 }
