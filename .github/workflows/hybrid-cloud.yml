@@ -1,0 +1,41 @@
+name: Hybrid cloud backup (activation gated)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        required: true
+        options:
+          - intraday
+          - close
+          - delivery
+permissions:
+  contents: read
+concurrency:
+  group: hybrid-cloud
+  cancel-in-progress: false
+jobs:
+  gated:
+    if: vars.DAILY_SCAN_HYBRID_ACTIVE == 'yes' && github.ref == 'refs/heads/professional-upgrade'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: supervisor
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f5b8eecfbad114bb15662a7e92226e82df70613
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r engine/requirements.txt tzdata
+      - run: mkdir -p "$RUNNER_TEMP/hybrid"; touch "$RUNNER_TEMP/hybrid/HYBRID-ENABLED"
+      - env:
+          DAILY_SCAN_COORDINATOR_ORIGIN: ${{ vars.DAILY_SCAN_COORDINATOR_ORIGIN }}
+          DAILY_SCAN_COORDINATOR_KEY: ${{ secrets.DAILY_SCAN_CLOUD_KEY }}
+          MODE: ${{ inputs.mode }}
+        run: python -B supervisor/ops/pc-runner/hybrid_runner.py "$MODE" --actor cloud --engine "$GITHUB_WORKSPACE/engine" --state "$RUNNER_TEMP/hybrid"

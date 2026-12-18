@@ -1,0 +1,52 @@
+name: Hybrid desktop validation
+on:
+  pull_request:
+    paths:
+      - 'ops/pc-runner/**'
+      - '.github/workflows/hybrid-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ops/pc-runner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install 'cryptography>=44,<47'
+      - run: python -B -m unittest -v test_hybrid_runner test_nightly_sync
+      - run: node --test coordinator.test.mjs
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'PySide6>=6.8,<7' 'pyinstaller>=6.12,<7'
+      - run: python -m PyInstaller --noconfirm --onedir --windowed --name DailyScan ops/pc-runner/desktop_web.py
+      - shell: pwsh
+        run: |
+          if (-not (Test-Path dist/DailyScan/DailyScan.exe)) { throw 'Executable missing' }
+          foreach ($f in @('Setup-Hybrid.ps1','Run-Hybrid.ps1','hybrid_runner.py','nightly_sync.py')) {
+            Copy-Item "ops/pc-runner/$f" dist/DailyScan/
+            if ($f.EndsWith('.ps1')) {
+              $tokens = $null; $errors = $null
+              [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "dist/DailyScan/$f"),[ref]$tokens,[ref]$errors) | Out-Null
+              if ($errors.Count) { throw 'PowerShell parse failed' }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DailyScan-Windows
+          path: dist/DailyScan
+          if-no-files-found: error
+          retention-days: 7
