@@ -1,3 +1,4 @@
+import './test-portal-display-context.mjs';
 import './test-portal-scan-status.mjs';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
