@@ -1,0 +1,22 @@
+// Presentation-only function for the current private portal after its cadence transform.
+export function ownerDisplayContext(html){
+  const edit=(a,b)=>{if(!html.includes(b)&&html.split(a).length===2)html=html.replace(a,()=>b)};
+  edit("if(line.textContent!==note)line.textContent=note;", "line.hidden=isDelivery();if(line.textContent!==note)line.textContent=note;");
+  edit("plain('ownerTrend',c.live?", "plain('ownerTrend',c.live&&(!isDelivery()||sessionOf(s)===overviewDate(c.local))?");
+  edit("'Daily close loaded'", "'Close · '+last");
+  edit("modeButtons();showRoute();render()", "modeButtons();showRoute();render();drawRefresh()");
+  edit("const available=dateKey(q.time)===day&&isNum(q.price);", "const available=dateKey(q.time)===day&&isNum(q.price)&&Number.isFinite(timestamp(q.time))&&age(q.time)>=0;");
+  edit("const context=available?(day!==actualDay?' · Previous day':q.delayed?' · Delayed':''):'';", "const context=available?' · '+timestr(q.time).slice(11,16)+' IST'+(day!==actualDay?' · Previous day':q.delayed?' · Delayed':''):'';");
+  edit("line.append(b(delta===null?'WAIT':delta===0?'NEUTRAL':tone.toUpperCase(),delta===null?'wait':tone),", "const oldQuote=available&&(failed||q.delayed||day!==actualDay||!(age(q.time)>=0&&age(q.time)<5));line.append(oldQuote?b('SNAPSHOT','neutral'):b(delta===null?'WAIT':delta===0?'NEUTRAL':tone.toUpperCase(),delta===null?'wait':tone),");
+  edit("const watch=c.ready?list(s.watches):[];", `const stamp=timestamp(s.candle_end), published=timestamp(s.time_ist);
+ const watchMinute=(stamp-timestamp(c.local.day+'T00:00:00+05:30'))/60000;
+ const recordedWatch=!c.ready&&!failed&&!isDelivery()&&ownerView()&&!historicalScan(s)
+   &&s.mode==='intraday'&&s.data_source==='Upstox V3 OHLCV'&&['BUY','DO_NOT_BUY'].includes(norm(s.status))
+   &&m.received>0&&list(s.watches).length>0&&m.watch_count===s.watches.length
+   &&published>=stamp&&published<=Date.now()&&age(s.candle_end)>=5
+   &&ownerSessionPlan(c.local.day).includes(watchMinute)&&ownerSlot(c.local).slots[String(watchMinute)]==='ok';
+ const watch=c.ready||recordedWatch?list(s.watches):[];
+ if(recordedWatch)plain('watchIntro','Recorded WATCH · '+timestr(s.candle_end)+' · Historical prices only. No current entry signal.');
+ if(c.ready&&isDelivery()&&c.evaluated!==c.local.day)plain('watchIntro','Delivery WATCH · Close '+c.evaluated+' · Previous session. No current entry signal.');`);
+  return html;
+}
