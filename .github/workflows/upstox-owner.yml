@@ -128,12 +128,22 @@ jobs:
           counts = qa.receipt_counts(ledger, day)
           if prior.get("healthy_scan_session") != day or counts["timely"] != sum(counts.values()):
               raise SystemExit("Recovery requires a complete, acknowledged session.")
-          if (ledger["trials"] or ledger["fills"] or ledger["forecasts"] or
+          print("Saved records:", len(ledger["trials"]), "experimental candidates,",
+                len(ledger["fills"]), "signal acknowledgements,",
+                len(ledger["forecasts"]), "forecasts")
+          if (ledger["fills"] or ledger["forecasts"] or
+              any(t.get("paper") for t in ledger["trials"].values()) or
               prior.get("outcome_sessions", {}).get(day) or
               any(row.get("session") == day and row.get("side") == "BUY"
                   for row in prior.get("dashboard_history", []))):
               raise SystemExit("Outcomes require additional prices. Leaving the saved session unchanged.")
           result = closing_pass(None, {}, now, holidays, prior)
+          # A trial is an experiment, never an entry. Without candles, every
+          # paper outcome must remain missing and outside measured returns.
+          trials = result.get("paper_candidates", [])
+          if (result.get("outcomes") or len(trials) != len(ledger["trials"]) or
+              any(t.get("paper", {}).get("state") != "missing" for t in trials)):
+              raise SystemExit("Recovery would alter a recorded outcome.")
           if result.get("private_pdf", {}).get("name") != expected or result.get("metrics", {}).get("coverage") != counts:
               raise SystemExit("Unable to verify the stored-only report.")
           if str(pd.Timestamp.now(tz="Asia/Kolkata").date()) != day:
