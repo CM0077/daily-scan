@@ -172,3 +172,34 @@ export default {
     }
   }
 };
+
+// Internal service only. Never expose a dispatch route on the default Worker.
+// Limit both the destination and payload even when called by another Worker.
+export async function hybridDispatch(req, env, fetcher=fetch, clock=()=>new Date()) {
+  const u = new URL(req.url);
+  if (req.method !== 'POST' || u.origin !== 'https://dispatch.invalid' || u.search ||
+      !['/ready', '/dispatch'].includes(u.pathname)) return new Response(null,{status:404});
+  if (!env.NSE_GITHUB_TOKEN) return new Response(null,{status:503});
+  if (u.pathname === '/ready') return new Response(null,{status:204});
+  const {day,mode} = await req.json();
+  const allowed = () => {
+    const at = session(clock());
+    return day === at.day && day.startsWith('2026-') && !Object.hasOwn(verifiedCalendar,day) &&
+      at.week > 0 && at.week < 6 && at.minute < 1020 &&
+      (mode === 'intraday' ? at.minute >= 552 && at.minute < 871 :
+        mode === 'close' ? at.minute >= 936 : mode === 'delivery' && at.minute >= 972);
+  };
+  if (!allowed()) return new Response(null,{status:409});
+  const root = 'https://api.github.com/repos/CM0077/daily-scan';
+  const headers = {'User-Agent':'DailyScanHybrid/1.0',Accept:'application/vnd.github+json',
+    Authorization:'Bearer '+env.NSE_GITHUB_TOKEN};
+  const repo = await (await request(fetcher, root, 'Private repository', {headers,cache:'no-store'})).json();
+  if (repo.id !== 1495913792 || repo.private !== true || repo.default_branch !== REF ||
+      repo.full_name !== 'CM0077/daily-scan') return new Response(null,{status:409});
+  if (!allowed()) return new Response(null,{status:409});
+  await request(fetcher, root + '/actions/workflows/hybrid-cloud.yml/dispatches', 'Cloud fallback', {
+    method:'POST', headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({ref:REF,inputs:{mode,day}}),
+  });
+  return new Response(null,{status:204});
+}

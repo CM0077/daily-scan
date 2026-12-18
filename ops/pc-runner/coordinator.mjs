@@ -13,6 +13,18 @@ export function session(now,holidays){
  return {day,m,active:d.getUTCFullYear()===2026&&d.getUTCDay()>0&&d.getUTCDay()<6&&!Object.hasOwn(holidays,day)};
 }
 export function due(mode,s){return s.active&&s.m<1020&&(mode==='intraday'?s.m>=525&&s.m<871:mode==='close'?s.m>=932:s.m>=970)}
+async function connections(env) {
+ try {
+  if(!env.BACKEND?.fetch || !env.DISPATCH?.fetch || !env.BRIDGE_ORIGIN)return false;
+  const [bridge,dispatch]=await Promise.all([
+   env.BACKEND.fetch(new Request(env.BRIDGE_ORIGIN+'/_hybrid/ready',{method:'POST'})),
+   env.DISPATCH.fetch(new Request('https://dispatch.invalid/ready',{method:'POST'}))
+  ]);
+  if(bridge.status!==200||dispatch.status!==204)return false;
+  const check=await bridge.json();
+  return check.bridge===true&&check.exclusive===true;
+ }catch{return false}
+}
 export class Coordinator {
  constructor(state,env,clock=Date.now){this.state=state;this.env=env;this.clock=clock;this.tail=Promise.resolve()}
  // Serialize acquisition, preference and publication; reads can run concurrently.
@@ -25,7 +37,7 @@ export class Coordinator {
   let {lease,preference}=old;
   const alive=lease&&lease.until>now&&lease.day===s.day;
   const valid=alive&&lease.actor===actor&&lease.id===body.id&&lease.mode===body.mode;
-  if(body.op==='status')return json({enabled:this.env.HYBRID_ACTIVE==='yes',preference,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
+  if(body.op==='status')return json({enabled:this.env.HYBRID_ACTIVE==='yes',ready:this.env.HYBRID_ACTIVE==='yes'&&await connections(this.env),preference,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
   if(body.op==='preference'){
    if(actor!=='pc'||!preferences.has(body.preference))return json({error:'invalid preference'},403);
    // Do not interrupt a scan already underway. Preference is applied on the next acquisition.
@@ -45,11 +57,13 @@ export class Coordinator {
   }
   if(body.op==='claim'){
    if(alive)return json({error:'busy'},409);
+   if(await store.get('done:'+s.day+':'+body.mode))return json({error:'receipt exists'},409);
    if(preference==='PC'&&actor!=='pc'||preference==='CLOUD'&&actor!=='cloud')return json({error:'mode excluded'},409);
    // In AUTO reserve the opening for the PC until the independent 09:12 cloud backup.
    if(preference==='AUTO'&&actor==='cloud'&&body.mode==='intraday'&&s.m<552)return json({error:'PC opening priority'},409);
    // Reserve each report's normal start for PC for up to 2 minutes.
    if(preference==='AUTO'&&actor==='cloud'&&body.mode!=='intraday'&&s.m<(body.mode==='close'?936:972))return json({error:'PC report priority'},409);
+   if(!await connections(this.env))return json({error:'cutover pending'},503);
    lease={id:crypto.randomUUID(),actor,mode:body.mode,day:s.day,until:now+TTL};
    await store.put('control',{preference,lease});return json(lease);
   }
@@ -66,7 +80,8 @@ export class Coordinator {
   const path=body.path, payload=body.payload;
   if(!['read','result','state'].includes(path)||!payload||typeof payload!=='object')return json({error:'bad route'},400);
   const strategy=l.mode==='close'?'intraday':l.mode;
-  if(path==='result'&&(payload.mode!==strategy||payload.kind||String(payload.session??payload.time_ist??'').slice(0,10)!==s.day))return json({error:'bad snapshot'},400);
+  if(path==='state'&&!['intraday','delivery'].includes(payload.mode))return json({error:'bad state'},400);
+  if(path==='result'&&(payload.mode!==strategy||payload.kind||(l.mode==='intraday'&&payload.private_pdf)||String(payload.session??payload.time_ist??'').slice(0,10)!==s.day))return json({error:'bad snapshot'},400);
   if(!/^https:\/\/[a-z0-9.-]+\.pages\.dev$/.test(this.env.BRIDGE_ORIGIN||'')||!this.env.BACKEND?.fetch)return json({error:'bridge unavailable'},503);
   const data=JSON.stringify(payload), size=new TextEncoder().encode(data).length;
   if(size>(path==='result'?1500000:512))return json({error:'too large'},413);
@@ -74,8 +89,12 @@ export class Coordinator {
   // BACKEND must target the private named CoordinatorBridge service entrypoint,
   // never the publicly reachable default Worker fetch handler.
   const result=await this.env.BACKEND.fetch(request);
-  if(result.status===204&&path==='result'&&l.mode!=='intraday'&&payload.private_pdf?.name)
-   await this.state.storage.put('done:'+s.day+':'+l.mode,true);
+  // An accepted write can precede the stored PDF receipt. Suppress retries only after reading it back.
+  if(result.status===200&&path==='state'&&l.mode!=='intraday'&&payload.mode===strategy){
+   const saved=await result.clone().json();
+   if(Array.isArray(saved.report_files)&&saved.report_files.includes('upstox_'+strategy+'_'+s.day+'.pdf'))
+    await this.state.storage.put('done:'+s.day+':'+l.mode,true);
+  }
   const headers=new Headers({'Cache-Control':'no-store','Content-Type':result.headers.get('Content-Type')||'application/json'});
   return new Response(result.body,{status:result.status,headers});
  }
@@ -85,22 +104,27 @@ export class Coordinator {
   if(!/^[A-Za-z0-9_-]{43,}$/.test(this.env.PC_KEY||'')||!/^[A-Za-z0-9_-]{43,}$/.test(this.env.CLOUD_KEY||'')||this.env.PC_KEY===this.env.CLOUD_KEY)return json({error:'not configured'},503);
   const actor=body?.actor;
   if(!Object.hasOwn(actorKeys,actor)||!same(req.headers.get('Authorization'),'Bearer '+this.env[actorKeys[actor]])||!this.env[actorKeys[actor]]||this.env[actorKeys[actor]].length<43)return json({error:'forbidden'},403);
-  if(body.op==='bridge')return body.path==='result'?this.serial(()=>this.bridge(body,actor)):this.bridge(body,actor);
+  if(body.op==='bridge')return body.path!=='read'?this.serial(()=>this.bridge(body,actor)):this.bridge(body,actor);
   return this.serial(()=>this.control(body,actor));
  }
 }
-export async function fallback(env, now=Date.now(),request=fetch){
+export async function fallback(env, now=Date.now()){
  const s=session(now,JSON.parse(env.VERIFIED_HOLIDAYS||'{}'));
- if(env.HYBRID_ACTIVE!=='yes'||!env.GITHUB_DISPATCH_TOKEN||!s.active)return;
- const mode=['intraday','delivery','close'].find(m=>due(m,s));
- if(!mode)return;
+ if(env.HYBRID_ACTIVE!=='yes'||!s.active)return;
+ const modes=['intraday','delivery','close'].filter(mode=>due(mode,s));
+ if(!modes.length)return;
  const target=env.COORDINATOR.get(env.COORDINATOR.idFromName('owner'));
- const repo=await request('https://api.github.com/repos/CM0077/daily-scan',{headers:{Authorization:'Bearer '+env.GITHUB_DISPATCH_TOKEN,'User-Agent':'DailyScanCoordinator',Accept:'application/vnd.github+json'}});
- if(!repo.ok)throw Error('Repository check failed');
- const info=await repo.json();if(info.id!==1495913792||!info.private)throw Error('Wrong repository');
- const claim=await target.fetch(new Request('https://coordinator.invalid/coordinate',{method:'POST',headers:{Authorization:'Bearer '+env.CLOUD_KEY},body:JSON.stringify({op:'fallback',actor:'cloud',mode})}));
- if(!claim.ok||!(await claim.json()).dispatch)return;
- const r=await request('https://api.github.com/repos/CM0077/daily-scan/actions/workflows/hybrid-cloud.yml/dispatches',{method:'POST',headers:{Authorization:'Bearer '+env.GITHUB_DISPATCH_TOKEN,'User-Agent':'DailyScanCoordinator','Content-Type':'application/json',Accept:'application/vnd.github+json'},body:JSON.stringify({ref:'professional-upgrade',inputs:{mode}})});
- if(!r.ok)throw Error('Backup dispatch failed');
+ for(const mode of modes){
+  const check=await target.fetch(new Request('https://coordinator.invalid/coordinate',{
+   method:'POST',headers:{Authorization:'Bearer '+env.CLOUD_KEY},
+   body:JSON.stringify({op:'fallback',actor:'cloud',mode})}));
+  if(!check.ok)throw Error('Coordinator check failed');
+  if(!(await check.json()).dispatch)continue;
+  if(!await connections(env))throw Error('Hybrid connections unavailable');
+  const r=await env.DISPATCH.fetch(new Request('https://dispatch.invalid/dispatch',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({day:s.day,mode})}));
+  if(r.status!==204)throw Error('Backup dispatch failed');
+  return;
+ }
 }
 export default {fetch(req,env){return env.COORDINATOR.get(env.COORDINATOR.idFromName('owner')).fetch(req)},scheduled(_event,env,ctx){ctx.waitUntil(fallback(env))}};

@@ -233,13 +233,32 @@ async function upstoxPage(req,env,u,request) {
 
 const ownerScanKeys={intraday:'owner-upstox/intraday.json',delivery:'owner-upstox/delivery.json'};
 const candlePath=/^\/v3\/historical-candle\/(?:intraday\/)?NSE_(?:EQ%7C[A-Z0-9]{12}|INDEX%7C(?:Nifty%20(?:50|Bank|IT|Auto|Pharma|FMCG|Metal|Realty|Energy)|India%20VIX))\/(?:minutes\/5|days\/1)(?:\/20\d\d-\d\d-\d\d\/20\d\d-\d\d-\d\d)?$/i;
-async function ownerScanJob(req,env,p) {
+// Called exclusively by the named Worker service entrypoint, never the default fetch route.
+export async function coordinatorRequest(req,env) {
+ const u=new URL(req.url), p=u.pathname;
+ if(u.origin!=='https://scan-k7m4q9.pages.dev'||u.search||req.method!=='POST'||
+    req.headers.has('Authorization')||req.headers.has('Cookie'))return reply('Not found.',404);
+ if(env.ENABLE_ACCESS!=='yes'||!cfg(env)||!env.PRIVATE?.put||
+    !/^[A-Za-z0-9_-]{43}$/.test(env.PUBLISH_TOKEN??'')||!(env.UPSTOX_ANALYTICS_TOKEN?.length>=20))
+   return reply('Bridge unavailable.',503);
+ if(p==='/_hybrid/ready'){
+  await env.PRIVATE.get(ownerScanKeys.intraday,'json');
+  return Response.json({bridge:true,exclusive:env.HYBRID_ONLY==='yes'},{headers:{'Cache-Control':'no-store'}});
+ }
+ if(!['/_publish/upstox/read','/_publish/upstox/state','/_publish/upstox/result'].includes(p))
+   return reply('Not found.',404);
+ if(env.HYBRID_ONLY!=='yes')return reply('Hybrid inactive.',409);
+ return ownerScanJob(req,env,p,true);
+}
+async function ownerScanJob(req,env,p,coordinated=false) {
  if(req.method!=='POST'||!env.PRIVATE?.put||!/^[A-Za-z0-9_-]{43}$/.test(env.PUBLISH_TOKEN??''))return reply('Not found.',404);
- const got=req.headers.get('Authorization')??'';
- if(!/^Bearer [A-Za-z0-9_-]{43}$/.test(got))return reply('Forbidden.',403);
- const h=await crypto.subtle.importKey('raw',enc.encode(env.PUBLISH_TOKEN),{name:'HMAC',hash:'SHA-256'},false,['sign']);
- const scoped=await macFor(h,'daily-scan:owner-upstox-job:v1');
- if(!await matchKey(got.slice(7),scoped))return reply('Forbidden.',403);
+ if(!coordinated){
+  const got=req.headers.get('Authorization')??'';
+  if(!/^Bearer [A-Za-z0-9_-]{43}$/.test(got))return reply('Forbidden.',403);
+  const h=await crypto.subtle.importKey('raw',enc.encode(env.PUBLISH_TOKEN),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const scoped=await macFor(h,'daily-scan:owner-upstox-job:v1');
+  if(!await matchKey(got.slice(7),scoped))return reply('Forbidden.',403);
+ }
  const len=req.headers.get('Content-Length')||'';
  const upper=p.endsWith('/result')?1500000:512;
  if(!/^\d{1,7}$/.test(len)||+len<1||+len>upper||!req.body)return reply('Invalid size.',413);
@@ -322,7 +341,9 @@ async function ownerScanJob(req,env,p) {
   if(!response.ok||!response.headers.get('Content-Type')?.includes('json'))return reply('Feed unavailable.',502);
   return reply(response.body,200,'application/json');
  }
- if(json?.kind==='research')return await storeOwnerResearch(env,json);
+ if(json?.kind==='research')return coordinated?reply('Forbidden.',403):await storeOwnerResearch(env,json);
+ // A legacy workflow (even one queued before cutover) cannot overwrite a hybrid result.
+ if(!coordinated&&env.HYBRID_ONLY==='yes')return reply('Coordinator required.',409);
  if(!json||!Object.hasOwn(ownerScanKeys,json.mode)||json.data_source!=='Upstox V3 OHLCV'||
    !['WAIT','BUY','WATCH','DO NOT BUY'].includes(json.status)||!Number.isFinite(Date.parse(json.time_ist))||
    !Array.isArray(json.signals)||!Array.isArray(json.lookup))return reply('Invalid scan result.',400);

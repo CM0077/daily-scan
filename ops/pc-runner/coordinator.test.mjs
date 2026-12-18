@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {Coordinator, session, due} from './coordinator.mjs';
 function setup(time='09:12:00',active='yes'){
  let now=Date.parse('2026-12-21T'+time+'+05:30'),calls=[],map=new Map();
- const env={PC_KEY:'p'.repeat(43),CLOUD_KEY:'c'.repeat(43),HYBRID_ACTIVE:active,BRIDGE_ORIGIN:'https://fixture.pages.dev',VERIFIED_HOLIDAYS:'{"2026-12-25":"holiday"}',BACKEND:{fetch:async req=>{calls.push(new URL(req.url).pathname);return new Response(null,{status:204})}}};
+ const env={PC_KEY:'p'.repeat(43),CLOUD_KEY:'c'.repeat(43),HYBRID_ACTIVE:active,BRIDGE_ORIGIN:'https://fixture.pages.dev',VERIFIED_HOLIDAYS:'{"2026-12-25":"holiday"}',DISPATCH:{fetch:async()=>new Response(null,{status:204})},BACKEND:{fetch:async req=>{if(req.url.endsWith('/_hybrid/ready'))return Response.json({bridge:true,exclusive:true});calls.push(new URL(req.url).pathname);return new Response(null,{status:204})}}};
  const c=new Coordinator({storage:{get:async k=>structuredClone(map.get(k)),put:async(k,v)=>map.set(k,structuredClone(v))}},env,()=>now);
  const call=async(actor,op,more={},opt={})=>{const resp=await c.fetch(new Request('https://fixture.test/coordinate',{method:'POST',headers:{Authorization:'Bearer '+(opt.key||env[actor.toUpperCase()+'_KEY'])},body:JSON.stringify({actor,op,mode:'intraday',...more})}));return {status:resp.status,data:resp.status===204?null:await resp.json()}};
  return {call,calls,advance:ms=>now+=ms};

@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'ops/pc-runner/**'
+      - 'ops/opening-backup/**'
+      - 'share-key/**'
+      - '.github/workflows/hybrid-cloud.yml'
+      - '.github/workflows/upstox-owner.yml'
       - '.github/workflows/hybrid-validation.yml'
   workflow_dispatch:
 permissions:
@@ -22,8 +26,8 @@ jobs:
         with:
           node-version: '22'
       - run: pip install 'cryptography>=44,<47'
-      - run: python -B -m unittest -v test_hybrid_runner test_nightly_sync
-      - run: node --test coordinator.test.mjs
+      - run: python -B -m unittest -v test_hybrid_runner test_nightly_sync test_windows_host
+      - run: node --test coordinator.test.mjs integration.test.mjs pages-gateway/gateway.test.mjs
   windows:
     runs-on: windows-latest
     steps:
