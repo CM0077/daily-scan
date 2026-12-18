@@ -52,3 +52,5 @@ installed or signed executable. The live dashboard will continue using its
 existing cloud runner until the above cutover is tested.
 
 Windows uses NTFS ACLs, not POSIX mode bits. The pinned engine's owner-only mode-bit test is Linux-specific; leave the immutable engine unchanged. The Windows setup protects the state directory with explicit current-user and SYSTEM permissions and checks that ACL before each active scan or sync. Run Test-PrivateState.ps1 to test the equivalent Windows permission check in an isolated temporary folder.
+
+For Windows systems that prohibit PowerShell scripts, the separate Python Windows host uses pywin32 for NTFS ACLs and Windows DPAPI. Install pywin32 in the engine venv, use windows_host.py test and then prepare. This does not modify execution policy. The Python host can configure the coordinator and run authorized commands after cutover; automated Windows task registration for this host still needs isolated validation.

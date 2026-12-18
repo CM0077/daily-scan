@@ -31,6 +31,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: pip install 'pywin32>=308,<400'
+      - run: python -B ops/pc-runner/windows_host.py test
       - shell: powershell
         run: '& ./ops/pc-runner/Test-PrivateState.ps1'
       - run: pip install 'PySide6>=6.8,<7' 'pyinstaller>=6.12,<7'
@@ -38,7 +40,7 @@ jobs:
       - shell: pwsh
         run: |
           if (-not (Test-Path dist/DailyScan/DailyScan.exe)) { throw 'Executable missing' }
-          foreach ($f in @('Setup-Hybrid.ps1','Run-Hybrid.ps1','hybrid_runner.py','nightly_sync.py','Private-State.ps1','Test-PrivateState.ps1')) {
+          foreach ($f in @('Setup-Hybrid.ps1','Run-Hybrid.ps1','hybrid_runner.py','nightly_sync.py','Private-State.ps1','Test-PrivateState.ps1','windows_host.py')) {
             Copy-Item "ops/pc-runner/$f" dist/DailyScan/
             if ($f.EndsWith('.ps1')) {
               $tokens = $null; $errors = $null
