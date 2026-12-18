@@ -24,5 +24,19 @@ export function ownerDisplayContext(html){
   if(plan.length&&plan.every(i=>slots[String(i)]==='ok'))return {sample:null,logged:0,label:'Closing report · '+day};
  }
  return {sample,logged:history.length?`);
+  edit(" $('stockMore').hidden=matched<=stockLimit;", ` if(f&&ownerView()&&!failed){
+  for(const r of list(d.history)){
+   if(!r?.symbol||!r.symbol.toUpperCase().includes(f)||names.has(r.symbol)||!Number.isFinite(timestamp(r.time_ist)))continue;
+   names.add(r.symbol);matched++;if(cards.length>=stockLimit)continue;
+   const card=el('details'),title=el('summary',r.symbol);
+   card.dataset.symbol=r.symbol;card.open=open.has(r.symbol)||r.symbol.toUpperCase()===f;
+   title.append(b('History · '+timestr(r.time_ist),'neutral'));
+   const grid=el('div',null,'grid');
+   grid.append(tile('Recorded entry',money(r.entry)),tile('Stop-loss',money(r.stop)),tile('Target 1',money(r.target1)),tile('Target 2',money(r.target2)),tile('Score',num(r.score,1)));
+   card.append(title,el('p','Historical record only. No current entry signal.','muted'),grid,growwLink(r));
+   cards.push(card);
+  }
+ }
+ $('stockMore').hidden=matched<=stockLimit;`);
   return html;
 }
