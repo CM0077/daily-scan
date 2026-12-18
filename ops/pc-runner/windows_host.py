@@ -169,7 +169,7 @@ def bootstrap():
     pending = STATE / "bootstrap.pending.dpapi"
     # Validate the exact private repository before any GitHub write.
     repo = json.loads(subprocess.check_output(
-        ["gh", "api", "repos/CM0077/daily-scan"], text=True, timeout=60))
+        ["gh", "api", "repos/CM0077/daily-scan"], encoding="utf-8", errors="strict", timeout=60))
     if not repo.get("private") or repo.get("id") != 1495913792:
         raise ValueError("Wrong private repository")
     if cfg_path.exists():
@@ -183,7 +183,7 @@ def bootstrap():
                "archive": Fernet.generate_key().decode()}
         pending.write_bytes(win32crypt.CryptProtectData(json.dumps(cfg).encode(), "Daily Scan bootstrap", None, None, None, 1))
     def put(command, value, cwd=None):
-        result = subprocess.run(command, input=value, text=True, cwd=cwd,
+        result = subprocess.run(command, input=value.encode("utf-8"), cwd=cwd,
                                 capture_output=True, timeout=180)
         if result.returncode:
             raise RuntimeError("Credential provisioning failed; existing pending credentials retained")

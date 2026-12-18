@@ -22,7 +22,7 @@ class BootstrapTests(unittest.TestCase):
                 self.assertNotEqual(pc.kwargs["input"],cloud.kwargs["input"])
                 self.assertEqual(cloud.kwargs["input"],call.call_args_list[2].kwargs["input"])
                 cfg=json.loads(win32crypt.CryptUnprotectData((state/"config.dpapi").read_bytes(),None,None,None,1)[1])
-                self.assertEqual(cfg["key"],pc.kwargs["input"])
+                self.assertEqual(cfg["key"],pc.kwargs["input"].decode("utf-8"))
                 self.assertNotIn("cloud",cfg)
                 Fernet(cfg["archive"].encode())
                 self.assertFalse((state/"HYBRID-ENABLED").exists())
