@@ -125,3 +125,31 @@ test('zero logged BUYs requires the same-day PDF, complete receipts and empty ou
     assert.equal(run(d,c,[{symbol:'TEST'}],ok,false,null,plan).logged,1);
   }
 });
+
+test('Intraday lookup searches saved history without promoting it to a current signal',()=>{
+  const historical=section(patched,' if(f&&ownerView()&&!failed){',' set(\'stockCards\',');
+  const run=new Function('f','d','names','failed','stockLimit',`
+   const list=x=>x||[],open=new Set(),cards=[],more={},$=()=>more;
+   const ownerView=()=>true,timestamp=Date.parse,timestr=x=>x, money=x=>x,num=x=>x;
+   const b=(text,tone)=>({text,tone}),growwLink=r=>r.symbol,tile=b;
+   const el=(tag,text)=>({tag,text,dataset:{},nodes:[],append(...rows){this.nodes.push(...rows)}});
+   let matched=0;
+   ${historical}
+   return {cards,more};
+  `);
+  const row={time_ist:stamp('11:55'),symbol:'FIRST',entry:100,score:90};
+  const data={history:[row,{...row,entry:95},{...row,symbol:'FISH'},{symbol:'FIX'}]};
+  const {cards}=run('FIRST',data,new Set(),false,20);
+  assert.equal(cards.length,1);
+  assert.equal(cards[0].open,true);
+  assert.equal(cards[0].nodes[0].nodes[0].tone,'neutral');
+  assert.match(cards[0].nodes[0].nodes[0].text,/History.*2026-12-18/);
+  assert.match(cards[0].nodes[1].text,/No current entry signal/);
+  assert.equal(cards[0].nodes[2].nodes[0].tone,100);
+  assert.equal(run('FIRST',data,new Set(['FIRST']),false,20).cards.length,0);
+  assert.equal(run('F',data,new Set(),true,20).cards.length,0);
+  assert.equal(run('',data,new Set(),false,20).cards.length,0);
+  assert.equal(run('F',data,new Set(),false,1).more.hidden,false);
+  assert.equal(run('F',data,new Set(),false,20).cards.length,2);
+  assert.equal(apply(patched),patched);
+});
