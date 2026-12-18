@@ -45,7 +45,7 @@ export function applyCadenceDashboard(html){
  rep("const row={day,...count,intraday:i,delivery:d,verified:count.ok===63&&i&&d,",
      "const row={day,...count,expected,intraday:i,delivery:d,verified:count.ok===expected&&i&&d,");
  rep("recorded:count.missing<63||i||d,opening:","recorded:count.missing<expected||i||d,opening:");
- rep("Each session needs all 63 scans on time","Each session needs all scheduled scans on time");
+ rep("const note=empty('Each session needs all 63 scans on time","const note=empty('Each session needs all scheduled scans on time");
  rep("last.ok+'/63'","last.ok+'/'+last.expected");
  rep("pending.ok+'/63 on time","pending.ok+'/'+pending.expected+' on time");
  rep("v.m<875?'Scans in progress'","v.m<ownerSessionPlan(v.day).at(-1)+5?'Scans in progress'");
