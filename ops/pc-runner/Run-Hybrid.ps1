@@ -4,6 +4,8 @@ $root = Join-Path $env:LOCALAPPDATA 'DailyScanHybrid'
 $state = Join-Path $root 'state'
 if ($Mode -in @('intraday','close','delivery','sync')) {
     if (-not (Test-Path (Join-Path $state 'HYBRID-ENABLED'))) { exit 0 }
+    . (Join-Path $root 'Private-State.ps1')
+    Assert-PrivateState $state
     if (Test-Path (Join-Path $env:LOCALAPPDATA 'DailyScanRunner\state\LIVE-ENABLED')) { throw 'Old runner still enabled.' }
 }
 $python = Join-Path $root 'venv\Scripts\python.exe'

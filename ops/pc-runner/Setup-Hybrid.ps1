@@ -11,7 +11,9 @@ function Check([string]$exe,[string[]]$arguments) {
 if ((Get-TimeZone).Id -ne 'India Standard Time') { throw 'India Standard Time required.' }
 if (Test-Path (Join-Path $env:LOCALAPPDATA 'DailyScanRunner\state\LIVE-ENABLED')) { throw 'Old runner must be disabled first.' }
 if (Test-Path (Join-Path $state 'HYBRID-ENABLED')) { throw 'Stop active hybrid runner before setup.' }
-New-Item -ItemType Directory -Force $root,$state | Out-Null
+New-Item -ItemType Directory -Force $root | Out-Null
+. (Join-Path $PSScriptRoot 'Private-State.ps1')
+Set-PrivateState $state
 if (-not (Test-Path (Join-Path $engine '.git'))) { Check 'git' @('clone','--no-checkout','https://github.com/CM0077/daily-scan.git',$engine) }
 if ((& git -C $engine config --get remote.origin.url) -ne 'https://github.com/CM0077/daily-scan.git') { throw 'Wrong engine repository.' }
 Check 'git' @('-C',$engine,'fetch','origin')
@@ -19,7 +21,7 @@ Check 'git' @('-C',$engine,'checkout','--detach',$pin)
 if ((& git -C $engine status --porcelain --untracked-files=all) -or $LASTEXITCODE -ne 0) { throw 'Engine is not clean.' }
 if (-not (Test-Path $python)) { Check 'py' @('-3.12','-m','venv',(Join-Path $root 'venv')) }
 Check $python @('-m','pip','install','-r',(Join-Path $engine 'requirements.txt'),'tzdata','cryptography>=44,<47')
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'hybrid_runner.py'),(Join-Path $PSScriptRoot 'Run-Hybrid.ps1'),(Join-Path $PSScriptRoot 'nightly_sync.py') -Destination $root -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'hybrid_runner.py'),(Join-Path $PSScriptRoot 'Run-Hybrid.ps1'),(Join-Path $PSScriptRoot 'nightly_sync.py'),(Join-Path $PSScriptRoot 'Private-State.ps1') -Destination $root -Force
 $origin = Read-Host 'Private coordinator HTTPS URL (provided at activation)'
 if ($origin -notmatch '^https://[a-z0-9.-]+\.(workers|pages)\.dev$') { throw 'Invalid URL.' }
 $key = Read-Host 'Independent PC coordinator key' -AsSecureString

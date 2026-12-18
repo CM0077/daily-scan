@@ -31,12 +31,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - shell: powershell
+        run: '& ./ops/pc-runner/Test-PrivateState.ps1'
       - run: pip install 'PySide6>=6.8,<7' 'pyinstaller>=6.12,<7'
       - run: python -m PyInstaller --noconfirm --onedir --windowed --name DailyScan ops/pc-runner/desktop_web.py
       - shell: pwsh
         run: |
           if (-not (Test-Path dist/DailyScan/DailyScan.exe)) { throw 'Executable missing' }
-          foreach ($f in @('Setup-Hybrid.ps1','Run-Hybrid.ps1','hybrid_runner.py','nightly_sync.py')) {
+          foreach ($f in @('Setup-Hybrid.ps1','Run-Hybrid.ps1','hybrid_runner.py','nightly_sync.py','Private-State.ps1','Test-PrivateState.ps1')) {
             Copy-Item "ops/pc-runner/$f" dist/DailyScan/
             if ($f.EndsWith('.ps1')) {
               $tokens = $null; $errors = $null
