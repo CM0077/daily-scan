@@ -82,6 +82,13 @@ export function createApp({limit=limiter,upstoxFetch=(url,opts)=>fetch(url,opts)
   try{
    const u=new URL(req.url),p=u.pathname;
    if(env.ENABLE_ACCESS!=='yes'||u.origin!==env.SITE_ORIGIN||u.protocol!=='https:'||!cfg(env)||!env.ACCESS_DB?.prepare)return reply('Access is not configured.',503);
+   if(p==='/coordinate'){
+    if(req.method!=='POST'||u.search||!env.HYBRID_COORDINATOR?.fetch)return reply('Not found.',404);
+    const auth=req.headers.get('Authorization')||'';
+    if(!/^Bearer [A-Za-z0-9_-]{43}$/.test(auth))return reply('Forbidden.',403);
+    if(req.headers.get('Content-Type')!=='application/json')return reply('Invalid request.',400);
+    return await env.HYBRID_COORDINATOR.fetch(new Request(req,{headers:{Authorization:auth,'Content-Type':'application/json'}}));
+   }
    if(p==='/_publish/market-impact.json'){
     if(req.method!=='PUT'||!/^[A-Za-z0-9_-]{43}$/.test(env.PUBLISH_TOKEN??''))return reply('Not found.',404);
     const auth=req.headers.get('Authorization')??'';
