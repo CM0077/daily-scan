@@ -5,6 +5,7 @@ No market scan may run without the existing explicit activation marker.
 """
 from pathlib import Path
 import argparse
+import ctypes
 import getpass
 import json
 import os
@@ -67,7 +68,7 @@ def make_private(path):
     for sid in (owner, system):
         acl.AddAccessAllowedAceEx(w.ACL_REVISION, 3, n.FILE_ALL_ACCESS, sid)
     w.SetNamedSecurityInfo(str(path), w.SE_FILE_OBJECT,
-        w.OWNER_SECURITY_INFORMATION | w.DACL_SECURITY_INFORMATION | 0x80000000,
+        ctypes.c_int32(w.OWNER_SECURITY_INFORMATION | w.DACL_SECURITY_INFORMATION | 0x80000000).value,
         owner, None, acl, None)
     assert_private(path)
 
@@ -142,6 +143,8 @@ def main():
             return run(a.command)
         return 0
     except Exception as exc:
+        if a.command == 'test':
+            raise
         # Do not print secrets or private API responses.
         print(f"Windows host stopped safely ({type(exc).__name__}).", file=sys.stderr)
         return 3
