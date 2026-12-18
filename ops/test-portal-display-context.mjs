@@ -82,3 +82,46 @@ test('only presentation is changed and altered template fragments are skipped',(
   assert.equal(apply(patched),patched);
   for(const [,js] of patched.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi))new vm.Script(js);
 });
+
+test('a missing Delivery scan stays WAIT and stops promising a refresh at cutoff',()=>{
+  const logic=section(patched,'function overviewScan(c,strategy){','function homeBuys(');
+  const run=new Function('c','failed','expected',`
+   const overviewDate=v=>v.day,expectedDailySession=()=>expected;
+   ${logic}
+   return overviewScan(c,'delivery');`);
+  const expired=m=>({evaluated:'2026-12-17',local:{day,m},ready:true,live:true,decision:'BUY'});
+  assert.match(run(expired(1019),false,day).reason,/Waiting/);
+  const late=run(expired(1020),false,day);
+  assert.match(late.reason,/5 PM cutoff/);
+  assert.equal(late.decision,'WAIT');
+  assert.equal(late.live,false);
+  assert.match(run(expired(1020),true,day).reason,/Refresh failed/);
+  assert.doesNotMatch(run(expired(1020),false,null).reason,/cutoff/);
+  assert.equal(run({...expired(1060),evaluated:day},false,day).ready,true);
+});
+
+test('zero logged BUYs requires the same-day PDF, complete receipts and empty outcomes',()=>{
+  const key='return {sample,logged:history.length?';
+  const fallback=apply(key+"history.length:null};");
+  assert.notEqual(fallback,key+"history.length:null};");
+  const run=new Function('d','c','history','slots','failed','sample','plan',`
+    const day=c.local.day,after=c.local.m>=930,list=a=>a||[],historicalScan=s=>!!s.replay;
+    const ownerSlot=()=>({slots}),ownerSessionPlan=()=>plan;
+    ${fallback}`);
+  for(const plan of [slots,Array.from({length:63},(_,i)=>560+5*i)]){
+    const ok=Object.fromEntries(plan.map(i=>[i,'ok']));
+    const d={outcome_date:day,report_files:['upstox_intraday_'+day+'.pdf'],outcomes:[]};
+    const c={local:{day,m:1150},snap:{mode:'intraday',status:'WAIT',data_source:'Upstox V3 OHLCV'}};
+    const value=(D=d,C=c,S=ok,F=false,A=null)=>run(D,C,[],S,F,A,plan).logged;
+    assert.equal(value(),0);
+    for(const bad of [{report_files:[]},{outcomes:undefined},{outcomes:[{}]},{outcome_date:'2026-12-17'}])
+      assert.equal(value({...d,...bad}),null);
+    for(const bad of [{mode:'delivery'},{data_source:'other'},{replay:true},{status:'BUY'}])
+      assert.equal(value(d,{...c,snap:{...c.snap,...bad}}),null);
+    assert.equal(value(d,c,{...ok,560:'WAIT'}),null);
+    assert.equal(value(d,c,ok,true),null);
+    assert.equal(value(d,c,ok,false,{}),null);
+    assert.equal(value(d,{...c,local:{day,m:890}}),null);
+    assert.equal(run(d,c,[{symbol:'TEST'}],ok,false,null,plan).logged,1);
+  }
+});

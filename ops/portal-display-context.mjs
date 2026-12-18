@@ -18,5 +18,11 @@ export function ownerDisplayContext(html){
  const watch=c.ready||recordedWatch?list(s.watches):[];
  if(recordedWatch)plain('watchIntro','Recorded WATCH · '+timestr(s.candle_end)+' · Historical prices only. No current entry signal.');
  if(c.ready&&isDelivery()&&c.evaluated!==c.local.day)plain('watchIntro','Delivery WATCH · Close '+c.evaluated+' · Previous session. No current entry signal.');`);
+  edit("strategy==='delivery'?'Waiting for today’s completed Delivery scan.':", "strategy==='delivery'?(c.local.m>=1020&&expectedDailySession(c.local)===today?'No verified Delivery scan for today. The 5 PM cutoff has passed.':'Waiting for today’s completed Delivery scan.'):");
+  edit("return {sample,logged:history.length?", `if(!failed&&after&&!sample&&day===d.outcome_date&&c.snap.status==='WAIT'&&c.snap.mode==='intraday'&&c.snap.data_source==='Upstox V3 OHLCV'&&!historicalScan(c.snap)&&Array.isArray(d.outcomes)&&d.outcomes.length===0&&history.length===0&&list(d.report_files).includes('upstox_intraday_'+day+'.pdf')){
+  const slots=ownerSlot(c.local).slots,plan=ownerSessionPlan(day);
+  if(plan.length&&plan.every(i=>slots[String(i)]==='ok'))return {sample:null,logged:0,label:'Closing report · '+day};
+ }
+ return {sample,logged:history.length?`);
   return html;
 }
