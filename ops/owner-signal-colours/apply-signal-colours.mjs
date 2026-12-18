@@ -53,14 +53,14 @@ function ownerFrontSignal(r,v,until,strategy,exits){
  const exit=exits.find(e=>e.symbol===r.symbol&&e.buyDay===dateKey(r.session??r.time_ist));
  const active=v.kind==='current'&&until>Date.now();
  const name=ownerSignalName(growwLink(r,true),exit?'SELL':active?'BUY':'WAIT',until);
- name.append(el('small',exit?ownerExitLabel(exit):active?'BUY':v.kind==='logged'?'WAIT · Logged BUY':'WAIT','owner-signal-label'));
+ name.title=exit?ownerExitLabel(exit):active?'BUY':v.kind==='logged'?'WAIT · Logged BUY':'WAIT';
  return name;
 }
 function clearOwnerSignalTone(){
  for(const node of document.querySelectorAll('[data-signal-name-until]')){
   if(Number(node.dataset.signalNameUntil)>Date.now())continue;
   node.dataset.signalTone='wait';delete node.dataset.signalNameUntil;
-  const label=node.querySelector('.owner-signal-label');if(label)label.textContent='WAIT';
+  if(node.title==='BUY')node.title='WAIT';
   const badge=node.closest('summary,.buy-front-head')?.querySelector('[data-signal-buy-badge]');
   if(badge){badge.textContent='WAIT';badge.classList.remove('good');badge.classList.add('wait');}
  }
@@ -71,7 +71,6 @@ const style=`<style id="owner-signal-name-colours">
 .owner-signal-name[data-signal-tone="buy"],.owner-signal-name[data-signal-tone="buy"] a{color:var(--green)}
 .owner-signal-name[data-signal-tone="sell"],.owner-signal-name[data-signal-tone="sell"] a{color:var(--red)}
 .owner-signal-name[data-signal-tone="wait"],.owner-signal-name[data-signal-tone="wait"] a{color:var(--yellow)}
-.owner-signal-name .owner-signal-label{display:block;color:inherit;font-size:.75rem;font-weight:500}
 .owner-signal-exits{margin:.5rem 0;display:grid;gap:.35rem}
 </style>`;
 
@@ -87,12 +86,13 @@ export function applySignalColours(html){
  patch('v:homeBuys(d,c)};','v:homeBuys(d,c),exits:[...ownerExitIndex(d,strategy,c.local.day).bySymbol.values()].filter(e=>e.exitDay===overviewDate(c.local))};');
  patch('({strategy,decision,reason,early,v,greenUntil})=>{','({strategy,decision,reason,early,v,greenUntil,exits})=>{');
  patch("growwLink(r,true,v.kind==='current'?greenUntil:0)","ownerFrontSignal(r,v,greenUntil,strategy,exits)");
- patch("const actions=el('div',null,'buy-front-actions');actions.append(more);",`if(exits.length){
+ patch("const actions=el('div',null,'buy-front-actions');actions.append(more);",`const extraExits=exits.filter(exit=>!shown.some(row=>row.symbol===exit.symbol&&dateKey(row.session??row.time_ist)===exit.buyDay));
+  if(extraExits.length){
    const exitList=el('div',null,'owner-signal-exits');
    exitList.append(el('strong','Recorded exits'));
-   for(const exit of exits){
+   for(const exit of extraExits){
     const name=ownerSignalName(el('span',exit.symbol),'SELL');
-    name.append(el('small',ownerExitLabel(exit),'owner-signal-label'));exitList.append(name);
+    name.title=ownerExitLabel(exit);exitList.append(name);
    }
    card.append(exitList);
   }
@@ -124,7 +124,7 @@ export function applySignalColours(html){
   const exit=confirmed.get(symbol+'|'+at);
   if(!exit||!Number.isFinite(at))return growwLink({...o,symbol},true);
   const name=ownerSignalName(growwLink({...o,symbol},true),'SELL');
-  name.append(el('small',ownerExitLabel(exit),'owner-signal-label'));return name;
+  name.title=ownerExitLabel(exit);return name;
  };
  plain('outcomeTitle',(isDelivery()?'Tracked Delivery lifecycle':'Latest checkpoint outcomes')`);
  const outcomesLink="growwLink({...o,symbol:o.symbol??o.sym},true)";
