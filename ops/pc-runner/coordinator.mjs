@@ -1,4 +1,4 @@
-// Staging-only, private coordinator. The existing owner bridge remains unchanged.
+// Private coordinator. No scans until both the portal and the coordinator agree.
 const IST=330*60000, TTL=90_000;
 const actorKeys={pc:'PC_KEY',cloud:'CLOUD_KEY'};
 const modes=new Set(['intraday','close','delivery']);
@@ -13,7 +13,7 @@ export function session(now,holidays){
  return {day,m,active:d.getUTCFullYear()===2026&&d.getUTCDay()>0&&d.getUTCDay()<6&&!Object.hasOwn(holidays,day)};
 }
 export function due(mode,s){return s.active&&s.m<1020&&(mode==='intraday'?s.m>=525&&s.m<871:mode==='close'?s.m>=932:s.m>=970)}
-async function connections(env) {
+async function connections(env, requireExclusive=true) {
  try {
   if(!env.BACKEND?.fetch || !env.DISPATCH?.fetch || !env.BRIDGE_ORIGIN)return false;
   const [bridge,dispatch]=await Promise.all([
@@ -22,7 +22,7 @@ async function connections(env) {
   ]);
   if(bridge.status!==200||dispatch.status!==204)return false;
   const check=await bridge.json();
-  return check.bridge===true&&check.exclusive===true;
+  return check.bridge===true&&(!requireExclusive||check.exclusive===true);
  }catch{return false}
 }
 export class Coordinator {
@@ -37,6 +37,7 @@ export class Coordinator {
   let {lease,preference}=old;
   const alive=lease&&lease.until>now&&lease.day===s.day;
   const valid=alive&&lease.actor===actor&&lease.id===body.id&&lease.mode===body.mode;
+  if(body.op==='probe')return json({connected:await connections(this.env,false),exclusive:await connections(this.env)});
   if(body.op==='status')return json({enabled:this.env.HYBRID_ACTIVE==='yes',ready:this.env.HYBRID_ACTIVE==='yes'&&await connections(this.env),preference,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
   if(body.op==='preference'){
    if(actor!=='pc'||!preferences.has(body.preference))return json({error:'invalid preference'},403);

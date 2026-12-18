@@ -143,6 +143,7 @@ test('backup retries missing close after Delivery, respects 17:00 and private re
 test('pending cutover, wrong service and disabled coordinator stay inert',async()=>{
   const h=setup();
   h.portal.HYBRID_ONLY='no';
+  assert.deepEqual(await (await h.call('cloud','probe')).json(),{connected:true,exclusive:false});
   assert.equal((await h.call('cloud','claim',{mode:'intraday'})).status,503);
   assert.equal((await h.direct('result',snapshot())).status,204);
   h.portal.HYBRID_ONLY='yes';

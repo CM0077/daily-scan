@@ -149,7 +149,14 @@ def main():
     a=p.parse_args()
     try:
         client=Client(a.actor,os.environ.get("DAILY_SCAN_COORDINATOR_ORIGIN",""),os.environ.get("DAILY_SCAN_COORDINATOR_KEY",""))
-        if a.command=="status":print(json.dumps(client.send("status")));return 0
+        if a.command=="status":
+            result=client.send("status")
+            if a.actor=="cloud":
+                result.update(client.send("probe"))
+                if not result.get("connected"):
+                    print("Coordinator reachable. Internal connections incomplete.",file=sys.stderr)
+                    return 3
+            print(json.dumps(result));return 0
         if a.command in ("AUTO","PC","CLOUD"):print(json.dumps(client.send("preference",preference=a.command)));return 0
         if a.engine is None or a.state is None:return 2
         return run(a.command,a.engine,a.state,client)
