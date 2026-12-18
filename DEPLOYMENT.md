@@ -1,6 +1,18 @@
 # Private deployment
 
-The GitHub workflow runs offline checks only. Keep private schedules in a trusted installation. The four files under `ops/workflow-templates` are examples for the production runner. Use one active set of jobs. Enable the news mirror only when an editorial branch exists. Supply the HTTPS site origin through `DAILY_SCAN_PRIVATE_ORIGIN` and a separate publishing secret through `DAILY_SCAN_PUBLISH_TOKEN`. The deployment uses the built-in owner workflow and a private reporting store. Never log response bodies or upload runtime artifacts.
+The private installation runs its scheduled jobs from `.github/workflows`. The owner and receipt workflows must use the same tested engine revision. Keep the independent research revision separate. The files in `ops/workflow-templates` are for a new installation only. Copying a template over a live job can remove the pinned engine, stored-report recovery and site configuration.
+
+### Schedule in IST
+
+| Job | Primary | Backup and retry |
+| --- | --- | --- |
+| Intraday session | 08:49 runner startup | 09:12 Cloudflare opening check |
+| Intraday PDF | 15:34 | 15:42 Cloudflare check and 15:57 retry |
+| Delivery | 16:10 | 16:18 Cloudflare check and 16:42 retry |
+
+On verified trading days, the runner checks 63 five-minute slots from 09:20 through 14:30. Audit older sessions against their saved plans. No new stock scans may start at or after 17:00. The production close job can recover a missing report from a completely acknowledged session with no BUY outcomes to resolve. It leaves experimental results unmeasured when prices are unavailable. The standalone template has no such recovery path and stops all feed jobs at the cutoff.
+
+Keep the publishing secret in the private installation. Never log response bodies or upload runtime artifacts. The news mirror copies an existing editorial edition and does not write new stories.
 
 ## Existing production deployment
 
