@@ -30,3 +30,11 @@ label for learning.
  
 This draft is the offline scoring and schedule core only. No new provider
 calls, timers, routes, storage writes, or production UI are included.
+
+## Release check: request contention
+
+Do not enable independent one-request-per-symbol candle scans. For example, in a rolling 09:30–10:00 IST window there are three Delivery checks and two existing Intraday scans. A cold design with 500 equities plus Nifty for each Delivery check and 270 equities for each Intraday scan models at least 2,043 calls before histories or retries if each pass finishes promptly. The same slot-count model can exceed 2,300 in another rolling 30-minute window. These figures are estimates, not measured live usage. Upstox documents 2,000 standard requests per 30 minutes and 500 per minute.
+
+Evaluate batched, authenticated Upstox full quotes against retained five-minute-candle fixtures before adopting them. Bulk quotes support up to 500 instruments per request. They are snapshots, so record their real provider capture timestamps and fail closed on stale or outside-slot data; do not present them as exact closed five-minute candles. Reuse cached completed daily history, and measure combined demand under the existing scanner with throttling and a reserved Intraday budget before enabling any new production timer. Do not alter the confirmed Delivery publisher.
+
+References: [Upstox rate limits](https://upstox.com/developer/api-documentation/rate-limiting/) and [Full Market Quotes V3](https://upstox.com/developer/api-documentation/get-full-market-quote-v3/).
