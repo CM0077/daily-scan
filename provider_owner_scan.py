@@ -536,7 +536,7 @@ def closing_pass(feed, keys, now, holidays, prior):
     if not active_signals and prior.get("healthy_scan_session")!=daykey:
         return wait("intraday",now,"No completed Intraday scan is available for a closing report.")
     wanted=sorted({x["symbol"] for x in active_signals if x["symbol"] in keys})
-    audit=qa.audit(prior.get("events",[]),now,holidays)
+    audit=qa.audit(prior.get("events",[]),now,holidays,owner_intraday_slots())
     trials=list(audit["trials"].values())
     wanted=sorted(set(wanted)|{x["sym"] for x in trials if x["sym"] in keys})
     data=batch(wanted,lambda sym:frame(feed.candles(keys[sym],"minutes",5)))
@@ -554,9 +554,10 @@ def closing_pass(feed, keys, now, holidays, prior):
     result=wait("intraday",now,"Session ended. The independent Upstox closing report is available.")
     coverage = qa.receipt_counts(audit, daykey)
     result["metrics"]["coverage"] = coverage
-    if coverage["timely"] < qa.SLOTS:
+    expected_count = len(qa.expected_slots(audit, daykey))
+    if coverage["timely"] < expected_count:
         result["metrics"]["reason"] = (
-            f"Partial session. {coverage['timely']}/{qa.SLOTS} scans confirmed on time. "
+            f"Partial session. {coverage['timely']}/{expected_count} scans confirmed on time. "
             "The closing report covers recorded signals only.")
     records=[r for group in sessions.values() for r in group if r.get("session")]
     summary=qa.evidence(records,"intraday",daykey)
@@ -575,7 +576,7 @@ def closing_pass(feed, keys, now, holidays, prior):
             result['historical_sample']={}
     result.update(events=[audit],paper_summary=summary,paper_candidates=trials,session=daykey,outcome_date=daykey,outcomes=outcomes,outcome_sessions=sessions,entry_hit_rate=hit_rate(sessions),
                   private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials,coverage=coverage),performance=intraday_performance(sessions,day))
-    return result
+    return label_intraday_plan(result,qa.expected_slots(audit,daykey))
 
 
 def write_private(path, result):
@@ -707,14 +708,20 @@ def warm_history(client, universe, keys, session, cutoff, clock, *, delay=None):
         list(pool.map(warm, dict.fromkeys(priority)))
 
 
-def next_slot(now):
-    first=now.normalize()+pd.Timedelta(hours=9,minutes=20,seconds=8)
-    close=now.normalize()+pd.Timedelta(hours=14,minutes=30,seconds=8)
-    marker=now.floor("5min")+pd.Timedelta(seconds=8)
-    if marker<=now:
-        marker+=pd.Timedelta(minutes=5)
-    marker=max(first,marker)
-    return marker if marker<=close else None
+def owner_intraday_slots():
+    return qa.configured_slots(os.environ.get("OWNER_INTRADAY_CADENCE", ""))
+
+
+def next_slot(now, slots=qa.REGULAR_SLOTS):
+    midnight = now.normalize()
+    return next((target for minute in slots
+                 if (target := midnight + pd.Timedelta(minutes=minute, seconds=8)) > now), None)
+
+
+def label_intraday_plan(result, plan):
+    if plan==qa.DOUBLING_SLOTS:
+        result["metrics"]["scheduled_slots"]=list(plan)
+    return result
 
 
 def publish_result(job, mode, out, result):
@@ -732,6 +739,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
     if not approved:
         publish_result(job,"intraday",out,wait("intraday",clock(),reason))
         return
+    plan=owner_intraday_slots()
     client, keys=None, None
     def load_audit():
         if job is None:
@@ -739,7 +747,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
         try:
             prior=job.state("intraday")
             events=prior.get("events",[])
-            record=qa.audit(events,clock(),holidays)
+            record=qa.audit(events,clock(),holidays,plan)
             previous=qa.audit_event(events)
             if "summary" in previous:
                 record["summary"]=previous["summary"]
@@ -749,10 +757,12 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             return None
 
     audit=load_audit()
+    if audit is not None:
+        plan=qa.expected_slots(audit,session)
     # Opening and mid-session starts otherwise stack cold requests into the first
     # five-minute slot. Use idle time before the next boundary to load history.
     started = clock()
-    first_slot = next_slot(started)
+    first_slot = next_slot(started,plan)
     if started.hour==9 and 20<=started.minute<=22:
         # A late startup must attempt the opening immediately, not warm for 09:25.
         first_slot=None
@@ -774,7 +784,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
     session_key=str(session)
     while clock().date()==session:
         current=clock()
-        target=next_slot(current)
+        target=next_slot(current,plan)
         if (not attempted_open and job is not None and current.strftime("%H:%M") in ("09:20","09:21","09:22")
                 and (audit is None or audit["days"][session_key].get(str(qa.OPEN))!="ok")):
             target=current.floor("5min")+pd.Timedelta(seconds=8)
@@ -790,7 +800,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             if audit is None:
                 # A missing ledger must not silently disable receipts or lose first-BUY history.
                 try:
-                    publish_result(job,"intraday",out,wait("intraday",clock(),"Private audit unavailable. Retrying next scan."))
+                    publish_result(job,"intraday",out,label_intraday_plan(wait("intraday",clock(),"Private audit unavailable. Retrying next scan."),plan))
                 except FeedError:
                     print("::warning::Could not publish the audit warning.",flush=True)
                 continue
@@ -809,7 +819,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             result=wait("intraday",clock(),reason)
         try:
             if audit is None:
-                publish_result(job,"intraday",out,result)
+                publish_result(job,"intraday",out,label_intraday_plan(result,plan))
                 continue
             slot=target.floor("5min")
             if (slot.hour==9 and slot.minute==20 and result["status"]=="WAIT"
@@ -837,12 +847,13 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 result["events"]=[audit]
             for r in result["signals"]:
                 r["time_ist"]=finish.isoformat()
-            publish_result(job,"intraday",out,result)
+            publish_result(job,"intraday",out,label_intraday_plan(result,plan))
             ack=clock()
             status=qa.acknowledge(audit,target,result,ack)
             audit["time_ist"]=ack.isoformat()
             days=audit["days"][str(session)]
-            audit["message"]=f'{audit["streak"]}/20 sessions · 09:20 {days.get("560","missed")} · {sum(x=="ok" for x in days.values())}/{qa.SLOTS} timely'
+            coverage=qa.receipt_counts(audit,session)
+            audit["message"]=f'{audit["streak"]}/20 sessions · 09:20 {days.get("560","missed")} · {coverage["timely"]}/{len(plan)} timely'
             if status!="ok":
                 print(f"::warning::Upstox owner {slot:%H:%M} IST publication {status}",flush=True)
             # Optional diagnostics follow the first successful publication only.
@@ -875,7 +886,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
         slots=audit["days"][session_key] if audit is not None else {}
         if not any(value=="ok" for value in slots.values()):
             raise FeedError("No on-time publication was acknowledged during this session.")
-        if system_clock and any(slots.get(str(i))!="ok" for i in range(qa.OPEN,qa.LAST+1,5)):
+        if system_clock and any(slots.get(str(i))!="ok" for i in plan):
             print("::warning::Missing or late intraday receipts. Check the owner publication history.",flush=True)
 
 
