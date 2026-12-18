@@ -5,6 +5,18 @@ from datetime import datetime
 from unittest.mock import Mock
 from hybrid_runner import *
 class Tests(unittest.TestCase):
+ def test_coordinator_identifies_runner(self):
+    from contextlib import nullcontext
+    for actor in ('pc','cloud'):
+      c=Client(actor,'https://scan-example.pages.dev','x'*43)
+      c.opener=Mock(); response=Mock(status=200)
+      response.read.return_value=b'{"enabled":false}'
+      c.opener.open.return_value=nullcontext(response)
+      self.assertEqual(c.send('status'),{'enabled':False})
+      req=c.opener.open.call_args.args[0]
+      self.assertEqual(req.get_header('User-agent'),'DailyScanHybrid/1.0')
+      self.assertEqual(req.get_header('Authorization'),'Bearer '+'x'*43)
+      self.assertEqual(json.loads(req.data),{'actor':actor,'op':'status'})
  def test_time_gates(self):
     holidays={'2026-12-25':'holiday'}
     for mode in MODES:

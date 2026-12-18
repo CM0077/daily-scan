@@ -23,7 +23,7 @@ class Client:
         self.actor,self.origin,self.key=actor,origin,key
         self.opener=urllib.request.build_opener(NoRedirect())
     def send(self,op,**body):
-        req=urllib.request.Request(self.origin+"/coordinate",method="POST",headers={"Authorization":"Bearer "+self.key,"Content-Type":"application/json"},data=json.dumps({"actor":self.actor,"op":op,**body},allow_nan=False).encode())
+        req=urllib.request.Request(self.origin+"/coordinate",method="POST",headers={"Authorization":"Bearer "+self.key,"Content-Type":"application/json","User-Agent":"DailyScanHybrid/1.0"},data=json.dumps({"actor":self.actor,"op":op,**body},allow_nan=False).encode())
         try:
             with self.opener.open(req,timeout=25) as res:
                 if res.status==204:return None
