@@ -90,6 +90,73 @@ def test_private():
         make_private(state)
     print("Windows private state ACL test passed.")
 
+def task_definition(service, mode):
+    from datetime import datetime
+    import win32api, win32con
+    task = service.NewTask(0)
+    task.RegistrationInfo.Description = "Daily Scan staged hybrid runner"
+    task.Principal.UserId = win32api.GetUserNameEx(win32con.NameSamCompatible)
+    task.Principal.LogonType = 3  # interactive token, no stored password
+    task.Principal.RunLevel = 0
+    task.Settings.Enabled = False
+    task.Settings.StartWhenAvailable = True
+    task.Settings.MultipleInstances = 2  # ignore overlapping instances
+    task.Settings.ExecutionTimeLimit = "PT6H"
+    task.Settings.DisallowStartIfOnBatteries = False
+    task.Settings.StopIfGoingOnBatteries = False
+    modes = {"intraday": ("08:49", "09:20"), "close": ("15:34", "15:44", "15:54"),
+             "delivery": ("16:10", "16:20", "16:35", "16:45"), "sync": ("22:00",)}
+    for time in modes[mode]:
+        trigger = task.Triggers.Create(3)  # weekly
+        hour, minute = map(int, time.split(":"))
+        trigger.StartBoundary = datetime.now().replace(hour=hour, minute=minute, second=0, microsecond=0).isoformat()
+        trigger.DaysOfWeek = 62 # Monday-Friday
+        trigger.WeeksInterval = 1
+        trigger.Enabled = True
+        if mode == "intraday" and time == "09:20":
+            trigger.Repetition.Interval = "PT5M"
+            trigger.Repetition.Duration = "PT5H11M"
+    if mode != "sync":
+        trigger = task.Triggers.Create(9)  # logon
+        trigger.UserId = task.Principal.UserId
+        trigger.Enabled = True
+    action = task.Actions.Create(0)
+    action.Path = sys.executable
+    action.Arguments = subprocess.list2cmdline(["-B", str(HERE / "windows_host.py"), mode])
+    action.WorkingDirectory = str(ROOT)
+    return task
+
+def task_service():
+    import win32com.client
+    service = win32com.client.Dispatch("Schedule.Service")
+    service.Connect()
+    return service
+
+def register_tasks(test=False):
+    import uuid
+    if not test:
+        assert_private(STATE)
+        if (STATE / "HYBRID-ENABLED").exists():
+            raise ValueError("Disable scanner before registering tasks")
+    service = task_service()
+    folder = service.GetFolder("\\")
+    created = []
+    try:
+        for mode in ("intraday", "close", "delivery", "sync"):
+            name = ("DailyScan-ACL-test-" + uuid.uuid4().hex if test else "Daily Scan Hybrid - " + mode)
+            definition = task_definition(service, mode)
+            # Register disabled; no password and no elevation.
+            registered = folder.RegisterTaskDefinition(name, definition, 6, definition.Principal.UserId, None, 3)
+            created.append(name)
+            if registered.Enabled or registered.Definition.Settings.Enabled:
+                registered.Enabled = False
+                raise ValueError("Task was not registered disabled")
+        print("Disabled Windows tasks test passed." if test else "Automatic tasks installed disabled; no scans started.")
+    finally:
+        if test:
+            for name in created:
+                folder.DeleteTask(name, 0)
+
 def configure():
     from hybrid_runner import Client
     from cryptography.fernet import Fernet
@@ -129,11 +196,15 @@ def run(mode):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=("test", "prepare", "configure", "status", "AUTO", "PC", "CLOUD", "intraday", "close", "delivery", "sync"))
+    p.add_argument("command", choices=("test", "test-tasks", "prepare", "register", "configure", "status", "AUTO", "PC", "CLOUD", "intraday", "close", "delivery", "sync"))
     a = p.parse_args()
     try:
         if a.command == "test":
             test_private()
+        elif a.command == "test-tasks":
+            register_tasks(test=True)
+        elif a.command == "register":
+            register_tasks()
         elif a.command == "prepare":
             make_private(STATE)
             print("Private state prepared; no scanning activated.")
@@ -143,7 +214,7 @@ def main():
             return run(a.command)
         return 0
     except Exception as exc:
-        if a.command == 'test':
+        if a.command in ('test','test-tasks'):
             raise
         # Do not print secrets or private API responses.
         print(f"Windows host stopped safely ({type(exc).__name__}).", file=sys.stderr)

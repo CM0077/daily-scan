@@ -33,6 +33,7 @@ jobs:
           python-version: '3.12'
       - run: pip install 'pywin32>=308,<400'
       - run: python -B ops/pc-runner/windows_host.py test
+      - run: python -B ops/pc-runner/windows_host.py test-tasks
       - shell: powershell
         run: '& ./ops/pc-runner/Test-PrivateState.ps1'
       - run: pip install 'PySide6>=6.8,<7' 'pyinstaller>=6.12,<7'

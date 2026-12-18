@@ -19,7 +19,7 @@ the PC heartbeat expires. The cloud may retain ownership until its session ends.
   2026 holidays from the pinned engine, distinct random PC_KEY and CLOUD_KEY,
   plus a narrowly scoped private-repository Actions dispatch credential.
   Do not enable HYBRID_ACTIVE yet. Configure a five-minute cron trigger.
-  There is intentionally no automatic deployment workflow.
+  There is intentionally no automatic deployment workflow. The supplied wrangler.jsonc is an inert private-only staging configuration with a SQLite migration, no routes, no backend service binding, no cron and no secrets; it cannot publish live. Deploy it only after checking the Cloudflare account and confirming no additional charges.
 - Update and verify the official calendar before 2027. Unverified years stop
   scanning. No market scans after 17:00 IST. Closing and delivery retry only
   within their approved windows.
@@ -53,4 +53,4 @@ existing cloud runner until the above cutover is tested.
 
 Windows uses NTFS ACLs, not POSIX mode bits. The pinned engine's owner-only mode-bit test is Linux-specific; leave the immutable engine unchanged. The Windows setup protects the state directory with explicit current-user and SYSTEM permissions and checks that ACL before each active scan or sync. Run Test-PrivateState.ps1 to test the equivalent Windows permission check in an isolated temporary folder.
 
-For Windows systems that prohibit PowerShell scripts, the separate Python Windows host uses pywin32 for NTFS ACLs and Windows DPAPI. Install pywin32 in the engine venv, use windows_host.py test and then prepare. This does not modify execution policy. The Python host can configure the coordinator and run authorized commands after cutover; automated Windows task registration for this host still needs isolated validation.
+For Windows systems that prohibit PowerShell scripts, the separate Python Windows host uses pywin32 for NTFS ACLs and Windows DPAPI. Install pywin32 in the engine venv, use windows_host.py test and then prepare. This does not modify execution policy. The Python host can configure the coordinator and run authorized commands after cutover; the register command creates four disabled tasks using Windows Task Scheduler COM. Use test-tasks to verify isolated disabled tasks that are removed after testing. Enable only at coordinated cutover.
