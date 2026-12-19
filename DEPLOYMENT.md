@@ -12,7 +12,9 @@ The private installation runs its scheduled jobs from `.github/workflows`. The o
 
 On verified trading days, the runner checks 63 five-minute slots from 09:20 through 14:30. Audit older sessions against their saved plans. No new stock scans may start at or after 17:00. The production close job can recover a missing report from a completely acknowledged session with no BUY outcomes to resolve. It leaves experimental results unmeasured when prices are unavailable. The standalone template has no such recovery path and stops all feed jobs at the cutoff.
 
-Keep the publishing secret in the private installation. Never log response bodies or upload runtime artifacts. The news mirror copies an existing editorial edition and does not write new stories.
+Keep the publishing secret in the private installation. Never log response bodies or upload runtime artifacts. The news job prefers the private editorial edition for eight hours. After that, it checks official releases from the RBI, India's Press Information Bureau, the Federal Reserve and the US Energy Information Administration. The public reader has no publishing credential. Only the final upload step receives it.
+
+A partial edition lists at most four qualifying releases from the last 37 hours, each newer than the editorial check. Stories keep the official publication times. A quiet check leaves the last edition and its timestamp intact. A source outage logs a warning. A complete outage fails the job without replacing the edition. The manual **Check official sources without publishing** option only tests the public readers. News never supplies scanner prices.
 
 ## Existing production deployment
 
