@@ -84,6 +84,16 @@ class NewsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             news.validate(dict(edition(),status="partial"), NOW)
 
+    def test_indian_local_release_clock_only(self):
+        local = "Fri, 18 Dec 2026 19:05:00"
+        self.assertEqual(news.published(local, "RBI").isoformat(), "2026-12-18T13:35:00+00:00")
+        self.assertEqual(news.published(local + " GMT", "RBI").hour, 19)
+        for bad, source in ((local, "Federal Reserve"), ("2026-12-18", "RBI"), ("2026-12-18 19:05", "PIB")):
+            with self.assertRaises(ValueError):
+                news.published(bad, source)
+        recent = feed(row()).replace(format_datetime(NOW-timedelta(hours=1)).encode(), local.encode())
+        self.assertEqual(news.parse("RBI", recent, NOW)[0]["category"], "RBI")
+
     def test_topics_time_zones_and_size(self):
         self.assertEqual(news.published("Sat, 19 Dec 2026 14:30:00 IST", "PIB"), NOW)
         examples = [("US EIA","Crude oil prices in November","CRUDE"),
@@ -122,3 +132,17 @@ class NewsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 news.main("publish")
             publisher.transfer.assert_called_once()
+
+    def test_pib_requires_an_official_link_and_matching_detail_time(self):
+        index = b"""<li><a href="/PressReleseDetail.aspx?PRID=1234567">Change in customs duties</a>
+                     Posted on: 19 Dec 2026</li>
+                     <li><a href="https://invalid.example/?PRID=9000000">Fuel excise duty</a>19 Dec 2026</li>"""
+        fetch=Mock(return_value=b"Posted On: 19 DEC 2026 1:30PM by PIB Delhi")
+        items=news.pib_releases(index, NOW, fetch)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["published_at"], "2026-12-19T08:00:00+00:00")
+        self.assertEqual(items[0]["category"], "INDIA_TAX")
+        fetch.assert_called_once_with("PIB", "https://www.pib.gov.in/PressReleaseDetail.aspx?PRID=1234567&reg=3&lang=1")
+        for stamp in (b"Posted On: 19 DEC 2026", b"18 DEC 2026 1:30PM by PIB Delhi", b"19 DEC 2026 5:00PM by PIB Delhi"):
+            fetch.return_value=stamp
+            self.assertEqual(news.pib_releases(index, NOW, fetch), [])

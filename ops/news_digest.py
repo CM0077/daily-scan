@@ -2,6 +2,8 @@
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
+from html import unescape
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -18,7 +20,7 @@ WINDOW = timedelta(hours=37)
 SKEW = timedelta(minutes=5)
 SOURCES = {
     "RBI": ("rbi.org.in", "https://rbi.org.in/pressreleases_rss.xml"),
-    "PIB": ("pib.gov.in", "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1"),
+    "PIB": ("pib.gov.in", "https://www.pib.gov.in/AllRelease.aspx?lang=1&reg=3"),
     "Federal Reserve": ("federalreserve.gov", "https://www.federalreserve.gov/feeds/press_monetary.xml"),
     "US EIA": ("eia.gov", "https://www.eia.gov/rss/todayinenergy.xml"),
 }
@@ -91,8 +93,12 @@ class OfficialRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download(source):
+def download(source, detail=None):
     domain, url = SOURCES[source]
+    if detail is not None:
+        if source != "PIB" or not secure_url(detail, domain):
+            raise ValueError("Invalid release destination")
+        url = detail
     request = Request(url, headers={"User-Agent":"DailyScanNews/1.0", "Accept":"application/rss+xml, application/xml, text/xml"})
     with build_opener(OfficialRedirect(domain)).open(request, timeout=10) as response:
         if response.status != 200 or not secure_url(response.geturl(), domain):
@@ -107,9 +113,96 @@ def published(value, source):
         stamp = datetime.fromisoformat(value)
     except ValueError:
         stamp = parsedate_to_datetime(value)
+    # Indian release feeds also use a local RFC-style clock without the IST suffix.
+    # Do not apply this assumption to date-only strings or foreign sources.
+    if (stamp.tzinfo is None and source in ("RBI", "PIB")
+            and re.fullmatch(r"[A-Za-z]{3}, \d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2}", value)):
+        stamp = stamp.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
     if stamp.tzinfo is None:
         raise ValueError("Missing time zone")
     return stamp.astimezone(timezone.utc)
+
+
+class ReleaseIndex(HTMLParser):
+    """Extract only release IDs, titles and publication dates from PIB's list."""
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.release = None
+        self.title = []
+        self.date = []
+        self.inside = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "li":
+            self.release, self.title, self.date, self.inside = None, [], [], False
+        if tag == "a":
+            href = dict(attrs).get("href") or ""
+            match = re.search(r"[?&]PRID=(\d{5,10})(?:&|$)", href, re.I)
+            if match and secure_url(urljoin(SOURCES["PIB"][1], href), "pib.gov.in"):
+                self.release = match[1]
+                self.inside = True
+
+    def handle_data(self, data):
+        if self.release:
+            (self.title if self.inside else self.date).append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.inside = False
+        if tag == "li" and self.release:
+            text = " ".join(" ".join(self.title).split())
+            posted = re.search(r"(\d{1,2} [A-Za-z]{3} \d{4})", " ".join(" ".join(self.date).split()))
+            if posted and text:
+                self.rows.append((self.release, text, posted[1]))
+            self.release = None
+
+
+def pib_releases(raw, now, read):
+    if len(raw) > RSS_LIMIT:
+        raise ValueError("Oversized index")
+    index = ReleaseIndex()
+    index.feed(raw.decode("utf-8-sig"))
+    if not index.rows:
+        raise ValueError("No readable dated releases")
+    ist = timezone(timedelta(hours=5, minutes=30))
+    recent = {}
+    for release, title, date in index.rows:
+        try:
+            day = datetime.strptime(date, "%d %b %Y").date()
+        except ValueError:
+            continue
+        if ((now-WINDOW).astimezone(ist).date() <= day <= now.astimezone(ist).date()
+                and any(re.search(p, title, re.I) for _,p,_ in RULES["PIB"])):
+            recent[release] = (day, title)
+    stories = []
+    for ident, (day, title) in sorted(recent.items(), key=lambda r: r[1][0], reverse=True)[:4]:
+        # Ignore URLs from the page itself. The only input to the detail URL is a numeric ID.
+        url = "https://www.pib.gov.in/PressReleaseDetail.aspx?PRID=" + ident + "&reg=3&lang=1"
+        page = read("PIB", url)
+        if len(page) > RSS_LIMIT:
+            raise ValueError("Oversized release")
+        plain = " ".join(unescape(re.sub("<[^>]*>", " ", page.decode("utf-8-sig"))).split())
+        post = re.search(r"(?:Posted (?:On|Date)\s*:?\s*)?(\d{1,2} [a-z]{3} \d{4})\s+(\d{1,2}:\d{2})\s*([AP]M)\s+by PIB\b", plain, re.I)
+        if not post:
+            continue
+        when = datetime.strptime(" ".join(post.groups()), "%d %b %Y %I:%M %p").replace(tzinfo=ist)
+        if when.date() == day and now-WINDOW <= when <= now:
+            item = classify("PIB", title, url, when.astimezone(timezone.utc))
+            if item:
+                stories.append(item)
+    if recent and not stories:
+        print("::warning::PIB release times could not be confirmed in the news window.")
+    return stories
+
+
+def classify(source, title, link, stamp):
+    for category, pattern, impact in RULES[source]:
+        if re.search(pattern, title, re.I):
+            headline = title if len(title) <= 110 else title[:109].rsplit(" ", 1)[0] + "…"
+            return dict(category=category, status="announced", headline=headline,
+                        impact=impact, source=source, url=link, published_at=stamp.isoformat())
+    return None
 
 
 def parse(source, raw, now):
@@ -136,12 +229,9 @@ def parse(source, raw, now):
         valid += 1
         if not now - WINDOW <= stamp <= now:
             continue
-        for category, pattern, impact in RULES[source]:
-            if re.search(pattern, title, re.I):
-                headline = title if len(title) <= 110 else title[:109].rsplit(" ", 1)[0] + "…"
-                stories.append(dict(category=category, status="announced", headline=headline,
-                                    impact=impact, source=source, url=link, published_at=stamp.isoformat()))
-                break
+        item = classify(source, title, link, stamp)
+        if item:
+            stories.append(item)
     if not valid:
         raise ValueError("No readable dated releases")
     return stories
@@ -152,7 +242,8 @@ def official(now, fetch=download):
     healthy = 0
     for source in SOURCES:
         try:
-            rows = parse(source, fetch(source), now)
+            raw = fetch(source)
+            rows = pib_releases(raw, now, fetch) if source == "PIB" else parse(source, raw, now)
         except (OSError, ValueError, ET.ParseError, HTTPException) as error:
             print(f"::warning::{source} unavailable ({type(error).__name__})")
             continue
