@@ -23,3 +23,4 @@ assert.match(html,/body:has\(main.dsArchiveMode\) header .marketstatus/);
 assert.match(html,/id="clock"/);
 assert.match(html,/id="session"/);
 console.log('PASS owner dashboard template, replay insertion and '+scripts.length+' scripts parsed');
+(await import('node:fs')).writeFileSync('rendered.html',html);

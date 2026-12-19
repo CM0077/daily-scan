@@ -1,3 +1,11 @@
+# Direct Groww stock links
+
+Cloudflare confirmed version 330340a1 of daily-scan-private-portal as active on 20 December IST. The private dashboard now links stock names and tickers directly to Groww in new tabs. View opens details in Daily Scan. Green means BUY, yellow covers WATCH, WAIT and stocks without a current decision, and red covers DO NOT BUY, a rejection or a recorded exit. Historical colours refer to the selected record. The stock directory is unchanged. Unknown symbols without a verified destination remain plain text.
+
+The final signed-in UI check compared both names on 500 replay rows against the stock directory. All 1,000 anchors matched, with 500 distinct direct destinations. The CHOICEIN link opened the Choice International page. The recorded exit and WAIT cases matched between the live lookup options and details. The View control changed the chart without navigating. Tested history and paper tables in both modes. No PDF edits or live market data updates.
+
+Use the offline checks below, followed by node testlinks.mjs after testpage.mjs. Use a private temporary folder. Generated fixtures and the complete Worker export do not belong in this repository. The notes below describe the original replay release.
+
 # Private Delivery replay for 18 December 2026
 
 On 20 December IST, Cloudflare confirmed read-only version 4bd0cb4a of daily-scan-private-portal as active. The patch adds an owner-only date query and an optional historical view. Version 9a4324e9 was used temporarily to validate and write the archive. The final version removes both the temporary writer and its status check. Live scan keys, research reports, schedules and the engine are unchanged.
