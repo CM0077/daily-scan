@@ -1,0 +1,198 @@
+name: Private Delivery history for 18 December 2026
+on:
+  push:
+    branches: ['one-time/delivery-history-20261218']
+    paths: ['.github/workflows/delivery-history-20261218.yml']
+permissions:
+  contents: read
+concurrency:
+  group: daily-scan-private-delivery-history-20261218
+  cancel-in-progress: false
+jobs:
+  historical:
+    if: github.repository_id == '1495913792' && github.event.before == 'dd7f513442f49a7c589c4807beae3d91819be61d' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f5b8eecfbad114bb15662a7e92226e82df70613
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Reconstruct one completed session for private research
+        env:
+          DAILY_SCAN_PRIVATE_ORIGIN: https://scan-k7m4q9.pages.dev
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -B - <<'HISTORY'
+          """One historical report. Use the same engine as the private Delivery scanner."""
+          import base64
+          import json
+          from datetime import date, timedelta
+          from io import BytesIO
+          from pathlib import Path
+          import pandas as pd
+          from reportlab.lib.colors import HexColor
+          from reportlab.lib.pagesizes import A4
+          from reportlab.pdfgen.canvas import Canvas
+          import extended_review as d
+          from provider_owner_scan import NIFTY, batch, frame
+          from provider_audit import align_levels
+          from provider_owner_job import OwnerJob
+          from provider_data import Client, FeedError
+          from session_calendar import session_status
+
+          DAY = date(2026,12,18)
+          NAME = "upstox_backtest_delivery_2026-12-18.pdf"
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def reconstruct(feed, members, keys, holidays):
+              require(session_status(DAY,holidays)[0], "Unverified session")
+              eq=sorted(s for s,member in members.items() if member["series"]=="EQ")
+              matched=[s for s in eq if s in keys]
+              require(len(members)==500 and len(eq)>=450 and len(matched)>=len(eq)*d.MIN_COVERAGE,
+                      "Incomplete instrument mapping")
+              def bars(key):
+                  raw=frame(feed.candles(key,"days",1,DAY-timedelta(days=540),DAY))
+                  return d.validate(raw,DAY,benchmark=key==NIFTY)
+              index=bars(NIFTY)
+              require(d.market_bias(index,DAY,holidays)!="UNKNOWN","No verified Friday benchmark")
+              print("Verified historical benchmark and constituent mapping.",flush=True)
+              frames=batch(matched,lambda s: bars(keys[s]))
+              values={s:v for s,f in frames.items() if (v:=d.preceding_turnover(f,DAY,holidays)) is not None}
+              shortlist=sorted((s for s,v in values.items() if v>=d.MIN_TURNOVER),key=lambda s:(-values[s],s))
+              require(bool(shortlist),"No qualified history")
+              snap=d.scan(eq,shortlist,frames,index,DAY,holidays,d.session_stamp(DAY),
+                          liquidity_received=len(values),source="Nifty 500 EQ historical replay",
+                          turnover_by_symbol=values)
+              require(snap["status"] in ("BUY","WATCH","DO NOT BUY") and snap["session"]==str(DAY)
+                      and snap["candle_end"]==d.session_stamp(DAY).isoformat(),
+                      "Insufficient historical coverage. No PDF published.")
+              align_levels(snap["signals"],keys)
+              return snap
+
+          def render(snap,now):
+              m=snap["metrics"]
+              buys,watches=snap["signals"],snap["watches"]
+              out=BytesIO()
+              c=Canvas(out,pagesize=A4,pageCompression=1)
+              c.setTitle("Daily Scan | Delivery | Historical replay | 18 Dec 2026")
+              c.setAuthor("Daily Scan")
+              navy,teal,muted,amber="#142F48","#076758","#455F74","#8D5100"
+              def rect(x,y,w,h,col):
+                  c.setFillColor(HexColor(col))
+                  c.rect(x,y,w,h,stroke=0,fill=1)
+              def text(x,y,value,size=10,bold=False,col=navy,right=False,width=None):
+                  value=str(value)
+                  font="Helvetica-Bold" if bold else "Helvetica"
+                  if width:
+                      size=min(size,size*width/max(1,c.stringWidth(value,font,size)))
+                  c.setFillColor(HexColor(col))
+                  c.setFont(font,size)
+                  (c.drawRightString if right else c.drawString)(x,y,value)
+              def page():
+                  rect(0,836,596,6,teal)
+                  text(34,802,"DAILY SCAN    /    PRIVATE RESEARCH",10,True,teal)
+                  text(561,802,"FRI  18 DEC 2026     /     NSE",10,True,muted,True)
+                  text(34,757,"Delivery",30,True)
+                  text(561,760,"Historical replay",18,True,amber,True)
+                  text(34,731,"Friday's live scan did not run. These results were reconstructed from historical Upstox data.",11)
+                  text(34,713,"This replay is excluded from live alerts, performance statistics and learning.",10,False,muted)
+                  rect(34,116,527,1,"#CFDDE3")
+                  text(34,97,"Data and limits",10,True,teal)
+                  text(34,81,"Upstox daily bars through 18 Dec 2026, 15:30 IST. The NSE roster and tick sizes were read at replay time.",9,False,muted)
+                  text(34,66,"Membership on Friday was not independently verified. Prices are in INR. Scores rank setups, not probabilities.",9,False,muted)
+                  text(34,51,"The close is a reference price. No live entry time, orders, fills or subsequent outcomes are inferred.",9,False,muted)
+                  text(34,27,now.strftime("Reconstructed %d %b %Y at %H:%M IST")+"    /    Engine 0f5b8eec",9,True,navy)
+                  text(561,27,"Page "+str(c.getPageNumber()),9,True,navy,True)
+              page()
+              rect(34,634,527,60,"#EAF3F4")
+              for i,(label,val) in enumerate([("NIFTY 50",m["bias"].title()),("SCORED",m["received"]),
+                                              ("BUY",len(buys)),("WATCH",len(watches)),("REJECTED",m["rejected_count"])]):
+                  x=46+105*i
+                  text(x,673,label,9,True,muted)
+                  text(x,647,val,17,True,teal if i==2 else navy)
+              text(34,610,f'Nifty 500  /  {m["eligibility_universe"]} EQ members  /  {m["liquidity_received"]} with turnover data  /  {m["universe"]} above the liquidity threshold',10,True,navy,False,522)
+              text(34,593,f'{m["missing_count"]} shortlisted stocks lacked enough history for a score. Unscored stocks are excluded.',9.5,False,muted)
+              y=555
+              for isbuy,rows in [(True,buys),(False,watches)]:
+                  caption="Hypothetical BUY signals" if isbuy else "WATCH candidates"
+                  labels=(["Symbol","Score","Entry","Stop","Target 1","Target 2","RVOL"] if isbuy else
+                          ["Symbol","Score","Close","20-day high","RSI","ADX","RVOL"])
+                  positions=[42,185,259,346,417,487,553]
+                  def heading(y,cont=False):
+                      text(34,y,caption+("  /  continued" if cont else ""),15,True,teal if isbuy else amber)
+                      if rows:
+                          rect(34,y-36,527,23,navy)
+                          for n,(x,label) in enumerate(zip(positions,labels)):
+                              text(x,y-28,label,9,True,"#FFFFFF",n>0)
+                          return y-52
+                      text(34,y-24,"No evaluated stock passed every BUY rule." if isbuy else "No evaluated stock met the WATCH conditions.",11)
+                      return y-49
+                  if y<198:
+                      c.showPage()
+                      page()
+                      y=674
+                  y=heading(y)
+                  for i,r in enumerate(rows):
+                      if y<135:
+                          c.showPage()
+                          page()
+                          y=heading(674,True)
+                      if i%2==0:
+                          rect(34,y-6,527,21,"#F0F5F7")
+                      fields=("enter","stop","t1","t2") if isbuy else ("price","breakout","rsi","adx")
+                      cells=[r["sym"],r["score"],*(f"{r[k]:,.2f}" for k in fields),f'{r["rvol"]:.2f}x']
+                      for n,(x,val) in enumerate(zip(positions,cells)):
+                          text(x,y,val,10,n==0,navy,n>0,104 if n==0 else positions[n]-positions[n-1]-10)
+                      y-=21
+                  if rows:
+                      y-=22
+              if y>=195:
+                  text(34,y,"How to read the results",12,True,teal)
+                  text(34,y-19,"BUY requires all Delivery rules, including a bullish benchmark and a confirmed 20-session breakout.",10,False,muted)
+                  text(34,y-35,"WATCH identifies stocks near a breakout that did not pass every BUY rule. RVOL compares the day's",10,False,muted)
+                  text(34,y-51,"volume with the preceding 20-session average. No price target is assigned to a WATCH candidate.",10,False,muted)
+              c.save()
+              return out.getvalue()
+
+          def publish_replay(job,snap,now):
+              raw=render(snap,now)
+              require(raw.startswith(b"%PDF-") and raw.rstrip().endswith(b"%%EOF") and len(raw)<=225000,
+                      "Invalid replay output")
+              payload={"kind":"research","scope":"backtest_delivery","asof":now.date().isoformat(),
+                       "private_pdf":{"name":NAME,"base64":base64.b64encode(raw).decode("ascii")},
+                       "backtest":{"session":str(DAY),"hypothetical":True,"signals":len(snap["signals"]),
+                                   "measured":0,"status":"Historical replay",
+                                   "warnings":["Retrospective only. No live Delivery run occurred.",
+                                               "Nifty 500 roster at reconstruction time. No forward outcomes."]}}
+              job.publish(payload)
+
+          def main():
+              now=pd.Timestamp.now(tz="Asia/Kolkata")
+              require(now.date()==date(2026,12,19),"The one-time reconstruction window has expired.")
+              holidays=json.loads(Path("calendar_dates.json").read_text())
+              job=OwnerJob()
+              prior=job.state("delivery")
+              require("upstox_delivery_2026-12-18.pdf" not in prior.get("report_files",[]),"Original already present")
+              members=d.fetch_nifty500()
+              feed=Client("owner-bridge-placeholder-unused",reader=job.read)
+              snap=reconstruct(feed,members,feed.instruments(),holidays)
+              publish_replay(job,snap,pd.Timestamp.now(tz="Asia/Kolkata"))
+              print("Private historical Delivery PDF accepted.")
+              require(job.state("delivery")==prior,"Live Delivery state differs. Check independently.")
+              print("Live Delivery state unchanged.")
+
+          if __name__=="__main__":
+              try:
+                  main()
+              except FeedError as exc:
+                  raise SystemExit(str(exc)) from None
+          HISTORY
