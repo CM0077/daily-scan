@@ -61,3 +61,44 @@ jobs:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
           CHECK: ${{ github.event_name == 'push' && 'release' || github.event.schedule == '08 9 * * 1-5' && 'full' || 'open' }}
         run: python provider_verify.py "$CHECK"
+      - name: Verify overdue Intraday and Delivery PDF receipts
+        if: github.event_name != 'push'
+        env:
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+        run: |
+          python - <<'REPORTS'
+          import json
+          from datetime import datetime, timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          from session_calendar import session_status
+
+          def check_reports(job, now, holidays):
+              local = now.astimezone(ZoneInfo("Asia/Kolkata"))
+              # Retain the report grace period, independently of today's scan checks.
+              day = local.date() - timedelta(days=int(local.hour < 23))
+              for _ in range(31):
+                  active, reason = session_status(day, holidays)
+                  if active:
+                      break
+                  if "verified" in reason:
+                      raise SystemExit("Unverified trading calendar.")
+                  day -= timedelta(days=1)
+              else:
+                  raise SystemExit("No recent session in the trading calendar.")
+
+              missing = []
+              for mode in ("intraday", "delivery"):
+                  files = job.state(mode).get("report_files")
+                  if not isinstance(files, list) or f"upstox_{mode}_{day}.pdf" not in files:
+                      missing.append(mode)
+              if missing:
+                  raise SystemExit(f"{day} IST missing PDF receipts: {', '.join(missing)}")
+              return day
+
+          if __name__ == "__main__":
+              from provider_owner_job import OwnerJob
+              holidays = json.loads(Path("calendar_dates.json").read_text())
+              day = check_reports(OwnerJob(), datetime.now(ZoneInfo("Asia/Kolkata")), holidays)
+              print(f"{day} IST both PDF receipts verified.")
+          REPORTS
