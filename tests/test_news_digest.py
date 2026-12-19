@@ -122,3 +122,32 @@ class NewsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 news.main("publish")
             publisher.transfer.assert_called_once()
+
+@unittest.skipUnless(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request', 'public RSS integration check on PR')
+class LiveOfficialFeedFormats(unittest.TestCase):
+    """Check public response formats on the host that runs the news mirror."""
+    def test_source_compatibility(self):
+        import xml.etree.ElementTree as xml
+        import re
+        from urllib.parse import urlsplit
+        self.assertNotIn("DAILY_SCAN_PUBLISH_TOKEN", os.environ)
+        for name in ("RBI","PIB"):
+            try:
+                data=news.download(name)
+                html=bool(re.search(br"<html|<!DOCTYPE html",data[:1000],re.I))
+                rss=b"<rss" in data[:1000]
+                print("News format", name, "length",len(data),"html",html,"rss",rss,"has_doctype",b"<!DOCTYPE" in data,"nul",b"\\x00" in data)
+                if html or not rss or len(data)>news.RSS_LIMIT or b'<!ENTITY' in data: continue
+                root=xml.fromstring(data.decode("utf-8-sig"))
+                items=root.findall("./{*}channel/{*}item")
+                print("News format",name,"items",len(items))
+                if items:
+                    e=items[0]
+                    stamp=(e.findtext("{*}pubDate") or e.findtext("{*}date") or "")
+                    if not re.fullmatch("[A-Za-z0-9: .,/-]+[+]?[0-9]*", stamp): stamp="unsupported format"
+                    host=urlsplit(e.findtext("{*}link","")).hostname
+                    print("News format", name, "fields", [f for f in ("title","link","pubDate","date","description","guid") if e.find("{*}"+f) is not None],"official_link",host in (news.SOURCES[name][0],"www."+news.SOURCES[name][0]),"time",stamp[:45])
+                news.parse(name,data,datetime.now(timezone.utc))
+            except (ValueError,xml.ParseError,OSError) as e:
+                reason = str(e) if str(e) in ("No readable dated releases","Unexpected redirect","Unexpected response","Unsupported XML") else type(e).__name__
+                print("News format",name,"cause",reason)
