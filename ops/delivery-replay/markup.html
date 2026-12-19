@@ -125,7 +125,7 @@ function draw(host,route){
  const form=node('div',null,'dsPick'),rows=node('div'),pager=node('div',null,'dsLine'),count=node('span',null,'dsNote');
  count.setAttribute('role','status');form.append(query);
  left.append(form,count,rows,pager);layout.append(left,right);
- const note=node('p','Upstox · Closing data through 18 Dec 2026. Index membership and tick sizes as available on 19 Dec. Prices are historical. ','dsNote');
+ const note=node('p','Upstox · Closing data through 18 Dec 2026. Index membership and tick sizes checked on 20 Dec. The original report used 19 Dec data. Prices are historical. ','dsNote');
  const link=node('a','View historical PDF');link.href='/owner?data=upstox-report&name=upstox_backtest_delivery_2026-12-18.pdf';link.rel='noopener';link.target='_blank';note.append(link);
  host.replaceChildren(top,layout,note);
  let filter=route==='watchlist'?'WATCH':route==='dashboard'||route==='live'?'BUY':'All',offset=0,active='';
