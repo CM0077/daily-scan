@@ -1,0 +1,174 @@
+<style>
+#dsReplay{margin-bottom:14px;color:var(--ink);font-variant-numeric:tabular-nums;min-width:0}
+#dsReplay :is(button,input,select){font:inherit;line-height:1.32;min-height:34px;max-width:100%;border-radius:7px;padding:7px 11px;color:var(--ink);border:1px solid var(--border);background:var(--panel-2)}
+#dsReplay button{cursor:pointer;font-size:13px;font-weight:600}
+#dsReplay button:hover,#dsReplay button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--accent-fill)}
+#dsReplay .dsBar,#dsReplay .dsLine{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#dsReplay .dsBar{padding:9px 13px;background:var(--panel);border:1px solid var(--border);border-left:3px solid var(--yellow);border-radius:9px}
+#dsReplay .dsBar b{color:var(--yellow);margin-right:auto;font-size:13px}
+#dsReplay .dsNote{font-size:12px;color:var(--muted);line-height:1.5}
+#dsReplay .dsPanel{border:1px solid var(--border);padding:15px;border-radius:11px;margin:10px 0;background:var(--panel);min-width:0}
+#dsReplay .dsLayout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:12px}
+#dsReplay h2,#dsReplay h3{margin:0 0 7px;font-size:18px}
+#dsReplay .dsGood{color:var(--green)}#dsReplay .dsWatch{color:var(--yellow)}
+#dsReplay .dsRed{color:var(--red)}
+#dsReplay .dsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(89px,1fr));gap:7px;margin:9px 0}
+#dsReplay .dsGrid>*{padding:9px;border-radius:7px;background:var(--panel-2)}
+#dsReplay .dsGrid strong{display:block;font-size:15px;font-weight:650;line-height:1.5}
+#dsReplay .dsRow{display:grid;grid-template-columns:minmax(0,1fr) 70px 82px;align-items:center;width:100%;margin:5px 0;text-align:left;gap:6px}
+#dsReplay .dsRow span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#dsReplay .dsRow small{display:block;overflow:hidden;text-overflow:ellipsis;font-weight:400}
+#dsReplay .dsRow span:not(:first-child){text-align:right}
+#dsReplay .dsRow span:last-child{font-size:11px}
+#dsReplay .dsBar button{min-height:30px;padding:5px 10px}
+#dsReplay .dsPick{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:9px}
+#dsReplay .dsPick input{flex:1;min-width:128px}
+#dsReplay .dsChart{display:block;width:100%;height:auto;margin-top:8px}
+#dsReplay .dsLegend{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+#dsReplay .dsCheck{border-bottom:1px solid var(--border);padding:5px 0;display:flex;justify-content:space-between;gap:10px;font-size:13px}
+#dsReplay .dsSeries{margin:6px 0 0;min-height:15px}
+#dsReplay .dsSeries button{padding:3px 7px;font-size:12px;min-height:27px}
+#dsReplay .dsRight{margin-left:auto}
+main.dsArchiveMode>section{display:none!important}
+#dsReplay .dsPanel{scroll-margin-top:75px}
+#dsReplay[hidden]{display:none!important}
+@media(max-width:820px){#dsReplay .dsLayout{display:flex;flex-direction:column;gap:0}#dsReplay .dsPanel{padding:11px;margin:6px 0}#dsReplay .dsBar{padding:8px}#dsReplay .dsRow{grid-template-columns:minmax(0,1fr) 62px 70px}#dsReplay .dsRow span:last-child{font-size:10px}#dsReplay .dsRow{padding:7px}}
+</style>
+<script>
+(()=>{
+'use strict';
+const day='2026-12-18', main=document.querySelector('main');
+if(!main||document.getElementById('dsReplay'))return;
+const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const button=(name,click,chosen)=>{const b=node('button',name);b.type='button';b.onclick=click;if(chosen!=null)b.setAttribute('aria-pressed',String(chosen));return b};
+const fmt=v=>Number.isFinite(v)?v.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
+const pct=(first,last)=>first>0&&last>0?fmt((last/first-1)*100)+'%':'—';
+const root=node('div');root.id='dsReplay';root.hidden=true;main.prepend(root);
+const modes={dashboard:'Delivery overview',stocks:'Stock lookup',watchlist:'Watchlist',live:'BUY setups',backtesting:'Historical research',history:'Historical research',performance:'Historical research'};
+
+const tone=r=>r.status==='BUY'?'dsGood':r.status==='WATCH'?'dsWatch':Number.isFinite(r.score)?'dsRed':'dsNote';
+const category=r=>!Number.isFinite(r.score)?'Unscored':r.status==='DO NOT BUY'?'Rejected':r.status;
+const grid=values=>{const box=node('div',null,'dsGrid');for(const [l,v,k] of values){const item=node('div');item.append(node('span',l,'dsNote'),node('strong',v,k));box.append(item)}return box};
+let record,loading,lastView='',generation=0;
+const endpoint='/owner?data=upstox-data&replay='+day;
+async function load(){
+ if(record)return record;
+ if(!loading)loading=(async()=>{
+  const resp=await fetch(endpoint,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)});
+  if(!resp.ok)throw Error('Unavailable');
+  const a=await resp.json();
+  if(!a.metrics||!a.hypothetical||a.session!==day||a.engine!=='0f5b8eec'||a.source!=='Upstox V3'||a.rows?.length!==500||a.dates?.at(-1)!==day)throw Error('Wrong session');
+  a.rows.sort((x,y)=>(y.score??-1)-(x.score??-1)||x.symbol.localeCompare(y.symbol));
+  record=a;return a;
+ })().finally(()=>{loading=null});
+ return loading;
+}
+function plot(row,host){
+ const slot=node('div'),menu=node('div',null,'dsLine dsSeries');
+ host.append(menu,slot);
+ function paint(n){
+  menu.replaceChildren(node('span','Daily closes · INR','dsNote'));
+  for(const [label,length] of [['1W',5],['1M',21],['3M',63],['1Y',252]])menu.append(button(label,()=>paint(length),n===length));
+  const close=row.closes.slice(-n),dates=record.dates.slice(-n),prices=close.filter(Number.isFinite);
+  slot.replaceChildren();
+  if(prices.length<2){slot.append(node('p','No chart available for this period.','dsNote'));return}
+  const min=Math.min(...prices),max=Math.max(...prices),w=460,h=128;
+  const svg=(tag,attrs)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e};
+  const graph=svg('svg',{viewBox:'0 0 470 148',class:'dsChart',role:'img','aria-label':row.symbol+' closing prices from '+dates[0]+' to '+dates.at(-1)});
+  for(const y of [10,74,138])graph.append(svg('path',{d:'M5 '+y+'h460',stroke:'var(--border)'}));
+  let path='',prev=false;
+  const x=i=>5+i*w/(close.length-1),y=p=>min===max?74:10+(max-p)*h/(max-min);
+  close.forEach((p,i)=>{if(p!=null)path+=(prev?'L':'M')+x(i)+' '+y(p);prev=p!=null});
+  graph.append(svg('path',{d:path,fill:'none',stroke:'var(--accent)','stroke-width':2.4,'stroke-linejoin':'round'}));
+  const marker=svg('circle',{r:3.7,fill:'var(--accent)'}); graph.append(marker);
+  const label=node('strong',null,'dsNote');
+  function point(i){label.textContent=dates[i]+'  ·  '+(close[i]?fmt(close[i]/100):'Unavailable');marker.setAttribute('cx',x(i));marker.setAttribute('cy',close[i]?y(close[i]):-50)}
+  point(close.length-1);
+  graph.onpointermove=e=>{const rect=graph.getBoundingClientRect();point(Math.max(0,Math.min(close.length-1,Math.round(((e.clientX-rect.left)/rect.width*470-5)/460*(close.length-1)))))};
+  graph.onpointerleave=()=>point(close.length-1);
+  const legend=node('div',null,'dsLegend');legend.append(node('span',dates[0]),node('span','Low '+fmt(min/100)+'  ·  High '+fmt(max/100)),node('span',dates.at(-1)));
+  slot.append(graph,legend,label);
+ }
+ paint(63);
+}
+function detail(r,host){
+ const scored=Number.isFinite(r.score),title=node('div',null,'dsLine');
+ title.append(node('h3',r.symbol),node('b',category(r)+' · Replay',tone(r)));
+ host.replaceChildren(title,node('p',r.name,'dsNote'));
+ const last=r.closes.at(-1);
+ host.append(grid([['Close · INR',last?fmt(last/100):'—'],['Score',r.score??'—'],['1 session',pct(r.closes.at(-2),last)],['20 sessions',pct(r.closes.at(-21),last)]]));
+ if(r.status==='BUY')host.append(node('span','Hypothetical levels · INR','dsNote'),grid([['Entry',fmt(r.enter)],['Stop',fmt(r.stop)],['Target 1',fmt(r.t1)],['Target 2',fmt(r.t2)]]));
+ if(!scored)host.append(node('p',r.reason,'dsNote'));
+ plot(r,host);
+ if(!scored)return;
+ host.append(grid([['RSI',fmt(r.rsi)],['ADX',fmt(r.adx)],['RVOL',fmt(r.rvol)+'×'],['ATR',fmt(r.atr)],['EMA 20',fmt(r.ema20)],['EMA 50',fmt(r.ema50)],['EMA 200',fmt(r.ema200)],['20D high',fmt(r.breakout)],['Turnover (Cr)',fmt(r.turnover_cr)]]));
+ const keys={liquidity:'Liquidity',ema_trend:'EMA trend',weekly_trend:'Weekly trend',benchmark:'Nifty 50 trend',rsi:'RSI range',macd:'MACD momentum',adx:'ADX strength',rvol:'Relative volume',breakout:'20-session breakout',atr_extension:'Extension limit'};
+ const summary=node('details');summary.open=true;summary.append(node('summary','Delivery rule checks'));
+ for(const [k,l] of Object.entries(keys)){
+  const line=node('div',null,'dsCheck'),ok=r.checklist?.[k];
+  line.append(node('span',l),node('b',ok===true?'Pass':ok===false?'Fail':'—',ok===true?'dsGood':ok===false?'dsRed':'dsNote'));summary.append(line)
+ }
+ host.append(summary);
+}
+function draw(host,route){
+ const m=record.metrics,n=record.rows.length;
+ const filters={All:'All '+n,BUY:m.buy_count+' BUY',WATCH:m.watch_count+' WATCH',Rejected:m.rejected_count+' rejected',Unscored:(n-m.received)+' unscored'};
+ const top=node('div',null,'dsPanel');
+ top.append(node('h2',modes[route]+' · 18 Dec 2026'),node('div','Historical replay · Friday’s live scan did not run. Excluded from alerts, live results and learning.','dsNote'));
+ const menu=node('div',null,'dsLine'),layout=node('div',null,'dsLayout'),left=node('div',null,'dsPanel'),right=node('div',null,'dsPanel');
+ if(['dashboard','history','backtesting','performance'].includes(route)){
+  top.append(grid([['Nifty 50',m.bias],['EQ members',m.eligibility_universe],['Liquid',m.universe],['Scored',m.received],['BUY',m.buy_count,'dsGood'],['WATCH',m.watch_count,'dsWatch'],['Rejected',m.rejected_count]]));
+  top.append(node('p',(n-m.received)+' unscored · '+(m.liquidity_received-m.universe)+' below the turnover threshold, '+m.missing_count+' with insufficient history and '+(n-m.eligibility_universe)+' outside the EQ series.','dsNote'));
+ }
+ top.append(menu);
+ const query=node('input');query.type='search';query.placeholder='Search by company or symbol';query.setAttribute('aria-label','Search replay stocks');
+ const form=node('div',null,'dsPick'),rows=node('div'),pager=node('div',null,'dsLine'),count=node('span',null,'dsNote');
+ count.setAttribute('role','status');form.append(query);
+ left.append(form,count,rows,pager);layout.append(left,right);
+ const note=node('p','Upstox · Closing data through 18 Dec 2026. Index membership and tick sizes as available on 19 Dec. Prices are historical. ','dsNote');
+ const link=node('a','View historical PDF');link.href='/owner?data=upstox-report&name=upstox_backtest_delivery_2026-12-18.pdf';link.rel='noopener';link.target='_blank';note.append(link);
+ host.replaceChildren(top,layout,note);
+ let filter=route==='watchlist'?'WATCH':route==='dashboard'||route==='live'?'BUY':'All',offset=0,active='';
+ function update(){
+  menu.replaceChildren();
+  for(const [k,name] of Object.entries(filters))menu.append(button(name,()=>{filter=k;offset=0;active='';query.value='';update()},filter===k));
+  const key=query.value.toUpperCase().trim(),matches=record.rows.filter(r=>(filter==='All'||category(r)===filter)&&(!key||(r.symbol+' '+r.name).toUpperCase().includes(key)));
+  if(key)matches.sort((a,b)=>Number(b.symbol===key)-Number(a.symbol===key)||Number(b.symbol.startsWith(key))-Number(a.symbol.startsWith(key)));
+  const shown=matches.slice(offset,offset+12);
+  count.textContent=shown.length?(offset+1)+'–'+(offset+shown.length)+' of '+matches.length+' · '+filter:'No results in '+filter+'. Select All to search the full roster.';
+  const picked=shown.find(r=>r.symbol===active)||shown[0];rows.replaceChildren();pager.replaceChildren();right.replaceChildren();
+  if(picked)detail(picked,right);else right.append(node('p','Try another symbol or filter.','dsNote'));
+  for(const r of shown){
+   const b=button('',()=>{active=r.symbol;update();if(matchMedia('(max-width:820px)').matches)right.scrollIntoView({block:'start'});else rows.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})},r===picked);
+   b.className='dsRow';const s=node('span',r.symbol);s.append(node('small',r.name));
+   b.append(s,node('span',r.score==null?'—':'Score '+r.score),node('span',category(r).toUpperCase(),tone(r)));rows.append(b)
+  }
+  if(offset>0)pager.append(button('Previous',()=>{offset-=12;active='';update()}));
+  if(matches.length>offset+12)pager.append(button('Next',()=>{offset+=12;active='';update()}));
+ }
+ query.oninput=()=>{active='';offset=0;update()};update();
+}
+function sync(){
+ const u=new URL(location.href),route=location.hash.slice(1)||'dashboard';
+ const delivery=document.documentElement.dataset.mode==='delivery'||document.getElementById('modeDelivery')?.getAttribute('aria-pressed')==='true';
+ const visible=delivery&&Object.hasOwn(modes,route),on=visible&&u.searchParams.get('replay')===day;
+ const view=visible?route+on:'off';
+ if(view===lastView)return;
+ lastView=view;const id=++generation;
+ root.hidden=!visible;main.classList.toggle('dsArchiveMode',on);root.replaceChildren();
+ if(!visible)return;
+ const bar=node('div',null,'dsBar'),content=node('div');
+ const toggle=button(on?'Return to live Delivery':'Explore replay',()=>{
+  const next=new URL(location.href);if(on)next.searchParams.delete('replay');else next.searchParams.set('replay',day);
+  next.searchParams.set('mode','delivery');history.pushState(null,'',next);sync();
+ });
+ bar.append(node('b',on?'HISTORICAL REPLAY  /  18 DEC 2026':'18 Dec 2026 · Historical replay'),node('span',on?'Delivery · Read only':'View Friday’s reconstructed results','dsNote'),toggle);
+ root.append(bar,content);if(!on)return;
+ content.append(node('p','Loading private replay…','dsNote'));
+ load().then(()=>{if(id===generation)draw(content,route)}).catch(()=>{if(id===generation)content.replaceChildren(node('p','Replay unavailable. Live Delivery is unchanged.'),button('Retry',()=>{lastView='';sync()}))});
+}
+new MutationObserver(sync).observe(document.documentElement,{attributes:true,attributeFilter:['data-mode']});
+new MutationObserver(sync).observe(document.body,{attributes:true,attributeFilter:['data-dashboard-section']});
+window.addEventListener('hashchange',sync);window.addEventListener('popstate',sync);sync();
+})();
+</script>

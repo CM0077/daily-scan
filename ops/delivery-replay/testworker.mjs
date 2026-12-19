@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {readFileSync,writeFileSync} from 'node:fs';
+import worker,{storeOwnerResearch,ownerDashboard,ownerScanJob,deliveryArchiveKey,deliveryArchiveMarkup} from './probe.mjs';
+const url=new URL('https://example.test/owner?data=upstox-data&replay=2026-12-18');
+const req=new Request(url);
+const realDate=Date;
+global.Date=class extends realDate{constructor(...args){super(...(args.length?args:['2026-12-19T14:02:00Z']))}};
+const store=new Map([['owner-upstox/research/backtest_delivery.json', {files:['upstox_backtest_delivery_2026-12-18.pdf']}]]),puts=[];
+const env={PRIVATE:{get:async k=>store.get(k),put:async(k,v)=>{puts.push(k);store.set(k,v)}},PUBLISH_TOKEN:'p'.repeat(43),HYBRID_ONLY:'yes'};
+const dates=Array.from({length:252},(_,i)=>new Date(Date.parse('2026-12-18')-(251-i)*86400000).toISOString().slice(0,10));
+const rows=Array.from({length:500},(_,i)=>({symbol:'ABC'+i,name:i===1?'<img src=x>':'Example Co '+i,status:i<6?'BUY':i<70?'WATCH':i<487?'DO NOT BUY':'WAIT',score:i<475?100-i/5:null,reason:'Insufficient coverage',enter:120,stop:105,t1:150,t2:165,checklist:{weekly_trend:true,ema_trend:false},rvol:1.76,ema20:101.22,rsi:63,atr:3.43,closes:dates.map((_,j)=>i>=496?null:10210+Math.round(230*Math.sin(j/8)+j*9))}));
+const archive={hypothetical:true,engine:'0f5b8eec',source:'Upstox V3',session:'2026-12-18',dates,rows,metrics:{bias:'BULLISH',received:475,eligibility_universe:496,liquidity_received:496,universe:484,missing_count:9,buy_count:6,watch_count:64,rejected_count:405}};
+const data={kind:'research',scope:'delivery_history_20261218',asof:'2026-12-19',archive};
+const read=async()=>ownerDashboard(req,env,url);
+assert.equal((await read()).status,404);
+for(const a of [{hypothetical:false},{session:'2026-12-17'},{rows:rows.slice(1)},{dates:[...dates.slice(0,-1),'2026-12-21']},{source:'other'}])
+ assert.equal((await storeOwnerResearch(env,{...data,archive:{...archive,...a}})).status,400);
+const post=async(coordinated,auth)=>{
+ const path='/_publish/upstox/result',body=JSON.stringify(data);
+ const token=await webcrypto.subtle.importKey('raw',new TextEncoder().encode(env.PUBLISH_TOKEN),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const proof=Buffer.from(await webcrypto.subtle.sign('HMAC',token,new TextEncoder().encode('daily-scan:owner-upstox-job:v1'))).toString('base64url');
+ return ownerScanJob(new Request('https://example.test'+path,{method:'POST',headers:{'content-length':String(Buffer.byteLength(body)),Authorization:auth?'Bearer '+proof:''},body}),env,path,coordinated);
+};
+assert.equal((await post(true,false)).status,403);
+assert.equal((await post(false,false)).status,403);
+assert.deepEqual(puts,[]);
+assert.equal((await post(false,true)).status,204);
+assert.equal((await post(false,true)).status,409);
+assert.deepEqual(puts,[deliveryArchiveKey]);
+const saved=await read();
+assert.equal(saved.status,200);assert.match(saved.headers.get('cache-control'),/no-store/);
+assert.deepEqual(await saved.json(),archive);
+assert.equal((await ownerDashboard(req,env,new URL(url.href.replace('12-18','12-19')))).status,404);
+writeFileSync('fake.json',JSON.stringify(archive));
+writeFileSync('fixture.html',readFileSync('../audit/repo/dashboard.html','utf8').replace('</body>',()=>deliveryArchiveMarkup+'</body>'));
+console.log('PASS scoped write, account isolation, cutoff, readback, duplicate, no changes to live or other research');
