@@ -1,43 +1,43 @@
 {
   "version": 1,
-  "checked_at": "2026-12-18T14:03:48+05:30",
+  "checked_at": "2026-12-19T14:14:36+05:30",
   "status": "verified",
   "items": [
     {
+      "category": "RBI",
+      "status": "confirmed",
+      "headline": "RBI minutes explain December’s half-point rate rise",
+      "impact": "Policymakers cited inflation pressures for the earlier move to 6%. Friday’s minutes explain the decision and do not announce another increase.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/world/india/india-rate-panel-favoured-forceful-hike-anchor-inflation-expectations-minutes-2026-12-18/",
+      "published_at": "2026-12-18T13:26:35Z"
+    },
+    {
+      "category": "TRADE",
+      "status": "announced",
+      "headline": "India’s trade minister outlines a 15-year Canadian investment pledge",
+      "impact": "The minister put the pledge at US$250 billion. Infrastructure and critical minerals are among the potential beneficiaries. Investment will depend on implementation.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/world/india-says-canada-has-agreed-invest-250-billion-india-over-15-years-2026-12-18/",
+      "published_at": "2026-12-18T08:54:26Z"
+    },
+    {
+      "category": "FX",
+      "status": "market_move",
+      "headline": "Rupee recovers from a one-week low on Friday",
+      "impact": "The currency closed near ₹92.31 per US dollar after touching ₹92.49. A weaker rupee increases the rupee cost of imports for companies without currency hedges.",
+      "source": "Reuters",
+      "url": "https://www.reuters.com/world/india/oil-surge-ai-trade-rally-cloud-rupee-outlook-2026-12-18/",
+      "published_at": "2026-12-18T02:16:30Z"
+    },
+    {
       "category": "CRUDE",
       "status": "market_move",
-      "headline": "Gulf tanker attacks put oil supply back in focus",
-      "impact": "Brent was up about 5.6% for the week on Friday morning. A sustained rise could increase India’s import bill and put pressure on fuel-intensive businesses.",
+      "headline": "Brent settles above $90 as tanker attacks raise supply concerns",
+      "impact": "Brent settled at $90.01 a barrel on Friday. Sustained increases in crude prices could raise India’s import bill and fuel costs for airlines.",
       "source": "Reuters",
-      "url": "https://www.reuters.com/world/india/indian-shares-likely-open-higher-elevated-crude-prices-weigh-2026-12-18/",
-      "published_at": "2026-12-18T02:32:19Z"
-    },
-    {
-      "category": "INDIA_TAX",
-      "status": "in_force",
-      "headline": "India cuts export taxes on diesel and aviation fuel",
-      "impact": "The change took effect on 17 December. It reduces the tax cost for refiners exporting these fuels. Domestic pump prices depend on other factors.",
-      "source": "Reuters",
-      "url": "https://www.reuters.com/world/india/india-slashes-windfall-tax-diesel-jet-fuel-exports-2026-12-17/",
-      "published_at": "2026-12-17T14:30:55Z"
-    },
-    {
-      "category": "GLOBAL",
-      "status": "announced",
-      "headline": "Bank of Japan raises its policy rate by 0.25 percentage points to 1.5%",
-      "impact": "Higher yen borrowing costs could affect investors who borrow in yen to buy other assets, including emerging-market equities.",
-      "source": "Reuters",
-      "url": "https://www.reuters.com/markets/asia/boj-raises-interest-rates-31-year-high-2026-12-18/",
-      "published_at": "2026-12-18T03:00:46Z"
-    },
-    {
-      "category": "FED",
-      "status": "confirmed",
-      "headline": "US Fed officials differ on how far rates should rise in 2027",
-      "impact": "Officials voiced concerns about inflation but made no new rate decision in these remarks. Shifts in US rate expectations can affect the rupee and foreign investment flows.",
-      "source": "Reuters",
-      "url": "https://www.reuters.com/markets/us/feds-hammack-says-a-few-more-rate-hikes-needed-2026-12-17/",
-      "published_at": "2026-12-17T12:43:17Z"
+      "url": "https://www.reuters.com/business/energy/oil-slips-middle-east-tanker-attacks-reboot-risk-premium-2026-12-18/",
+      "published_at": "2026-12-18T01:58:20Z"
     }
   ]
 }
