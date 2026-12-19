@@ -1,6 +1,6 @@
 # Private Delivery replay for 18 December 2026
 
-On 20 December IST, Cloudflare confirmed version 9a4324e9 of daily-scan-private-portal as active. It adds the replay section, an owner-only query, a signed one-time research write and a signed status check scoped to this archive. Live scan keys, schedules and engine are unchanged. The research write expires at midnight IST at the end of 20 December. Reading the saved archive has no expiry.
+On 20 December IST, Cloudflare confirmed read-only version 4bd0cb4a of daily-scan-private-portal as active. The patch adds an owner-only date query and an optional historical view. Version 9a4324e9 was used temporarily to validate and write the archive. The final version removes both the temporary writer and its status check. Live scan keys, research reports, schedules and the engine are unchanged.
 
 Use the [owner dashboard](https://scan-k7m4q9.pages.dev/owner?data=upstox-scan&mode=delivery&replay=2026-12-18#dashboard). The historical view uses Upstox daily data ending on Friday. The membership and tick sizes reflect the recovery dates and cannot guarantee the exact conditions of the missed live scan.
 
@@ -13,3 +13,5 @@ In a temporary private folder use the pre-change Worker 4d0c3e36 export as base.
 ## Verified result
 
 The job succeeded on 20 December IST. The 70 BUY and WATCH rows matched the PDF. The private readback confirmed 500 constituents, 496 closing prices, 252 dated sessions to 18 December and the original historical PDF. The job compared the Delivery state before and after publication and found it unchanged. The one-time workflow was retired at 8d0f0201a25258a6f87e88355f457419cb471a61 and its branch tree again matches the starting revision. No market data or Worker exports are committed here.
+
+The signed-in dashboard was checked for the overview, a 500-member lookup roster, a company search, charts including the one-year range, the 64-entry watchlist, and historical research. The four-page PDF in Reports matched the original file byte for byte. After the read-only deployment, the direct link displayed 18 December in the header and the chart ended on that date. Returning to live Delivery showed 17 December, the prior actual session. Intraday hid the replay. Reopening Delivery and selecting Explore replay restored Friday. No scan was scheduled or started for the live system.

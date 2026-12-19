@@ -18,4 +18,8 @@ assert.equal(scripts.filter(js=>js.includes('Search replay stocks')).length,1);
 assert.match(html,/id="modeDelivery"/);
 assert.match(html,/dataset.mode=mode/);
 assert.match(html,/<main>/);
+assert.match(html,/class="marketstatus"/);
+assert.match(html,/body:has\(main.dsArchiveMode\) header .marketstatus/);
+assert.match(html,/id="clock"/);
+assert.match(html,/id="session"/);
 console.log('PASS owner dashboard template, replay insertion and '+scripts.length+' scripts parsed');

@@ -1,4 +1,6 @@
 <style>
+body:has(main.dsArchiveMode) header .marketstatus :is(#session,#clock){display:none!important}
+body:has(main.dsArchiveMode) header .marketstatus::before{content:"Replay · 18 Dec 2026";font-size:12px;color:var(--yellow);font-weight:600}
 #dsReplay{margin-bottom:14px;color:var(--ink);font-variant-numeric:tabular-nums;min-width:0}
 #dsReplay :is(button,input,select){font:inherit;line-height:1.32;min-height:34px;max-width:100%;border-radius:7px;padding:7px 11px;color:var(--ink);border:1px solid var(--border);background:var(--panel-2)}
 #dsReplay button{cursor:pointer;font-size:13px;font-weight:600}
@@ -125,7 +127,7 @@ function draw(host,route){
  const form=node('div',null,'dsPick'),rows=node('div'),pager=node('div',null,'dsLine'),count=node('span',null,'dsNote');
  count.setAttribute('role','status');form.append(query);
  left.append(form,count,rows,pager);layout.append(left,right);
- const note=node('p','Upstox · Closing data through 18 Dec 2026. Index membership and tick sizes checked on 20 Dec. The original report used 19 Dec data. Prices are historical. ','dsNote');
+ const note=node('p','Upstox · Closing data through 18 Dec 2026. Roster and tick sizes retrieved on 20 Dec for this view and on 19 Dec for the PDF. No prices after 18 Dec are included. ','dsNote');
  const link=node('a','View historical PDF');link.href='/owner?data=upstox-report&name=upstox_backtest_delivery_2026-12-18.pdf';link.rel='noopener';link.target='_blank';note.append(link);
  host.replaceChildren(top,layout,note);
  let filter=route==='watchlist'?'WATCH':route==='dashboard'||route==='live'?'BUY':'All',offset=0,active='';
