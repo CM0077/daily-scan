@@ -51,6 +51,7 @@ class ReportReceiptTests(unittest.TestCase):
         namespace = {"__name__": "synthetic_receipts"}
         exec(compile(dedent(script[1]), str(path), "exec"), namespace)
         self.check = namespace["check_reports"]
+        self.verify_outputs = namespace.get("verify_outputs")
         self.job = Mock(spec_set=["state"])
         self.holidays = {"2026-12-25": "Christmas"}
         self.files = {mode: [f"upstox_{mode}_2026-12-18.pdf"]
@@ -91,3 +92,45 @@ class ReportReceiptTests(unittest.TestCase):
         self.files["delivery"] = "upstox_delivery_2026-12-18.pdf"
         with self.assertRaisesRegex(SystemExit, "delivery"):
             self.check_at("2026-12-19T10:00+05:30")
+
+    def test_scan_gap_cannot_hide_an_overdue_pdf(self):
+        from datetime import datetime
+        from unittest.mock import Mock
+
+        self.assertIsNotNone(self.verify_outputs, "Scan failure can skip the PDF inventory")
+        self.files["delivery"] = []
+        now = datetime.fromisoformat("2026-12-21T09:24+05:30")
+        scan = Mock(side_effect=SystemExit("2026-12-21 incomplete scan receipts"))
+        with self.assertRaises(SystemExit) as exc:
+            self.verify_outputs(scan, "open", self.job, now, self.holidays)
+        scan.assert_called_once_with("open")
+        self.assertIn("2026-12-21 incomplete scan receipts", str(exc.exception))
+        self.assertIn("2026-12-18 IST missing PDF receipts: delivery", str(exc.exception))
+        self.assertEqual(self.job.state.call_count, 2)
+
+    def test_scan_failure_preserved_with_complete_pdfs_and_vice_versa(self):
+        from datetime import datetime
+        from unittest.mock import Mock
+
+        self.assertIsNotNone(self.verify_outputs)
+        now = datetime.fromisoformat("2026-12-21T14:38+05:30")
+        scan = Mock(side_effect=SystemExit("late scan"))
+        with self.assertRaisesRegex(SystemExit, "late scan"):
+            self.verify_outputs(scan, "full", self.job, now, self.holidays)
+        scan.assert_called_once_with("full")
+        self.assertEqual(self.job.state.call_count, 2)
+        scan.side_effect = None
+        self.verify_outputs(scan, "full", self.job, now, self.holidays)
+        self.files["intraday"] = []
+        with self.assertRaisesRegex(SystemExit, "missing PDF receipts: intraday"):
+            self.verify_outputs(scan, "full", self.job, now, self.holidays)
+
+    def test_transport_error_stops_without_additional_reads(self):
+        from unittest.mock import Mock
+        from provider_data import FeedError
+
+        self.assertIsNotNone(self.verify_outputs)
+        scan = Mock(side_effect=FeedError("authorization failed"))
+        with self.assertRaises(FeedError):
+            self.verify_outputs(scan, "open", self.job, None, self.holidays)
+        self.job.state.assert_not_called()
