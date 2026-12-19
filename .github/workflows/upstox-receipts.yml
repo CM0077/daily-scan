@@ -56,18 +56,20 @@ jobs:
           if not bars:
               print("::warning::No intraday bars returned. Check market hours and feed status.")
           PYTHON
-      - name: Verify private publication receipts
+      - name: Verify private release
+        if: github.event_name == 'push'
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          CHECK: ${{ github.event_name == 'push' && 'release' || github.event.schedule == '08 9 * * 1-5' && 'full' || 'open' }}
-        run: python provider_verify.py "$CHECK"
-      - name: Verify overdue Intraday and Delivery PDF receipts
+        run: python provider_verify.py release
+      - name: Verify scan receipts and overdue Intraday and Delivery PDFs
         if: github.event_name != 'push'
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+          CHECK: ${{ github.event.schedule == '08 9 * * 1-5' && 'full' || 'open' }}
         run: |
           python - <<'REPORTS'
           import json
+          import os
           from datetime import datetime, timedelta
           from pathlib import Path
           from zoneinfo import ZoneInfo
@@ -96,9 +98,31 @@ jobs:
                   raise SystemExit(f"{day} IST missing PDF receipts: {', '.join(missing)}")
               return day
 
+          def verify_outputs(verify_scans, check, job, now, holidays):
+              # The pinned checker exits on incomplete receipts. Keep that failure
+              # while checking the separate PDF deadline. FeedError stops all reads.
+              failures = []
+              try:
+                  verify_scans(check)
+              except SystemExit as exc:
+                  failures.append(str(exc))
+              try:
+                  day = check_reports(job, now, holidays)
+              except SystemExit as exc:
+                  failures.append(str(exc))
+              else:
+                  print(f"{day} IST both PDF receipts verified.")
+              if failures:
+                  raise SystemExit("\n".join(failures))
+
           if __name__ == "__main__":
+              from provider_data import FeedError
               from provider_owner_job import OwnerJob
+              from provider_verify import main
               holidays = json.loads(Path("calendar_dates.json").read_text())
-              day = check_reports(OwnerJob(), datetime.now(ZoneInfo("Asia/Kolkata")), holidays)
-              print(f"{day} IST both PDF receipts verified.")
+              try:
+                  verify_outputs(main, os.environ["CHECK"], OwnerJob(),
+                                 datetime.now(ZoneInfo("Asia/Kolkata")), holidays)
+              except FeedError as exc:
+                  raise SystemExit(str(exc)) from None
           REPORTS
