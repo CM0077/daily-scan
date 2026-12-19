@@ -1,4 +1,5 @@
 """Rebuild the isolated dashboard patch against the private Worker export only."""
+import csv, re, sys
 import hashlib
 import json
 from pathlib import Path
@@ -6,7 +7,20 @@ u=Path('markup.html').read_text()
 s=Path('base.mjs').read_text()
 if hashlib.sha256(s.encode()).hexdigest()!='5edc90f0f74ea05a83b4bc051d35ede9a487f7814bfdbe6137996bb5f70ea936': raise ValueError('Base Worker version mismatch')
 client=Path('stock-names.js').read_text()
-edits=[('safeOwnerCadence(safeOwnerSignalColours(patchOwnerIntradayCards(page)))','addStockLinks(safeOwnerCadence(safeOwnerSignalColours(patchOwnerIntradayCards(page))))'),('element.append(ownerDeliveryLookupMarkup,{html:true});','element.append(ownerDeliveryLookupMarkup+deliveryArchiveMarkup,{html:true});'),
+directory=Path(sys.argv[1] if len(sys.argv)>1 else '../../directory_index.csv')
+# Restrict the static EQ directory to mapped symbols. No broker auth or market history is bundled.
+line=next(line for line in s.splitlines() if line.startswith('function withDirectGrowwLinks('))
+slugs=json.loads(line.split('const edits=')[1].split('; if(edits')[0])[0][1]
+symbols=set(json.loads(slugs.split('Object.entries(')[1].split('));')[0]))|{'TTML','IVALUE','SAKSOFT'}
+isin={}
+with directory.open(encoding='utf-8-sig',newline='') as f:
+ for row in csv.reader(f):
+  if len(row)<7 or row[0] not in symbols or row[2].strip()!='EQ':continue
+  if row[0] in isin or not re.fullmatch('IN[A-Z0-9]{10}',row[6]):raise ValueError('Unexpected listing')
+  isin[row[0]]=row[6]
+if len(isin)!=499 or len(set(isin.values()))!=len(isin):raise ValueError('Check the updated EQ roster')
+route="  if(['upstox-scan','upstox-data','upstox-directory','upstox-report'].includes(u.searchParams.get('data')))"
+edits=[(route,"  if(u.searchParams.get('data')==='delivery-chart')return await dsReadChart(req,env,u,upstoxFetch,()=>limit(env.ACCESS_DB,key,'owner-upstox',env.ACTIVITY_OWNER_USERNAME,12));\n"+route),('safeOwnerCadence(safeOwnerSignalColours(patchOwnerIntradayCards(page)))','addStockLinks(safeOwnerCadence(safeOwnerSignalColours(patchOwnerIntradayCards(page))))'),('element.append(ownerDeliveryLookupMarkup,{html:true});','element.append(ownerDeliveryLookupMarkup+deliveryArchiveMarkup,{html:true});'),
  ("const path=u.searchParams.get('data');\n\n if(path==='upstox-scan'){","const path=u.searchParams.get('data');\n if(path==='upstox-data'&&u.searchParams.has('replay'))return readFriday(req,env,u);\n\n if(path==='upstox-scan'){"),
 ]
 for a,b in edits:
@@ -14,6 +28,8 @@ for a,b in edits:
  s=s.replace(a,b)
 s+='\n'+Path('store.mjs').read_text()+'\nconst deliveryArchiveMarkup='+json.dumps(u,ensure_ascii=False)+';\n'
 s+='\nconst stockNameClient='+json.dumps(client,ensure_ascii=False)+';\n'+Path('stock-patch.mjs').read_text()
+s+='\nconst chartInstruments=new Map(Object.entries('+json.dumps(isin,separators=(',',':'),sort_keys=True)+'));\n'
+s+=Path('chart-source.mjs').read_text()+'\nconst dsChartClient='+json.dumps(Path('charts.js').read_text(),ensure_ascii=False)+';\n'
 Path('candidate.mjs').write_text(s)
-Path('probe.mjs').write_text(s.replace("import { WorkerEntrypoint } from 'cloudflare:workers';","class WorkerEntrypoint {}")+"\nexport {storeOwnerResearch, ownerDashboard, ownerScanJob,deliveryArchiveKey,deliveryArchiveMarkup};")
-print('Verified three exact edit sites, append only',len(s))
+Path('probe.mjs').write_text(s.replace("import { WorkerEntrypoint } from 'cloudflare:workers';","class WorkerEntrypoint {}")+"\nexport {storeOwnerResearch, ownerDashboard, ownerScanJob,dsReadChart,dsChartBars,deliveryArchiveKey,deliveryArchiveMarkup};")
+print('Verified four exact edit sites, append only',len(s))

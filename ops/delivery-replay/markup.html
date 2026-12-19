@@ -71,13 +71,11 @@ const tone=r=>r.status==='BUY'?'dsGood':r.status==='DO NOT BUY'?'dsRed':'dsWatch
 const category=r=>!Number.isFinite(r.score)?'Unscored':r.status==='DO NOT BUY'?'Rejected':r.status;
 const grid=values=>{const box=node('div',null,'dsGrid');for(const [l,v,k] of values){const item=node('div');item.append(node('span',l,'dsNote'),node('strong',v,k));box.append(item)}return box};
 let record,loading,lastView='',generation=0;
-const endpoint='/owner?data=upstox-data&replay='+day;
+
 async function load(){
  if(record)return record;
  if(!loading)loading=(async()=>{
-  const resp=await fetch(endpoint,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)});
-  if(!resp.ok)throw Error('Unavailable');
-  const a=await resp.json();
+  const a=await dsReadSaved();
   if(!a.metrics||!a.hypothetical||a.session!==day||a.engine!=='0f5b8eec'||a.source!=='Upstox V3'||a.rows?.length!==500||a.dates?.at(-1)!==day)throw Error('Wrong session');
   a.rows.sort((x,y)=>(y.score??-1)-(x.score??-1)||x.symbol.localeCompare(y.symbol));
   record=a;return a;
@@ -88,8 +86,17 @@ function plot(row,host){
  const slot=node('div'),menu=node('div',null,'dsLine dsSeries');
  host.append(menu,slot);
  function paint(n){
-  menu.replaceChildren(node('span','Daily closes · INR','dsNote'));
-  for(const [label,length] of [['1W',5],['1M',21],['3M',63],['1Y',252]])menu.append(button(label,()=>paint(length),n===length));
+  menu.replaceChildren(node('span',n===1?'5-minute closes · INR':'Daily closes · INR','dsNote'));
+  for(const [label,length] of [['1D',1],['1W',5],['1M',21],['3M',63],['1Y',252]])menu.append(button(label,()=>paint(length),n===length));
+  if(n===1){
+   const panel=node('section',null,'delivery-range-chart');
+   slot.replaceChildren(panel);
+   dsPaintDay(panel,row.symbol,day,[],true);
+   dsQuoteChart(row.symbol,day,'day','replay').then(prices=>{
+    if(panel.isConnected)dsPaintDay(panel,row.symbol,day,prices);
+   });
+   return;
+  }
   const close=row.closes.slice(-n),dates=record.dates.slice(-n),prices=close.filter(Number.isFinite);
   slot.replaceChildren();
   if(prices.length<2){slot.append(node('p','No chart available for this period.','dsNote'));return}
@@ -193,7 +200,7 @@ function sync(){
  bar.append(node('b',on?'HISTORICAL REPLAY  /  18 DEC 2026':'18 Dec 2026 · Historical replay'),node('span',on?'Delivery · Read only':'View Friday’s reconstructed results','dsNote'),toggle);
  root.append(bar,content);if(!on)return;
  content.append(node('p','Loading private replay…','dsNote'));
- load().then(()=>{if(id===generation)draw(content,route)}).catch(()=>{if(id===generation)content.replaceChildren(node('p','Replay unavailable. Live Delivery is unchanged.'),button('Retry',()=>{lastView='';sync()}))});
+ load().then(()=>{if(id===generation)draw(content,route)}).catch(()=>{if(id===generation)content.replaceChildren(node('p','Replay unavailable. Live Delivery is unchanged.'),button('Retry',()=>{dsArchivePrices=null;lastView='';sync()}))});
 }
 new MutationObserver(sync).observe(document.documentElement,{attributes:true,attributeFilter:['data-mode']});
 new MutationObserver(sync).observe(document.body,{attributes:true,attributeFilter:['data-dashboard-section']});

@@ -10,6 +10,7 @@ ctx.el=(tag,text,cls)=>Object.assign(new Element(tag),{textContent:text,classNam
 ctx.norm=s=>String(s||'').trim().toUpperCase().replaceAll(' ','_');
 ctx.growwDestination=()=>({direct:true,url:'https://groww.in/stocks/fixture-test'});
 runInNewContext(readFileSync('stock-names.js','utf8'),ctx);
+runInNewContext(readFileSync('charts.js','utf8'),ctx);
 runInNewContext(readFileSync('markup.html','utf8').split('<script>')[1].split('</script>')[0],ctx);
 const pause=()=>new Promise(r=>setImmediate(r)),rows=()=>main.all().filter(e=>e.className==='dsRow'),get=t=>main.all().find(e=>e.textContent===t);
 await pause();assert.equal(rows().length,6);assert(main.state);assert(get('Hypothetical levels · INR'));assert(main.all().some(e=>e.tag==='svg'));

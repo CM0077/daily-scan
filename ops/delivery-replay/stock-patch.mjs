@@ -32,5 +32,8 @@ function addStockLinks(page){
   if(after.includes('dsExits')&&!after.startsWith('const dsExits=')&&!page.includes('const dsExits='))continue;
   page=page.replace(before,()=>after);
  }
+ const a=page.indexOf('function deliveryRangeCharts(snapshot,symbol,intraday){');
+ const end='\n return node;\n}',b=page.indexOf(end,a)+end.length;
+ if(a>=0&&b>a&&page.slice(a,b).includes('delivery-range-charts')&&!page.slice(a+9,b).includes('\nfunction '))page=page.slice(0,a)+dsChartClient+'\n'+page.slice(b);
  return page;
 }

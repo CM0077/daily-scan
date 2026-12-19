@@ -1,3 +1,13 @@
+# On-demand Delivery charts
+
+On 20 December 2026 IST, Cloudflare confirmed cc8755bb as active on daily-scan-private-portal. This replaces 330340a1. The only new data access is through the signed-in owner lookup, using the existing read-only Upstox connection and the owner feed check limit. No scheduler, new secrets, write route, public feed, order access or changes to the engine. The temporary replay writer remains retired.
+
+The selected Delivery session defines the end of all three charts. Existing saved data is preferred. The archived daily history is filtered by symbol and date and checked for overlapping price conflicts. Missing ranges can be loaded for one selected EQ stock from Upstox. Day charts use completed five-minute candle ends. The other two charts use daily closes or the published weekly series for the year. No filling across missing intraday intervals. The Friday replay 1D control requests only that day's data when selected. Missing data or unmapped securities can still have gaps. Requests are deduplicated within the open page.
+
+The signed-in check used the 17 December MEDANTA lookup and the 18 December replay. Verified the normal view had 75 intraday samples, 22 monthly samples and 248 annual samples. The independent replay day had 75 samples. The normal session dates returned after leaving replay. No stock scans or report regeneration were run.
+
+To reproduce the offline checks in a private temporary copy, use the original base Worker export and template described below. Pass the path to this branch's directory_index.csv to python build.py. Run node --check candidate.mjs, node testworker.mjs, node testui.mjs, node testpage.mjs private.fixture.html, node testlinks.mjs and node testcharts.mjs. Never include generated live Worker bundles or user records in Git.
+
 # Direct Groww stock links
 
 Cloudflare confirmed version 330340a1 of daily-scan-private-portal as active on 20 December IST. The private dashboard now links stock names and tickers directly to Groww in new tabs. View opens details in Daily Scan. Green means BUY, yellow covers WATCH, WAIT and stocks without a current decision, and red covers DO NOT BUY, a rejection or a recorded exit. Historical colours refer to the selected record. The stock directory is unchanged. Unknown symbols without a verified destination remain plain text.
