@@ -84,6 +84,16 @@ class NewsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             news.validate(dict(edition(),status="partial"), NOW)
 
+    def test_indian_local_release_clock_only(self):
+        local = "Fri, 18 Dec 2026 19:05:00"
+        self.assertEqual(news.published(local, "RBI").isoformat(), "2026-12-18T13:35:00+00:00")
+        self.assertEqual(news.published(local + " GMT", "RBI").hour, 19)
+        for bad, source in ((local, "Federal Reserve"), ("2026-12-18", "RBI"), ("2026-12-18 19:05", "PIB")):
+            with self.assertRaises(ValueError):
+                news.published(bad, source)
+        recent = feed(row()).replace(format_datetime(NOW-timedelta(hours=1)).encode(), local.encode())
+        self.assertEqual(news.parse("RBI", recent, NOW)[0]["category"], "RBI")
+
     def test_topics_time_zones_and_size(self):
         self.assertEqual(news.published("Sat, 19 Dec 2026 14:30:00 IST", "PIB"), NOW)
         examples = [("US EIA","Crude oil prices in November","CRUDE"),

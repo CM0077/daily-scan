@@ -18,7 +18,7 @@ WINDOW = timedelta(hours=37)
 SKEW = timedelta(minutes=5)
 SOURCES = {
     "RBI": ("rbi.org.in", "https://rbi.org.in/pressreleases_rss.xml"),
-    "PIB": ("pib.gov.in", "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1"),
+    "PIB": ("pib.gov.in", "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3"),
     "Federal Reserve": ("federalreserve.gov", "https://www.federalreserve.gov/feeds/press_monetary.xml"),
     "US EIA": ("eia.gov", "https://www.eia.gov/rss/todayinenergy.xml"),
 }
@@ -107,6 +107,11 @@ def published(value, source):
         stamp = datetime.fromisoformat(value)
     except ValueError:
         stamp = parsedate_to_datetime(value)
+    # Indian release feeds also use a local RFC-style clock without the IST suffix.
+    # Do not apply this assumption to date-only strings or foreign sources.
+    if (stamp.tzinfo is None and source in ("RBI", "PIB")
+            and re.fullmatch(r"[A-Za-z]{3}, \d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2}", value)):
+        stamp = stamp.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
     if stamp.tzinfo is None:
         raise ValueError("Missing time zone")
     return stamp.astimezone(timezone.utc)
