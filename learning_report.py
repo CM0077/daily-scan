@@ -46,9 +46,29 @@ class PaperExample:
         return {BASE_COST: self.net_bp, STRESS_COST: self.stress_bp}[cost]
 
 
+def _consistent_owner_amounts(paper):
+    """Check owner-v1's one-share cash flows without replacing any saved values."""
+    from provider_quality import FEE, finite
+
+    buy, sell, fees, net, pct = (paper.get(k) for k in ("fill", "exit", "fees", "net", "pct"))
+    if not all(finite(x) for x in (buy, sell, fees, net, pct)) or min(buy, sell) <= 0 or fees < 0:
+        return False
+    # provider_audit.paper rounds each field independently to four decimals.
+    # The two fill errors propagate into fees and net. Compare pct in cash
+    # units so low-priced shares get the same rounding allowance.
+    half = .00005
+    expected_fees = (buy + sell) * FEE
+    expected_net = sell - buy - expected_fees
+    pct_cash = buy * pct / 100
+    return (math.isclose(fees, expected_fees, rel_tol=1e-12, abs_tol=half * (1 + 2 * FEE))
+            and math.isclose(net, expected_net, rel_tol=1e-12, abs_tol=3 * half)
+            and math.isclose(net, pct_cash, rel_tol=1e-12,
+                             abs_tol=half * (1 + (buy + abs(pct) + half) / 100)))
+
+
 def owner_history(state, mode, asof):
     """Read only owner outcomes. Never infer a fill from a price-hit label."""
-    from provider_quality import day as valid_day, finite, stress
+    from provider_quality import day as valid_day, stress
 
     if mode == "intraday":
         rows = [(key, row) for key, batch in state.get("outcome_sessions", {}).items()
@@ -95,7 +115,7 @@ def owner_history(state, mode, asof):
                 known = date.fromisoformat(row["price_hit"]["maturity_session"])
                 if row["price_hit"].get("horizon") != 20 or not day < start <= end <= known <= asof:
                     continue
-            if not all(finite(paper[k]) for k in ("net", "pct", "fees")) or paper["fees"] < 0:
+            if not _consistent_owner_amounts(paper):
                 continue
             doubled = stress(paper)
             if doubled is None or not math.isfinite(paper["pct"] * 100.):
