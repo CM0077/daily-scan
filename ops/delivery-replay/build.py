@@ -23,6 +23,14 @@ route="  if(['upstox-scan','upstox-data','upstox-directory','upstox-report'].inc
 edits=[(route,"  if(u.searchParams.get('data')==='delivery-chart')return await dsReadChart(req,env,u,upstoxFetch,()=>limit(env.ACCESS_DB,key,'owner-upstox',env.ACTIVITY_OWNER_USERNAME,12));\n"+route),('safeOwnerCadence(safeOwnerSignalColours(patchOwnerIntradayCards(page)))','addStockLinks(safeOwnerCadence(safeOwnerSignalColours(patchOwnerIntradayCards(page))))'),('element.append(ownerDeliveryLookupMarkup,{html:true});','element.append(ownerDeliveryLookupMarkup+deliveryArchiveMarkup,{html:true});'),
  ("const path=u.searchParams.get('data');\n\n if(path==='upstox-scan'){","const path=u.searchParams.get('data');\n if(path==='upstox-data'&&u.searchParams.has('replay'))return readFriday(req,env,u);\n\n if(path==='upstox-scan'){"),
 ]
+# The pinned export routes news through private storage and both scans through ownerDashboard.
+for name in ('currentMarketNews','ownerUpstoxScanPage'):
+ start=s.index('async function '+name+'(')
+ edits.append((s[start:s.index('\n}\n',start)+3],''))
+edits.append(('newsFetch=fetch,',''))
+# Strip the adjacent calculator helper with the retired manual input form.
+edits.append((r'\nfunction ownerInputs\(\)\{',
+              r'\n(?:function ownerMetrics\(values\)\{[^{}]*\}\r?\n)?function ownerInputs\(\)\{'))
 signed_out="  if(ownerPath)return reply('Sign in to Daily Scan at the dashboard first.',401);"
 edits.append((signed_out,"""  // An installed app can reopen the owner page without a valid session.
   if(ownerPath&&req.method==='GET'&&u.searchParams.get('data')==='upstox-scan'&&

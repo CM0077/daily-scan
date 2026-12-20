@@ -14,6 +14,11 @@ const html=await ownerDashboard(new Request(url),{PRIVATE:{get:async k=>{assert.
 const scripts=Array.from(html.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/gi),m=>m[1]);
 assert(scripts.length>=2);
 for(const js of scripts)new Script(js);
+const worker=readFileSync('candidate.mjs','utf8');
+assert.ok(!/\b(?:currentMarketNews|newsFetch|ownerUpstoxScanPage)\b/.test(worker));
+assert.ok(worker.includes('/_publish/market-impact.json'));
+assert.ok(!/\b(?:ownerMetrics|ownerInputs|dsRight)\b/.test(html));
+assert.ok(html.includes('function ownerQuoteContext(s)'));
 assert.equal(scripts.filter(js=>js.includes('Search replay stocks')).length,1);
 assert.match(html,/id="modeDelivery"/);
 assert.match(html,/dataset.mode=mode/);
