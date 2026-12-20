@@ -29,6 +29,12 @@ edits.append((signed_out,"""  // An installed app can reopen the owner page with
      (req.headers.get('Sec-Fetch-Mode')==='navigate'||(!req.headers.has('Sec-Fetch-Mode')&&req.headers.get('Accept')?.includes('text/html'))))
    return reply(null,303,'text/plain; charset=utf-8',{'Location':'/'});
 """+signed_out))
+edits.extend([
+ (" return {snapshot:snapshotSafe,rows,history:h,", " return {snapshot:snapshotSafe,checkpoints:mode==='intraday'?savedCheckpoints(s,today):{},rows,history:h,"),
+ ("  m.report_files=[...names].sort().reverse();", "  m.report_files=[...names].sort().reverse();\n  if(learning?.asof)m.learning_day=learning.asof;"),
+ ("?null:addStockLinks(safeOwnerCadence(", "?null:repairDashboardPage(addStockLinks(safeOwnerCadence("),
+ ('17*60))){pending=row;continue}"),200,', '17*60))){pending=row;continue}")),200,'),
+])
 for a,b in edits:
  if s.count(a)!=1: raise ValueError("Expected one edit site")
  s=s.replace(a,b)
@@ -36,6 +42,8 @@ s+='\n'+Path('store.mjs').read_text()+'\nconst deliveryArchiveMarkup='+json.dump
 s+='\nconst stockNameClient='+json.dumps(client,ensure_ascii=False)+';\n'+Path('stock-patch.mjs').read_text()
 s+='\nconst chartInstruments=new Map(Object.entries('+json.dumps(isin,separators=(',',':'),sort_keys=True)+'));\n'
 s+=Path('chart-source.mjs').read_text()+'\nconst dsChartClient='+json.dumps(Path('charts.js').read_text(),ensure_ascii=False)+';\n'
+s+='\nconst dsRepairClient='+json.dumps(Path('dashboard-repair.js').read_text(),ensure_ascii=False)+';\n'+Path('repair-view.mjs').read_text()
 Path('candidate.mjs').write_text(s)
-Path('probe.mjs').write_text(s.replace("import { WorkerEntrypoint } from 'cloudflare:workers';","class WorkerEntrypoint {}")+"\nexport {storeOwnerResearch, ownerDashboard, ownerScanJob,dsReadChart,dsChartBars,deliveryArchiveKey,deliveryArchiveMarkup};")
+Path('probe.mjs').write_text(s.replace("import { WorkerEntrypoint } from 'cloudflare:workers';","class WorkerEntrypoint {}")+"\nexport {storeOwnerResearch, ownerDashboard, ownerScanJob,dsReadChart,dsChartBars,deliveryArchiveKey,deliveryArchiveMarkup,ownerModeModel,repairDashboardPage,savedCheckpoints};")
 print('Verified',len(edits),'exact edit sites. Worker length',len(s))
+
