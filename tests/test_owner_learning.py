@@ -67,3 +67,28 @@ class OwnerLearningTests(unittest.TestCase):
         self.assertEqual((rows[0].known, total), (maturity, 1))
         row["paper"] = PAPER
         self.assertEqual(lr.owner_history(state, "delivery", maturity), ([], 1))
+
+    def test_inconsistent_paper_amounts_do_not_enter_either_sample(self):
+        # Keep rejected rows in the coverage denominator. A price hit cannot rescue them.
+        for changes in (dict(pct=8.5), dict(net=0.7), dict(fees=0.), dict(exit=110.),
+                        dict(fill=100.5), dict(fees=0., net=-2., pct=-2.)):
+            with self.subTest(changes=changes):
+                paper = dict(PAPER, **changes)
+                row = dict(ROW, paper=paper)
+                self.assertEqual(lr.owner_history(intraday(row), "intraday", DAY), ([], 1))
+                stamp = "2026-01-06T00:00:00+05:30"
+                mature = date(2026, 2, 3)
+                delivery = dict(row, paper=dict(paper, opened=stamp, ended=stamp),
+                                price_hit=dict(horizon=20, maturity_session=mature.isoformat()))
+                self.assertEqual(lr.owner_history({"outcomes": [delivery]}, "delivery", mature), ([], 1))
+
+    def test_independent_four_decimal_rounding_of_fills_and_returns(self):
+        for price, stop in ((10.01, 9.87), (102.57, 99.31), (1533.50, 1501.95)):
+            buy, sell = price * 1.0005, stop * .9995
+            fees = (buy + sell) * .001
+            net = sell - buy - fees
+            paper = dict(PAPER, fill=round(buy, 4), exit=round(sell, 4),
+                         fees=round(fees, 4), net=round(net, 4), pct=round(100 * net / buy, 4))
+            rows, total = lr.owner_history(intraday(dict(ROW, paper=paper)), "intraday", DAY)
+            self.assertEqual((len(rows), total), (1, 1))
+            self.assertAlmostEqual(rows[0].net_bp, 100 * paper["pct"])
