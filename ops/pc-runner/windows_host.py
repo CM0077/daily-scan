@@ -107,9 +107,7 @@ def task_definition(service, mode):
         task.Settings.RestartCount = 3
     task.Settings.DisallowStartIfOnBatteries = False
     task.Settings.StopIfGoingOnBatteries = False
-    modes = {"intraday": ("08:49", "09:20"), "close": ("15:34", "15:44", "15:54"),
-             "delivery": ("16:10", "16:20", "16:35", "16:45"), "sync": ("22:00",)}
-    for time in modes[mode]:
+    for time in TASK_TIMES[mode]:
         trigger = task.Triggers.Create(3)  # weekly
         hour, minute = map(int, time.split(":"))
         trigger.StartBoundary = datetime.now().replace(hour=hour, minute=minute, second=0, microsecond=0).isoformat()
@@ -154,6 +152,10 @@ def register_tasks(test=False):
             if registered.Enabled or registered.Definition.Settings.Enabled:
                 registered.Enabled = False
                 raise ValueError("Task was not registered disabled")
+            if test:
+                from datetime import datetime
+                from hybrid_runner import IST
+                verify_definition(mode, registered, datetime.now(IST))
         print("Disabled Windows tasks test passed." if test else "Automatic tasks installed disabled; no scans started.")
     finally:
         if test:
@@ -220,7 +222,9 @@ def configure():
     (STATE / "config.dpapi").write_bytes(win32crypt.CryptProtectData(blob, "Daily Scan", None, None, None, 1))
     print("Configuration saved; tasks remain disabled.")
 
-MODES = ("intraday", "close", "delivery", "sync")
+TASK_TIMES = {"intraday": ("08:49", "09:20"), "close": ("15:34", "15:44", "15:54"),
+              "delivery": ("16:10", "16:20", "16:35", "16:45"), "sync": ("22:00",)}
+MODES = tuple(TASK_TIMES)
 
 
 def read_config():
@@ -329,6 +333,137 @@ def deactivate():
     print("Local starts disabled. An active lease may finish.")
 
 
+def minutes(value):
+    """Task Scheduler may normalize durations, e.g. PT311M to PT5H11M."""
+    import re
+    match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:0S)?", value or "")
+    if not match:
+        raise ValueError("Unexpected scheduled duration")
+    return 60 * int(match[1] or 0) + int(match[2] or 0)
+
+
+def verify_definition(mode, task, now):
+    from datetime import datetime
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(task.Xml)
+    for elem in root.iter():
+        elem.tag = elem.tag.rsplit("}", 1)[-1]
+    seen, logons = [], 0
+    for node in root.find("Triggers"):
+        if node.findtext("Enabled", "true") != "true" or node.find("EndBoundary") is not None:
+            raise ValueError("Disabled or expiring trigger")
+        if node.tag == "LogonTrigger":
+            logons += 1
+            continue
+        week = node.find("ScheduleByWeek")
+        if node.tag != "CalendarTrigger" or week is None or week.findtext("WeeksInterval", "1") != "1":
+            raise ValueError("Wrong weekly interval")
+        if {e.tag for e in week.find("DaysOfWeek")} != {"Monday","Tuesday","Wednesday","Thursday","Friday"}:
+            raise ValueError("Wrong weekdays")
+        start = datetime.fromisoformat(node.findtext("StartBoundary"))
+        if start.tzinfo is not None:
+            start = start.astimezone(now.tzinfo)
+        hhmm = start.strftime("%H:%M")
+        if start.second or start.microsecond:
+            raise ValueError("Unexpected trigger seconds")
+        seen.append(hhmm)
+        repeat = node.find("Repetition")
+        if mode == "intraday" and hhmm == "09:20":
+            if repeat is None or minutes(repeat.findtext("Interval")) != 5 or minutes(repeat.findtext("Duration")) != 311:
+                raise ValueError("Intraday recovery cadence changed")
+        elif repeat is not None:
+            raise ValueError("Unexpected repeat")
+    if sorted(seen) != list(TASK_TIMES[mode]) or logons != int(mode != "sync"):
+        raise ValueError("Unexpected starts")
+    if task.Definition.Settings.MultipleInstances != 2 or minutes(task.Definition.Settings.ExecutionTimeLimit) != 360:
+        raise ValueError("Unexpected task policy")
+    return min(seen)
+
+
+def verify_schedule(mode, task, now):
+    from datetime import timedelta
+    if not task.Enabled or task.State != 3:
+        raise ValueError("Task not enabled and idle")
+    first = verify_definition(mode, task, now)
+    # Task Scheduler returns the local wall clock. tzutil is verified by check_setup.
+    next_run = task.NextRunTime.replace(tzinfo=None)
+    local = now.replace(tzinfo=None)
+    if not local < next_run <= local + timedelta(days=4) or next_run.weekday() >= 5:
+        raise ValueError("Missing next run")
+    if local.hour >= 17 or local.hour < 8 or local.weekday() >= 5:
+        # Use the earliest registered weekly time regardless of XML order.
+        candidate = local.replace(hour=int(first[:2]), minute=int(first[3:]), second=0, microsecond=0)
+        while candidate <= local or candidate.weekday() >= 5:
+            candidate += timedelta(days=1)
+        if candidate != next_run:
+            raise ValueError("Next run does not match the installed schedule")
+    return next_run.strftime("%Y-%m-%d %H:%M")
+
+
+def ready():
+    """Validate an already activated PC. Never acquire a lease or edit a task."""
+    from datetime import datetime
+    from hybrid_runner import IST
+    tasks, _, status = check_setup()
+    now = datetime.now(IST)
+    if not (STATE / "HYBRID-ENABLED").is_file():
+        print("CHECK FAILED  Existing PC activation marker missing")
+        return 2
+    problems = []
+    for mode, task in zip(MODES, tasks, strict=True):
+        try:
+            print("PASS  Next", mode, verify_schedule(mode, task, now), "IST")
+        except Exception:
+            problems.append(mode + " task or next run")
+    if status.get("enabled") is not True or status.get("ready") is not True or status.get("preference") != "AUTO" or status.get("active"):
+        problems.append("coordinator must be ready, idle and in AUTO for this preflight")
+    try:
+        flag = subprocess.check_output(["gh", "variable", "get", "DAILY_SCAN_HYBRID_ACTIVE",
+                                       "--repo", "CM0077/daily-scan"], text=True, stderr=subprocess.DEVNULL, timeout=45)
+        if flag.strip() != "yes":
+            problems.append("GitHub hybrid switch")
+    except (OSError, subprocess.SubprocessError):
+        problems.append("GitHub hybrid switch unavailable")
+    probe = """
+import json, sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import provider_owner_scan as scan
+day = datetime.now(timezone(timedelta(hours=5,minutes=30)))
+day = day.date() + timedelta(days=int(day.hour >= 17))
+holidays = json.loads(Path("calendar_dates.json").read_text())
+for _ in range(14):
+    if scan.session_status(day, holidays)[0]:
+        break
+    day += timedelta(days=1)
+else:
+    sys.exit(2)
+if sys.version_info < (3,12) or tuple(scan.owner_intraday_slots()) != tuple(range(560,871,5)) or not scan.intra.opening_fallback_symbols():
+    sys.exit(3)
+print(day.isoformat())
+"""
+    try:
+        next_day = subprocess.check_output([sys.executable, "-B", "-c", probe], cwd=ROOT / "engine",
+                                           text=True, stderr=subprocess.DEVNULL, timeout=60).strip()
+        print("PASS  Next session", next_day, "| 63 slots 09:20-14:30 IST | opening roster available")
+    except (OSError, subprocess.SubprocessError):
+        problems.append("engine calendar, cadence, Python version or opening roster")
+    for issue in problems:
+        print("CHECK FAILED ", issue)
+    if problems:
+        return 2
+    print("PASS  PC preflight complete. AUTO idle. Keep Windows signed in, awake and online.")
+    print("The first live quote and publication still need a market-session check.")
+    return 0
+
+
+def scan_window(mode):
+    from datetime import datetime
+    from hybrid_runner import allowed, IST
+    holidays = json.loads((ROOT / "engine" / "calendar_dates.json").read_text())
+    return allowed(mode, datetime.now(IST), holidays)
+
+
 def run(mode):
     if mode in ("intraday", "close", "delivery", "sync"):
         if not (STATE / "HYBRID-ENABLED").is_file():
@@ -336,6 +471,13 @@ def run(mode):
             return 0
         if (ROOT.parent / "DailyScanRunner" / "state" / "LIVE-ENABLED").exists():
             raise ValueError("Legacy PC runner is still enabled")
+        # The three logon triggers can fire together, including at weekends.
+        # Avoid opening the DPAPI config or running Git and Python for idle jobs.
+        if mode != "sync" and not scan_window(mode):
+            return 0
+        print("Daily Scan |", mode, "| checking private connection. You can minimize this window.", flush=True)
+        if mode == "intraday":
+            print("Scheduled checks 09:20-14:30 IST. Leave running until it finishes.", flush=True)
     cfg = read_config()
     env = os.environ.copy()
     if mode == "sync":
@@ -348,11 +490,13 @@ def run(mode):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=("check", "activate", "deactivate", "test", "test-tasks", "prepare", "register", "bootstrap", "configure", "status", "AUTO", "PC", "CLOUD", "intraday", "close", "delivery", "sync"))
+    p.add_argument("command", choices=("check", "ready", "activate", "deactivate", "test", "test-tasks", "prepare", "register", "bootstrap", "configure", "status", "AUTO", "PC", "CLOUD", "intraday", "close", "delivery", "sync"))
     a = p.parse_args()
     try:
         if a.command == "check":
             check_setup()
+        elif a.command == "ready":
+            return ready()
         elif a.command == "activate":
             return activate()
         elif a.command == "deactivate":
