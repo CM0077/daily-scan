@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 99b064855e3645f6bb3378e0ce7f191e914cb76a
+          ref: 07e4d3754dab2f76416fd0488d8894d51746db0c
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -46,7 +46,9 @@ jobs:
       - name: Install requirements
         run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
       - name: Verify research context and time cutoffs
-        run: python -m unittest discover -s tests -p 'test_external_context.py' -v
+        run: |
+          python -m unittest discover -s tests -p 'test_external_context.py' -v
+          python -m unittest discover -s tests -p 'test_owner_learning.py' -v
       - name: Overlay the isolated research modules
         run: cp ops/research-engine/provider_*.py .
       - name: Private Upstox research only
