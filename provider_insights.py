@@ -156,24 +156,18 @@ def settled_trades(rows,asof):
     """Require a dated, identified exit known by the reporting cutoff."""
     if not quality.day(asof):
         return
-    seen=set()
-    for r in rows:
-        if not isinstance(r,dict) or not isinstance(r.get('paper'),dict):
+    for r in quality.unique_owner_rows(rows):
+        if not isinstance(r.get('paper'),dict):
             continue
         p=r['paper']
-        session=r.get('session')
-        symbol=r.get('sym')
-        if not isinstance(symbol,str) or not symbol.strip() or not isinstance(p.get('ended'),str):
+        session=r['session']
+        if not isinstance(p.get('ended'),str):
             continue
         end=p['ended'][:10]
-        key=(session,symbol.strip().upper())
-        if (p.get('state')!='closed' or p.get('version')!='owner-v1' or not quality.day(session)
+        if (p.get('state')!='closed' or p.get('version')!='owner-v1'
                 or not quality.day(end) or not session<=end<=asof or not quality.finite(p.get('net'))
                 or not quality.finite(p.get('pct'))):
             continue
-        if key in seen:
-            continue
-        seen.add(key)
         yield r
 
 

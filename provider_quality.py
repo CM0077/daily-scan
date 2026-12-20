@@ -18,6 +18,48 @@ def day(value):
         return False
 
 
+def owner_source(record):
+    """The private state route omits source tags on older Upstox records."""
+    if not isinstance(record, dict):
+        return False
+    if record.get("replay") or record.get("hypothetical") or record.get("is_replay"):
+        return False
+    if any(str(record.get(key, "")).strip().lower() in {"replay", "research", "backtest", "historical replay"}
+           for key in ("kind", "scope", "mode")):
+        return False
+    return all(str(record[key]).strip().lower() in {"upstox", "upstox v3", "upstox v3 ohlcv"}
+               for key in ("provider", "source", "data_source") if key in record)
+
+
+def owner_identity(row):
+    """Validate provenance before grouping, so a replay cannot mask a live row."""
+    if not owner_source(row):
+        return None
+    session, symbol = row.get("session"), row.get("sym")
+    if not day(session) or not isinstance(symbol, str) or not symbol.strip():
+        return None
+    for key in ("paper", "price_hit", "screen_v1"):
+        if row.get(key) is not None and not owner_source(row[key]):
+            return None
+    return session, symbol.strip().upper()
+
+
+def unique_owner_rows(rows):
+    """Collapse identical copies, quarantine conflicting copies in either order."""
+    by_signal = {}
+    for row in rows:
+        key = owner_identity(row)
+        if key is None:
+            continue
+        if row["sym"] != key[1]:
+            row = dict(row, sym=key[1])
+        if key not in by_signal:
+            by_signal[key] = row
+        elif by_signal[key] != row:
+            by_signal[key] = None
+    return (row for row in by_signal.values() if row is not None)
+
+
 def payoff(entry, stop, target):
     """Indicative net reward per rupee at risk. Actual paper fills use the next bar."""
     if not all(map(finite, (entry, stop, target))) or not 0 < stop < entry < target:
@@ -101,20 +143,15 @@ def group(rows):
 def compare(rows, asof):
     """Use only frozen decisions. Never reconstruct a classification from later bars."""
     observations = []
-    seen = set()
-    for r in rows:
-        if not isinstance(r,dict) or not isinstance(r.get('screen_v1'),dict):
+    for r in unique_owner_rows(rows):
+        if not isinstance(r.get('screen_v1'),dict):
             continue
         record = r['screen_v1']
-        session, symbol = r.get('session'), r.get('sym')
+        session = r['session']
         decision = record.get('decision')
         if (record.get('version') != VERSION or decision not in ('Kept','Excluded','Incomplete')
-                or not day(session) or session > asof or not isinstance(symbol,str) or not symbol.strip()):
+                or session > asof):
             continue
-        symbol = symbol.strip().upper()
-        if (session, symbol) in seen:
-            continue
-        seen.add((session, symbol))
         paper = r['paper'] if isinstance(r.get('paper'),dict) else {}
         state, end = paper.get('state'), str(paper.get('ended',''))[:10]
         doubled = stress(paper)
