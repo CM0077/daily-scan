@@ -11,7 +11,12 @@ function savedCheckpoints(s,today){
   if(!rows.length)return;
   byDay[day]=rows.map(r=>{
    const {session,sym,symbol,time,entry,noon_peak,peak,p12,p1200,p315,p330,result,screen_v1,paper}=r;
-   const card={session,sym:sym||symbol,time,entry,noon_peak,peak,p12,p1200,p315,p330,result,screen_v1:{decision:screen_v1?.decision}};
+   const {stop,t1,target1}=r;
+   const card={session,sym:sym||symbol,time,entry,stop,t1,target1,noon_peak,peak,p12,p1200,p315,p330,result};
+   if(screen_v1?.version==='confirmation-1'){
+    const {version,decision,net_rr,stress_rr,break_even,missing,failed}=screen_v1;
+    card.screen_v1={version,decision,net_rr,stress_rr,break_even,missing,failed};
+   }
    if(paper?.version==='owner-v1'){
     const {state,first,fill,exit,fees,net,pct,ended}=paper;
     card.paper={state,first,fill,exit,fees,net,pct,ended};
@@ -45,6 +50,15 @@ function repairDashboardPage(original){
  }
  const sameSession=`);
   change("const before=c.local.m<480,after=c.local.m>=930;","const before=c.local.m<480||dsClosed(c.local),after=c.local.m>=930;");
+  change("if(!failed&&after&&!sample&&day===d.outcome_date","if(!failed&&(after||before)&&!sample&&day&&day===d.outcome_date");
+  change("const slots=ownerSlot(c.local).slots,plan=ownerSessionPlan(day);","const slots=obj(obj(ownerSlot(c.local).a.days)[day]),plan=ownerSessionPlan(day);");
+  change("compactQuotes(d,idx,overviewDate(c.local),c.local.day)","compactQuotes(d,idx,dsQuoteDay(c.local),c.local.day)");
+  change("day!==actualDay?' · Previous day'","day!==actualDay?' · '+day+' · Historical'");
+  change(":' Waiting for today’s quote'",":dsClosed(session())?' Market closed · No verified quote for the last session':' Waiting for today’s quote'");
+  change("el('span',(isDelivery()?'Delivery':'Intraday')+' · '+ov.reason)","el('span',' '+(isDelivery()?'Delivery':'Intraday'))");
+  change("plain('dashboardHealth',isDelivery()||!ov.ready?ov.reason:'Feed '","plain('dashboardHealth',isDelivery()||!ov.ready?'':'Feed '");
+  change("+' min old · ':'')+ov.reason);","+' min old':'') );");
+  change("line.hidden=isDelivery();if(line.textContent!==note)","line.hidden=isDelivery()||(dsClosed(v)&&!failed);if(line.textContent!==note)");
   change("const note=[alert,priorMissing?", "const note=dsClosed(v)&&!failed?v.label+' · No Intraday scans scheduled today.':[alert,priorMissing?");
   change("const actions=el('div',null,'buy-front-actions');actions.append(more);",`const actions=el('div',null,'buy-front-actions');
   if(v.kind==='current'&&moreRows){

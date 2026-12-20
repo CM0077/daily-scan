@@ -5,7 +5,7 @@ const html=readFileSync('rendered.html','utf8');
 const portion=(from,to)=>{const i=html.indexOf(from),j=html.indexOf(to,i+1);assert(i>=0&&j>i,from);return html.slice(i,j)};
 for(const part of ["const primary=['dashboard','live','stocks','watchlist']","const filteredRows=dsHistoryView","outcomes=dsPaperSet(d)","'Scan receipts only'","dsCalendarStatus","News edition · ","dsReportAlert","dsSlotTile(d,c),isDelivery()","dsCandleTile(c),tile(","dsMarketRows(src,isDelivery())","No Intraday scans scheduled today"])assert(html.includes(part),part);
 const today='2026-12-20',thu='2026-12-17',fri='2026-12-18',sun={p:{weekday:'Sunday'},day:today,m:765,open:false,entries:false,label:'Market closed · Weekend'};
-const dayRow={session:thu,sym:'ABCD',time:'10:00:05',entry:100,paper:{version:'owner-v1',state:'closed',first:'stop',fees:.198,net:-2.198,pct:-2.198,fill:100,exit:98}};
+const dayRow={session:thu,sym:'ABCD',time:'10:00:05',entry:100,screen_v1:{version:'confirmation-1',decision:'Excluded',net_rr:1.3,stress_rr:.95,break_even:43.48,failed:['2× costs'],missing:[],raw_ignored:true},paper:{version:'owner-v1',state:'closed',first:'stop',fees:.198,net:-2.198,pct:-2.198,fill:100,exit:98}};
 const snapshot={session:fri,outcome_date:fri,data_source:'Upstox V3 OHLCV',mode:'intraday',status:'WAIT',time_ist:fri+'T15:40:00+05:30',outcomes:[],outcome_sessions:{[thu]:[dayRow,dayRow,{...dayRow,sym:'Y',provider:'Yahoo'},{...dayRow,sym:'Z',hypothetical:true}],[fri]:[],['2026-12-22']:[{...dayRow,sym:'LATE',session:'2026-12-22'}]},events:[{type:'OWNER_AUDIT',days:{[fri]:Object.fromEntries([560,565,575,595,635,715].map(t=>[t,'ok']))}}],report_files:['upstox_intraday_'+fri+'.pdf']};
 const original=JSON.stringify(snapshot);
 const d=ownerModeModel(snapshot,today,'intraday');
@@ -18,9 +18,18 @@ const s={...snapshot,mode:'delivery',session:thu,candle_end:thu+'T15:30:00+05:30
 const daily=ownerModeModel(s,today,'delivery');
 const model={...d,market_data_source:'Upstox',delivery:daily,calendar_years:['2026'],holidays:{}};
 const code=portion('const list=x=>','const plain=')+portion('function dsClosed(v)','const sections=')+portion('const dateKey=value','const cal =')+portion('function ownerView(){','function drawOwnerReliability(')+portion('function overviewDate(local)','function clock()')+portion('function overviewScan(c,strategy)','function homeBuys');
-const ctx=new Function('model','location','session','failed','isDelivery','tile','URLSearchParams',code+';return {dsSlotTile,dsClosed,dsPaperSet,dsHistoryView,dsReceiptContext,dsMarketRows,dsMarketDates,dsCandleTile,ownerReadiness,overviewScan,ownerSessionPlan};')(model,new URL('https://example.test/owner?data=upstox-scan'),()=>sun,false,()=>false,(...a)=>a,URLSearchParams);
+const cards=portion('function ownerIntradayCardStats(d,c)','function drawSummary(d,c)');
+const ctx=new Function('model','location','session','failed','isDelivery','tile','URLSearchParams',code+cards+';return {dsQuoteDay,ownerIntradayCardStats,dsSlotTile,dsClosed,dsPaperSet,dsHistoryView,dsReceiptContext,dsMarketRows,dsMarketDates,dsCandleTile,ownerReadiness,overviewScan,ownerSessionPlan};')(model,new URL('https://example.test/owner?data=upstox-scan'),()=>sun,false,()=>false,(...a)=>a,URLSearchParams);
 assert.equal(ctx.dsPaperSet(d).length,1);
 assert.equal(ctx.dsPaperSet(d)[0].paper.net,-2.198);
+const q=ctx.dsPaperSet(d)[0].screen_v1;
+assert.deepEqual(q.failed,['2× costs']);assert.equal(q.net_rr,1.3);assert.equal(q.raw_ignored,undefined);
+assert.equal(ctx.dsQuoteDay(sun),fri);
+assert.equal(ctx.dsQuoteDay({...sun,day:'2026-12-21',p:{weekday:'Monday'}}),'2026-12-21');
+assert.equal(ctx.ownerIntradayCardStats(d,{local:sun,snap:d.snapshot}).logged,0);
+assert.equal(ctx.ownerIntradayCardStats({...d,report_files:[]},{local:sun,snap:d.snapshot}).logged,null);
+assert(html.includes('Market closed · No verified quote for the last session'));
+assert(html.includes("day!==actualDay?' · '+day+' · Historical'"));
 for(const [data,isD] of [[d,false],[daily,true]]){
  assert.equal(ctx.dsHistoryView(data,isD,thu,'BUY','ABC').length,1);
  for(const [day,side,filter] of [[fri,'',''],[thu,'SELL',''],[thu,'','OTHER']])assert.equal(ctx.dsHistoryView(data,isD,day,side,filter).length,0);

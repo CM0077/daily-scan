@@ -2,6 +2,9 @@
 function dsClosed(v){
  return Boolean(v.holiday||['Saturday','Sunday'].includes(v.p?.weekday));
 }
+function dsQuoteDay(v){
+ return dsClosed(v)?expectedDailySession(v):overviewDate(v);
+}
 function dsPast(v){
  const rows=obj(v.checkpoints),seen=new Set(),out=[];
  for(const day of Object.keys(rows).sort().reverse()){
