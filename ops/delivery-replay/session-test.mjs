@@ -13,3 +13,12 @@ for(const route of ['upstox-data','upstox-report','upstox-directory','delivery-c
 for(const h of [{},{Accept:'application/json'},{...nav,'Sec-Fetch-Mode':'cors'}])assert.equal((await get(app,h)).status,401);
 assert.equal((await get(app,nav,'HEAD')).status,401);assert.equal(reads,0);
 console.log('Signed-out navigation, sign-in page, protected APIs, HEAD and no private reads passed')
+
+for(const [key,form] of [['ABC123',/six-character access key/i],['1234567',/seven-digit PIN/i]]){
+ const config={...env,ENABLE_PIN_ACCOUNTS:'no',ACCESS_KEY:key};
+ const anon=await worker.fetch(new Request(site+'/'),config,{});
+ assert.equal(anon.status,200);assert.match(await anon.text(),form);
+ assert.equal((await worker.fetch(new Request(site+'/owner?data=upstox-report'),config,{})).status,401);
+}
+assert.equal(reads,0);
+console.log('PASS account, legacy key and PIN display modes. No protected file read.');

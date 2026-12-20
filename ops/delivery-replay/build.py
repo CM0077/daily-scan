@@ -29,6 +29,25 @@ edits.append((signed_out,"""  // An installed app can reopen the owner page with
      (req.headers.get('Sec-Fetch-Mode')==='navigate'||(!req.headers.has('Sec-Fetch-Mode')&&req.headers.get('Accept')?.includes('text/html'))))
    return reply(null,303,'text/plain; charset=utf-8',{'Location':'/'});
 """+signed_out))
+# Serialize this browser function at build time. It references helpers from
+# the page and is never executed by the Worker.
+card_start=s.index('function ownerIntradayCardStats(d,c){')
+card_end=s.index('\n}\n\nfunction patchOwnerIntradayCards(page)',card_start)+2
+browser_card=s[card_start:card_end]
+entry="function gate(error='',status=200,more={},numeric=false,activity=false){"
+edits.extend([
+ (browser_card,'const browserCardSource='+json.dumps(browser_card,ensure_ascii=False)+';'),
+ ('ownerIntradayCardStats.toString()', 'browserCardSource'),
+ (entry, "/** @param {boolean|'accounts'} [numeric] */\n"+entry),
+ ("const mode=accounts?'accounts':env.ACCESS_KEY.length===7;", "/** @type {boolean|'accounts'} */\n const mode=accounts?'accounts':env.ACCESS_KEY.length===7;"),
+ ("new TextDecoder('utf-8',{fatal:true})", "new TextDecoder('utf-8',{fatal:true,ignoreBOM:false})"),
+ # Legacy key validation returns a boolean, never a named account. Only
+ # read account fields after the existing account validation succeeds.
+ ("if(landing){\n  if(!activity||signedIn.username", "if(landing){\n  if(!activity||signedIn===true||signedIn.username"),
+ ("if(ownerPath){\n  if(!activity||signedIn.username", "if(ownerPath){\n  if(!activity||signedIn===true||signedIn.username"),
+ ("if(activity&&landing&&req.method==='GET')", "if(activity&&signedIn!==true&&landing&&req.method==='GET')"),
+ ("if(accounts&&req.method==='GET'&&(p==='/'||p==='/index.html')&&signedIn.remaining", "if(accounts&&signedIn!==true&&req.method==='GET'&&(p==='/'||p==='/index.html')&&signedIn.remaining"),
+])
 edits.extend([
  ("s.status==='BUY'?'BUY':'DO_NOT_BUY',title:'Upstox '","s.status==='BUY'?'BUY':s.status==='WATCH'?'WATCH':['DO_NOT_BUY','DO NOT BUY'].includes(s.status)?'DO_NOT_BUY':'DATA_WARNING',summaryOnly:s.status==='WATCH',title:'Upstox '"),
  (" return {snapshot:snapshotSafe,rows,history:h,", " return {snapshot:snapshotSafe,checkpoints:mode==='intraday'?savedCheckpoints(s,today):{},rows,history:h,"),
