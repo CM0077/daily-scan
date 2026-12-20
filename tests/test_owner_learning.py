@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import learning_report as lr
+import provider_insights as insights
 import provider_quality as quality
 
 
@@ -22,6 +23,55 @@ def intraday(*rows):
 
 
 class OwnerLearningTests(unittest.TestCase):
+    def test_replay_and_other_sources_cannot_become_learning_evidence(self):
+        row = dict(ROW, screen_v1=dict(version=quality.VERSION, decision="Kept"))
+        for marker in (dict(replay=True), dict(hypothetical=True), dict(provider="other"),
+                       dict(data_source="other"), dict(kind="research"), dict(source="replay")):
+            with self.subTest(marker=marker):
+                state = dict(intraday(row), **marker)
+                self.assertEqual(lr.owner_history(state, "intraday", DAY), ([], 1))
+                for rejected in (dict(row, **marker), dict(row, paper=dict(PAPER, **marker))):
+                    self.assertEqual(lr.owner_history(intraday(rejected), "intraday", DAY), ([], 1))
+                    info = insights.evidence([rejected], str(DAY))
+                    self.assertEqual(info["closed"], 0)
+                    self.assertNotIn("risk", info)
+                    self.assertEqual(info["comparison"]["groups"]["All tracked"]["count"], 0)
+
+    def test_real_record_is_not_displaced_by_a_replay_of_the_same_symbol(self):
+        real = dict(ROW, data_source="Upstox V3 OHLCV", paper=dict(PAPER, provider="upstox"))
+        replay = dict(ROW, hypothetical=True, score=1)
+        for batch in ([real, replay], [replay, real]):
+            rows, total = lr.owner_history(intraday(*batch), "intraday", DAY)
+            self.assertEqual(([r.score for r in rows], total), ([80], 2))
+            self.assertEqual(list(insights.settled_trades(batch, str(DAY))), [real])
+
+    def test_conflicting_copies_are_excluded_in_either_order(self):
+        original = dict(ROW, screen_v1=dict(version=quality.VERSION, decision="Kept"))
+        changed = dict(original, sym=" test ", paper=dict(PAPER, first="target", exit=102.,
+                                                            fees=.202, net=1.798, pct=1.798))
+        for batch in ([original, changed, original], [changed, original, original]):
+            info = insights.evidence(batch, str(DAY))
+            self.assertEqual(info["closed"], 0)
+            self.assertNotIn("risk", info)
+            self.assertEqual(info["comparison"]["groups"]["All tracked"]["closed"], 0)
+            self.assertEqual(lr.owner_history(intraday(*batch), "intraday", DAY), ([], 3))
+        alias = dict(original, sym=" test ")
+        same = insights.evidence([alias, original, dict(original)], str(DAY))
+        self.assertEqual(alias["sym"], " test ")
+        self.assertEqual(same["closed"], 1)
+        self.assertEqual(same["comparison"]["groups"]["All tracked"]["closed"], 1)
+
+    def test_delivery_requires_owner_evidence_through_maturity(self):
+        when = "2026-01-06T00:00:00+05:30"
+        hit = dict(horizon=20, maturity_session="2026-02-03")
+        row = dict(ROW, price_hit=hit, paper=dict(PAPER, opened=when, ended=when))
+        for invalid in (dict(row, price_hit=dict(hit, hypothetical=True)),
+                        dict(row, price_hit=dict(hit, provider="other")),
+                        dict(row, paper=dict(row["paper"], replay=True))):
+            state = {"outcomes": [invalid]}
+            self.assertEqual(lr.owner_history(state, "delivery", date(2026, 2, 3)), ([], 1))
+            self.assertEqual(insights.evidence([invalid], "2026-02-03")["closed"], 0)
+
     def test_owner_reports_never_turn_unfilled_hits_into_wins(self):
         root = Path(__file__).resolve().parents[1]
         for folder in (root, root / "ops/research-engine"):

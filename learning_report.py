@@ -68,7 +68,7 @@ def _consistent_owner_amounts(paper):
 
 def owner_history(state, mode, asof):
     """Read only owner outcomes. Never infer a fill from a price-hit label."""
-    from provider_quality import day as valid_day, stress
+    from provider_quality import owner_identity, owner_source, stress
 
     if mode == "intraday":
         rows = [(key, row) for key, batch in state.get("outcome_sessions", {}).items()
@@ -78,15 +78,15 @@ def owner_history(state, mode, asof):
     else:
         raise ValueError("Unknown owner mode")
 
-    def identity(row):
-        if isinstance(row, dict) and valid_day(row.get("session")) and isinstance(row.get("sym"), str):
-            return row["session"], row["sym"].strip().upper()
+    if not owner_source(state):
+        return [], len(rows)
 
-    # A conflicting duplicate must not be decided by storage order.
-    counts = Counter(identity(row) for _, row in rows)
+    # Keep the original coverage denominator, even for rejected records.
+    # As before, weekly validation requires a single unambiguous owner row.
+    identified = [(owner_identity(row), key, row) for key, row in rows]
+    counts = Counter(ident for ident, _, _ in identified if ident is not None)
     valid = []
-    for key, row in rows:
-        ident = identity(row)
+    for ident, key, row in identified:
         if not ident or counts[ident] != 1:
             continue
         session, symbol = ident
@@ -94,8 +94,6 @@ def owner_history(state, mode, asof):
             continue
         paper = row.get("paper")
         if not isinstance(paper, dict) or paper.get("version") != "owner-v1" or paper.get("state") != "closed":
-            continue
-        if any(str(record.get("provider", "upstox")).lower() != "upstox" for record in (state, row, paper)):
             continue
         if paper.get("first") not in ("target", "target gap", "stop", "stop gap", "time exit"):
             continue
