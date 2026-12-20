@@ -23,6 +23,12 @@ route="  if(['upstox-scan','upstox-data','upstox-directory','upstox-report'].inc
 edits=[(route,"  if(u.searchParams.get('data')==='delivery-chart')return await dsReadChart(req,env,u,upstoxFetch,()=>limit(env.ACCESS_DB,key,'owner-upstox',env.ACTIVITY_OWNER_USERNAME,12));\n"+route),('safeOwnerCadence(safeOwnerSignalColours(patchOwnerIntradayCards(page)))','addStockLinks(safeOwnerCadence(safeOwnerSignalColours(patchOwnerIntradayCards(page))))'),('element.append(ownerDeliveryLookupMarkup,{html:true});','element.append(ownerDeliveryLookupMarkup+deliveryArchiveMarkup,{html:true});'),
  ("const path=u.searchParams.get('data');\n\n if(path==='upstox-scan'){","const path=u.searchParams.get('data');\n if(path==='upstox-data'&&u.searchParams.has('replay'))return readFriday(req,env,u);\n\n if(path==='upstox-scan'){"),
 ]
+signed_out="  if(ownerPath)return reply('Sign in to Daily Scan at the dashboard first.',401);"
+edits.append((signed_out,"""  // An installed app can reopen the owner page without a valid session.
+  if(ownerPath&&req.method==='GET'&&u.searchParams.get('data')==='upstox-scan'&&
+     (req.headers.get('Sec-Fetch-Mode')==='navigate'||(!req.headers.has('Sec-Fetch-Mode')&&req.headers.get('Accept')?.includes('text/html'))))
+   return reply(null,303,'text/plain; charset=utf-8',{'Location':'/'});
+"""+signed_out))
 for a,b in edits:
  if s.count(a)!=1: raise ValueError("Expected one edit site")
  s=s.replace(a,b)
@@ -32,4 +38,4 @@ s+='\nconst chartInstruments=new Map(Object.entries('+json.dumps(isin,separators
 s+=Path('chart-source.mjs').read_text()+'\nconst dsChartClient='+json.dumps(Path('charts.js').read_text(),ensure_ascii=False)+';\n'
 Path('candidate.mjs').write_text(s)
 Path('probe.mjs').write_text(s.replace("import { WorkerEntrypoint } from 'cloudflare:workers';","class WorkerEntrypoint {}")+"\nexport {storeOwnerResearch, ownerDashboard, ownerScanJob,dsReadChart,dsChartBars,deliveryArchiveKey,deliveryArchiveMarkup};")
-print('Verified four exact edit sites, append only',len(s))
+print('Verified',len(edits),'exact edit sites. Worker length',len(s))
