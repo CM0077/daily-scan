@@ -1,6 +1,16 @@
 // Prices are held in this signed-in page only. The scanner and its results stay unchanged.
 const dsChartLoads=new Map();
-let dsArchivePrices=null,dsPauseCharts=false;
+const dsChartErrors=new Set();
+let dsArchivePrices=null,dsRetryAfter=0;
+// Only a user action releases a failed lookup. The dashboard refresh timer
+// must never turn a missing series into repeated upstream requests.
+function dsRetryCharts(){
+ if(Date.now()<dsRetryAfter)return false;
+ dsRetryAfter=0;
+ for(const path of dsChartErrors)dsChartLoads.delete(path);
+ dsChartErrors.clear();
+ return true;
+}
 const dsGoodClose=p=>Number.isFinite(p)&&p>0;
 const dsDayTime=d=>Date.parse(d+'T00:00:00Z');
 function dsStart(end,months){
@@ -12,7 +22,8 @@ function dsStart(end,months){
 function dsReadSaved(){
  if(!dsArchivePrices)dsArchivePrices=fetch('/owner?data=upstox-data&replay=2026-12-18',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(16000)})
   .then(r=>{if(!r.ok)throw Error('Archive unavailable');return r.json()})
-  .then(a=>{if(!a.hypothetical||a.session!=='2026-12-18'||a.source!=='Upstox V3'||a.engine!=='0f5b8eec'||a.rows?.length!==500||a.dates?.at(-1)!==a.session)throw Error('Wrong archive');return a});
+  .then(a=>{if(!a.hypothetical||a.session!=='2026-12-18'||a.source!=='Upstox V3'||a.engine!=='0f5b8eec'||a.rows?.length!==500||a.dates?.at(-1)!==a.session)throw Error('Wrong archive');return a})
+  .catch(error=>{dsArchivePrices=null;throw error});
  return dsArchivePrices;
 }
 function dsJoinedHistory(archive,symbol,end,known){
@@ -34,19 +45,33 @@ function dsJoinedHistory(archive,symbol,end,known){
  if(!dsGoodClose(saved.get(end))||(!shared&&known.some(x=>dsGoodClose(x.price))))return [];
  return [...saved.keys()].sort().map(time=>({time,price:saved.get(time)}));
 }
+function dsChartPath(symbol,session,range,scope='delivery'){
+ return '/owner?'+new URLSearchParams({data:'delivery-chart',symbol,session,range,scope});
+}
 function dsQuoteChart(symbol,session,range,scope='delivery'){
- const args=new URLSearchParams({data:'delivery-chart',symbol,session,range,scope});
- const path='/owner?'+args;
+ const path=dsChartPath(symbol,session,range,scope);
  if(dsChartLoads.has(path))return dsChartLoads.get(path);
- if(dsPauseCharts)return Promise.resolve([]);
+ if(dsRetryAfter)return Promise.resolve([]);
  const call=fetch(path,{headers:{'X-Daily-Chart':'lookup'},credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)})
  .then(async resp=>{
-  if(!resp.ok){if([401,403,429,502,503].includes(resp.status))dsPauseCharts=true;return []}
+  if(!resp.ok){
+   if([401,403,429,503].includes(resp.status)){
+    const wait=Number(resp.headers?.get('Retry-After'));
+    dsRetryAfter=Math.max(dsRetryAfter,Date.now()+1000*Math.max(60,Number.isFinite(wait)?wait:0));
+   }
+   return [];
+  }
   const q=await resp.json();
   if(q.scope!==scope||q.symbol!==symbol||q.session!==session||q.range!==range||!Array.isArray(q.bars))return [];
   return q.bars.filter(x=>typeof x.time==='string'&&dsGoodClose(x.price)&&(range==='day'?dateKey(x.time)===session:x.time>=dsStart(session,12)&&x.time<=session));
- }).catch(()=>[]);
- if(dsChartLoads.size>=64)dsChartLoads.delete(dsChartLoads.keys().next().value);
+ }).catch(()=>[]).then(rows=>{
+  if(rows.length<2&&dsChartLoads.get(path)===call)dsChartErrors.add(path);
+  return rows.length>=2?rows:[];
+ });
+ if(dsChartLoads.size>=64){
+  const first=dsChartLoads.keys().next().value;
+  dsChartLoads.delete(first);dsChartErrors.delete(first);
+ }
  dsChartLoads.set(path,call);
  return call;
 }
@@ -89,9 +114,29 @@ function dsPlot(panel,title,symbol,rows,unit,detail,missing){
  }
  panel.append(graph);
 }
-function dsPaintDay(panel,symbol,end,bars,pending=false){
+function dsChartRetry(panel,retry){
+ const btn=el('button','Retry chart');
+ btn.type='button';
+ btn.onclick=()=>{
+  if(!dsRetryCharts()){
+   btn.textContent='Retry in '+Math.ceil((dsRetryAfter-Date.now())/1000)+' seconds';
+   setTimeout(()=>{if(btn.isConnected)btn.textContent='Retry chart'},3000);
+   return;
+  }
+  btn.remove();retry();
+ };
+ panel.append(btn);
+}
+function dsPaintDay(panel,symbol,end,bars,pending=false,scope='delivery'){
  const count=dsValid(bars).length;
  dsPlot(panel,'1 Day',symbol,bars,'intraday',end+' · 5-minute closes'+(count<75?' · Partial':''),pending?'Loading 5-minute closes…':'No verified 5-minute closes for '+end+'.');
+ if(!pending&&count<75&&(dsRetryAfter||dsChartErrors.has(dsChartPath(symbol,end,'day',scope)))){
+  dsChartRetry(panel,async()=>{
+   dsPaintDay(panel,symbol,end,bars,true,scope);
+   const fresh=await dsQuoteChart(symbol,end,'day',scope);
+   if(panel.isConnected)dsPaintDay(panel,symbol,end,fresh.length>count?fresh:bars,false,scope);
+  });
+ }
 }
 function deliveryRangeCharts(snapshot,symbol,intraday){
  const node=el('div',null,'delivery-range-charts');node.setAttribute('aria-label','Upstox price charts');
@@ -134,6 +179,10 @@ function deliveryRangeCharts(snapshot,symbol,intraday){
   if(needYear){
    const use=dsYearOK(history,end)||dsValid(history).length>dsValid(annual).length;
    paintYear(use?history:annual,!use,false);
+  }
+  if(dsChartErrors.has(dsChartPath(symbol,end,'daily'))||dsRetryAfter){
+   const retryPanel=needYear&&!dsYearOK(history,end)?year:needMonth&&!enoughMonth(history)?month:null;
+   if(retryPanel)dsChartRetry(retryPanel,()=>{if(visible())longer()});
   }
  }
  let started=false;

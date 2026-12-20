@@ -30,6 +30,7 @@ edits.append((signed_out,"""  // An installed app can reopen the owner page with
    return reply(null,303,'text/plain; charset=utf-8',{'Location':'/'});
 """+signed_out))
 edits.extend([
+ ("s.status==='BUY'?'BUY':'DO_NOT_BUY',title:'Upstox '","s.status==='BUY'?'BUY':s.status==='WATCH'?'WATCH':['DO_NOT_BUY','DO NOT BUY'].includes(s.status)?'DO_NOT_BUY':'DATA_WARNING',summaryOnly:s.status==='WATCH',title:'Upstox '"),
  (" return {snapshot:snapshotSafe,rows,history:h,", " return {snapshot:snapshotSafe,checkpoints:mode==='intraday'?savedCheckpoints(s,today):{},rows,history:h,"),
  ("  m.report_files=[...names].sort().reverse();", "  m.report_files=[...names].sort().reverse();\n  if(learning?.asof)m.learning_day=learning.asof;"),
  ("?null:addStockLinks(safeOwnerCadence(", "?null:repairDashboardPage(addStockLinks(safeOwnerCadence("),

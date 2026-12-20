@@ -93,7 +93,7 @@ function plot(row,host){
    slot.replaceChildren(panel);
    dsPaintDay(panel,row.symbol,day,[],true);
    dsQuoteChart(row.symbol,day,'day','replay').then(prices=>{
-    if(panel.isConnected)dsPaintDay(panel,row.symbol,day,prices);
+    if(panel.isConnected)dsPaintDay(panel,row.symbol,day,prices,false,'replay');
    });
    return;
   }

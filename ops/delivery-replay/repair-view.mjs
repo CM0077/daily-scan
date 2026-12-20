@@ -39,6 +39,15 @@ function repairDashboardPage(original){
   change("if(f&&ownerView()&&!failed){","if(ownerView()&&!failed){");
   change("for(const r of list(d.history)){\n   if(!r?.symbol","for(const r of list(d.history).slice().sort((a,b)=>timestamp(b.time_ist)-timestamp(a.time_ist))){\n   if(!r?.symbol");
   change("c.reason+(m.reason&&!c.ready?' '+m.reason:'')","c.reason");
+  change("const r=s.replay;","if(s.hypothetical)return true;\n const r=s.replay;");
+  change("const decision=ready?(status==='DO_NOT_BUY'",`const live=ready&&evaluated===local.day&&local.m>=930&&!dsClosed(local);
+  const decision=live?(status==='DO_NOT_BUY'`);
+  change(":status==='WATCH'?'Near breakout. No confirmed BUY.'",":!live?'Previous Delivery session '+evaluated+' · Historical only.':status==='WATCH'?'Near breakout. No confirmed BUY.'");
+  change("local,ready,live:ready,decision,candles,expected","local,ready,live,decision,candles,expected");
+  change("const summary=!available?'Latest session is not verified.", "const summary=c.ready&&!c.live?'Recorded session '+c.evaluated+' · Historical score only.':!available?'Latest session is not verified.");
+  change("const overdue=receipt?.missing&&receipt.due===Math.floor(local.m/5)*5;",`const minute=Math.floor(local.m/5)*5;
+ const mark=receipt?.slots?.[String(minute)];
+ const overdue=owner&&(!ownerSessionPlan(local.day).includes(minute)||(mark!=null&&mark!=='ok')||(receipt.missing&&receipt.due===minute));`);
   change("!ready?(m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.')",
    "!ready?(evaluated&&evaluated!==expected?'Last scan '+evaluated+' · Missing verified close for '+expected+'.':m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.')");
   change("const today=overviewDate(c.local);\n const sameSession=",`const today=overviewDate(c.local);
@@ -66,12 +75,42 @@ function repairDashboardPage(original){
   }
   actions.append(more);`);
   change("const symbol=o.symbol??o.sym, day=isDelivery()?dateKey(o.session):dateKey(d.outcome_date);","const symbol=o.symbol??o.sym, day=dateKey(o.session||d.outcome_date);");
+  change("Object.entries(obj(d.outcome_sessions))","Object.entries(obj(d.checkpoints))");
+  change("...list(d.outcomes).map(row=>({row,day:d.outcome_date}))","...list(d.checkpoints?[]:d.outcomes).map(row=>({row,day:d.outcome_date}))");
+  change("if(!labels.includes(row.result)||","if(row.hypothetical||row.replay||!labels.includes(row.result)||");
+  change("if(!['BUY','DO_NOT_BUY','WATCH'].includes(e.key))return true;", "if(e.summaryOnly)return false;\n  if(!['BUY','DO_NOT_BUY','WATCH'].includes(e.key))return true;");
+  change("byBuy.set(symbol+'|'+at,{symbol,buyDay,exitDay});","byBuy.set(symbol+'|'+at,{symbol,buyDay,exitDay,entry:Number(row.entry)});");
+  change('<label>Side <select id="historySide">','<label>Signal or outcome <select id="historySide">');
+  change('<option value="SELL">SELL</option>', '<option value="STOP">Stop hit</option>');
+  change("const confirmed=ownerExitIndex(d,mode,session().day).byBuy;","");
+  change("function drawHistory(d){const filter=","function drawHistory(d){const confirmed=ownerExitIndex(d,mode,session().day).byBuy;const filter=");
+  change("(!side||x.side===side)","(!side||(side==='STOP'?dsConfirmedExit(x,isDelivery(),confirmed):x.side===side))");
+  change("const exit=confirmed.get(symbol+'|'+at);","const exit=dsConfirmedExit(o,isDelivery(),confirmed);");
+  change("const name=ownerSignalName(growwLink({...o,symbol},true),'SELL');","const name=dsStockName({...o,symbol},'SELL');");
+  change("card.append(title,el('p','Historical record only.", "dsAddCheckpoints(grid,d,r);\n   card.append(title,el('p','Historical record only.");
+  change('<div id="historyRows" class="scroll"></div>',`<div class="pager" id="historyPager" hidden>
+  <button type="button" id="historyPrev" aria-label="Previous signal page">Previous</button>
+  <p id="historyPage" class="countbar" aria-live="polite"></p>
+  <button type="button" id="historyNext" aria-label="Next signal page">Next</button>
+ </div><div id="historyRows" class="scroll"></div>`);
+  change("set('historyRows',[signalTable(matches.slice(0,300),'No historical signals match these filters.',0,true)]);",
+   "dsHistoryTable(matches,JSON.stringify([mode,day,side,filter]));");
+  change("+' total in the log. Up to 1,000 most recent records available here.'","+' saved records · Latest 1,000 retained.'");
+  change("<main>\n<section id=\"dashboard\">",`<div id="dsSessionExpired" role="alert" hidden style="padding:1rem;text-align:center">Your session has expired. Prices are no longer current. <a href="/">Sign in to Daily Scan</a></div>
+<main>
+<section id="dashboard">`);
+  change("if(!response.ok)continue;const data=obj(await response.json());","if(response.status===401){$('dsSessionExpired').hidden=false;break}if(!response.ok)continue;const data=obj(await response.json());");
+  change("if(result){model=result;lastDashboardCheck=","if(result){$('dsSessionExpired').hidden=true;model=result;lastDashboardCheck=");
+  change("$('refresh').onclick=refresh;","$('refresh').onclick=()=>{dsRetryCharts();return refresh()};");
   change("plain('outcomeTitle',(isDelivery()?'Tracked Delivery lifecycle':'Latest checkpoint outcomes')+(d.outcome_date?' · '+d.outcome_date:''));",
-   "const filteredRows=dsHistoryView(d,isDelivery(),day,side,filter);\n plain('outcomeTitle',(isDelivery()?'Tracked Delivery lifecycle':'Intraday checkpoints')+' · '+(day||'All saved sessions')+' · '+filteredRows.length+' matching');");
+   "const filteredRows=dsHistoryView(d,isDelivery(),day,side,filter,confirmed);\n plain('outcomeTitle',(isDelivery()?'Tracked Delivery lifecycle':'Intraday checkpoints')+' · '+(day||'All saved sessions')+' · '+filteredRows.length+' matching');");
   change("const outcomes=list(d.outcomes).filter(o=>(o.symbol??o.sym??'').toUpperCase().includes(filter)&&(!day||o.session===day)), count=","const outcomes=filteredRows, count=");
   change("['Stock','Entry',...extraHighs,'12:00','15:15','15:30','Recorded outcome'],list(d.outcomes).map(o=>[outcomeName(o),money(o.entry)","['Stock','Session','Entry',...extraHighs,'12:00','15:15','15:30','Recorded outcome'],filteredRows.map(o=>[outcomeName(o),o.session,money(o.entry)");
   change("'No post-close outcome rows published.'","'No saved Intraday checkpoints match these filters.'");
   change("const p=obj(s.paper_summary), outcomes=list(d.outcomes);","const p=obj(s.paper_summary), outcomes=dsPaperSet(d);");
+  change("return [x.sym,x.session??d.outcome_date,x.screen_v1","return [x.sym??x.symbol,x.session??d.outcome_date,x.screen_v1");
+  change("q.oninput=paint;paint();","const editing=document.activeElement===q;\n  q.oninput=paint;paint();");
+  change("separately.'),q,grid);","separately.'),q,grid);\n  if(editing)q.focus({preventScroll:true});");
   change("'Waiting for private outcomes.'","isNum(p.closed)&&p.closed>0?'Summary available. Individual outcomes were not retained.':'No completed paper outcomes available yet.'");
   change("const groups=[['gainers','Top gainers'],['losers','Top losers'],['active','Most active by traded value']];",`const src=archivedCards?archivedCards.sample||{}:s, market=dsMarketRows(src,isDelivery());
  const dates=dsMarketDates(d,src);

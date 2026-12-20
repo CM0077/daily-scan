@@ -19,13 +19,49 @@ function dsPast(v){
  }
  return out;
 }
-function dsHistoryView(d,delivery,day,side,filter){
+function dsConfirmedExit(r,delivery,index){
+ const at=r.time_ist?timestamp(r.time_ist):timestamp(delivery?r.time:r.session+'T'+r.time+'+05:30');
+ const stamp=delivery?at:Math.floor(at/1000)*1000;
+ const result=index?.get(String(r.symbol||r.sym||'').toUpperCase()+'|'+stamp);
+ return result&&result.buyDay===dateKey(r.session||r.time_ist)&&result.entry===Number(r.entry)?result:null;
+}
+function dsHistoryView(d,delivery,day,side,filter,index){
  const symbol=r=>String(r?.symbol??r?.sym??'').toUpperCase();
  const base=delivery?list(d.outcomes):dsPast(d);
- return base.filter(r=>r&&(!day||dateKey(r.session)===day)&&(!side||(r.side||'BUY')===side)&&symbol(r).includes(filter));
+ return base.filter(r=>r&&(!day||dateKey(r.session)===day)&&(!side||(side==='STOP'?dsConfirmedExit(r,delivery,index):(r.side||'BUY')===side))&&symbol(r).includes(filter));
 }
 function dsPaperSet(d){
  return isDelivery()?list(d.outcomes):dsPast(d);
+}
+function dsLoggedPoint(d,r){
+ if(r.side!=='BUY'||!isNum(r.entry)||Number(r.entry)<=0)return null;
+ const day=dateKey(r.session||r.time_ist),at=Math.floor(timestamp(r.time_ist)/1000)*1000;
+ return list(obj(d.checkpoints)[day]).find(x=>x?.session===day&&(x.sym||x.symbol)===r.symbol&&
+  Number(x.entry)===Number(r.entry)&&timestamp(day+'T'+x.time+'+05:30')===at)||null;
+}
+function dsAddCheckpoints(grid,d,r){
+ const point=dsLoggedPoint(d,r);
+ if(!point)return;
+ const price=p=>money(p?.price??p?.px)+(p?.asof?' (earlier candle)':'');
+ grid.append(tile('High by noon',money(point.noon_peak)),tile('12:00',price(point.p12??point.p1200)),
+  tile('15:15',price(point.p315)),tile('15:30',price(point.p330)),
+  tile('Recorded outcome',point.result||'Unmeasured',point.session+' · Historical'));
+}
+let dsPage=0,dsFilters='';
+function dsHistorySlice(matches,requested){
+ const size=50,pages=Math.max(1,Math.ceil(matches.length/size));
+ const page=Math.min(Math.max(0,requested),pages-1);
+ return {rows:matches.slice(page*size,(page+1)*size),page,pages};
+}
+function dsHistoryTable(matches,filters){
+ const {page,pages,rows}=dsHistorySlice(matches,filters===dsFilters?dsPage:0);
+ dsPage=page;dsFilters=filters;
+ $('historyPager').hidden=pages<=1;
+ $('historyPrev').disabled=!page;$('historyNext').disabled=page>=pages-1;
+ plain('historyPage','Page '+(page+1)+' of '+pages);
+ $('historyPrev').onclick=()=>{dsPage--;drawHistory(currentModel())};
+ $('historyNext').onclick=()=>{dsPage++;drawHistory(currentModel())};
+ set('historyRows',[signalTable(rows,'No historical signals match these filters.',0,true)]);
 }
 function dsReceiptContext(v){
  const {a}=ownerSlot(v);
@@ -94,10 +130,18 @@ function dsCaption(id,parent,text){
  if(!n){n=el('p',null,'muted');n.id=id;$(parent).before(n)}
  n.textContent=text;n.hidden=!text;
 }
+function dsReceiptWarning(local){
+ const last=ownerReadiness(local).rows[0];
+ if(!last||last.verified)return '';
+ const miss=[!last.intraday?'Intraday':'',!last.delivery?'Delivery':''].filter(Boolean);
+ const notes=[last.day];
+ if(last.ok!==last.expected)notes.push(last.ok+'/'+last.expected+' scans confirmed on time');
+ if(miss.length)notes.push('Missing live PDF — '+miss.join(' and '));
+ if(last.day==='2026-12-18'&&!last.delivery)notes.push('The Delivery replay is historical only.');
+ return (failed?'Last known status · ':'')+notes.join(' · ');
+}
 function dsRepairStatus(d,c){
- const last=ownerReadiness(c.local).rows[0],miss=last?.recorded?[!last.intraday?'Intraday':'',!last.delivery?'Delivery':''].filter(Boolean):[];
- const date=last?.day||'';
- const info=miss.length?date+' · Missing live PDF — '+miss.join(' and ')+(date==='2026-12-18'&&miss.includes('Delivery')?' · The Delivery replay is historical only.':''):'';
+ const info=dsReceiptWarning(c.local);
  dsCaption('dsReportAlert','pdfFiles',info);
  dsCaption('dsMissing','systemTiles',info);
  dsCaption('dsMissingHome','frontBuys',info);
