@@ -179,3 +179,24 @@ test('a partial day with both reports remains incomplete',()=>{
  assert.equal(r.rows[0].verified,false);
 });
 
+
+test('a missing model summary does not turn retained outcomes into zero settled trades',()=>{
+ const render=new Function('el','empty','p','c',
+  section('const list=x=>','const displayedIST=')+
+  section('function ownerModelLines(','function ownerTradeCosts(')+
+  'return ownerModelLines(p,c);');
+ const view=learning=>render((tag,text)=>text,text=>text,{learning},{snap:{status:'WAIT',signals:[]}});
+ assert.match(view(undefined).join(' '),/unavailable/i);
+ assert.doesNotMatch(view({}).join(' '),/0 settled/);
+ assert.match(view({closed:0,tested:0,folds:0,prospective:0}).join(' '),/0 settled · 0 later observations · 0 test blocks · 0 prospective outcomes/);
+ assert.match(view({closed:3}).join(' '),/3 settled · — later observations/);
+});
+
+test('paper summary distinguishes retained rows from an empty history',()=>{
+ const summary=new Function(section('const list=x=>','const displayedIST=')+
+  section('function ownerPaperSummary(','function ownerTradeCosts(')+'return ownerPaperSummary;')();
+ const rows=[{paper:{state:'closed',pct:1}}];
+ assert.match(summary({},rows),/summary unavailable/i);
+ assert.equal(summary({},[]),'Awaiting paper results.');
+ assert.equal(summary({closed:1,count:1,avg:1},rows),'1 of 1 closed · Mean net return +1.00%');
+});
