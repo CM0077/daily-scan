@@ -63,7 +63,7 @@ function setup(at='09:20'){
     return {bridge:(path,payload)=>call(actor,'bridge',{mode,id,path,payload}),
             release:()=>call(actor,'release',{mode,id})};
   };
-  return {portal,env,repo,call,claim,direct,data,store,dispatched,at:t=>now=time(t),tick:()=>fallback(env,now)};
+  return {portal,env,repo,call,claim,direct,data,store,dispatched,at:t=>now=time(t),advance:ms=>now+=ms,tick:()=>fallback(env,now)};
 }
 
 test('authenticated gateway, portal, coordinator, feed read and snapshot receipt',async t=>{
@@ -244,4 +244,131 @@ test('repeated upstream limits reach a full 30 minute pause, without extending i
   reader.mock.mockImplementation(async()=>fresh());
   assert.equal((await (await h.claim('cloud')).bridge('read',candle)).status,200);
   assert.equal(reader.mock.callCount(),5);
+});
+
+test('shared pause identifies the cause and records actual owner and dated WAIT counts',async t=>{
+  const h=setup('09:25');
+  const cloud=await h.claim('cloud');
+  const reader=t.mock.method(globalThis,'fetch',async()=>busy('900'));
+  const first=await cloud.bridge('read',candle);
+  assert.equal(first.headers.get('X-Scan-Pause'),'provider');
+  const held=await cloud.bridge('read',candle);
+  assert.equal(held.headers.get('X-Scan-Pause'),'cooldown');
+  assert.equal(reader.mock.callCount(),1);
+  const wait={...snapshot(),time_ist:day+'T09:25:08+05:30',metrics:{reason:'Upstox candle pause HTTP 429'},
+    events:[{type:'OWNER_AUDIT',days:{[day]:{'560':'WAIT','565':'WAIT','570':'ok'}}}]};
+  assert.equal((await cloud.bridge('result',wait)).status,204);
+  const read=()=>JSON.parse(new TextDecoder().decode(h.data.get('owner-upstox/intraday.json')));
+  assert.match(read().metrics.reason,/09:40:00 IST.*Cloud.*2 WAIT.*0 unconfirmed/);
+  assert.equal(read().status,'WAIT');
+  assert.deepEqual(read().signals,[]);
+  assert.deepEqual(read().events,wait.events);
+  await cloud.release();
+  h.at('09:45');
+  const next=await h.claim('cloud');
+  wait.metrics.reason='Upstox rate limit cooldown. Waiting for a later scan.';
+  wait.time_ist=day+'T09:45:08+05:30';
+  await next.bridge('result',wait);
+  assert.match(read().metrics.reason,/Runner cooldown.*Cloud.*2 WAIT.*3 unconfirmed/);
+  assert.doesNotMatch(read().metrics.reason,/HTTP 429/);
+});
+
+test('a rolling request budget survives handoff, rejects a parallel excess and leaves state open',async t=>{
+  const h=setup();
+  await h.call('pc','preference',{preference:'AUTO'});
+  const pc=await h.claim('pc');
+  const reader=t.mock.method(globalThis,'fetch',async()=>fresh());
+  for(let i=0;i<38;i++)assert.equal((await pc.bridge('read',candle)).status,200);
+  await pc.release();
+  const cloud=await h.claim('cloud');
+  const group=await Promise.all([1,2,3].map(()=>cloud.bridge('read',candle)));
+  assert.deepEqual(group.map(r=>r.status).sort(),[200,200,429]);
+  const excess=group.find(r=>r.status===429);
+  assert.equal(excess.headers.get('X-Scan-Pause'),'budget');
+  assert.equal(reader.mock.callCount(),40);
+  assert.equal((await cloud.bridge('state',{mode:'intraday'})).status,200);
+  assert.equal((await cloud.bridge('result',snapshot())).status,204);
+  assert.equal(h.store.has('upstox:candles:pause'),false);
+  h.advance(2000);
+  assert.equal((await cloud.bridge('read',candle)).status,200);
+});
+
+test('minimum rolling windows include optional reads and do not reset at clock boundaries',async t=>{
+  const h=setup();
+  const reader=t.mock.method(globalThis,'fetch',async()=>fresh());
+  for(const [limit,span] of [[450,60],[1950,1800]]){
+    const cloud=await h.claim('cloud');
+    const now=time('09:20')/1000;
+    const counts=Array.from({length:Math.ceil(limit/30)},(_,i)=>[now-span+1+i,30]);
+    h.store.set('upstox:reads',counts);
+    const held=await cloud.bridge('read',{resource:'quotes',keys:['NSE_EQ|INE002A01018']});
+    assert.equal(held.status,429);
+    assert.equal(held.headers.get('X-Scan-Pause'),'budget');
+    assert.equal((await cloud.bridge('read',candle)).status,429);
+    assert.equal(reader.mock.callCount(),0);
+    await cloud.release();
+  }
+  h.advance(11000);
+  assert.equal((await (await h.claim('cloud')).bridge('read',candle)).status,200);
+});
+
+test('Delivery is not dispatched into a known candle pause and remains due after expiry',async()=>{
+  const h=setup('16:12');
+  h.store.set('done:'+day+':close',true);
+  h.store.set('upstox:candles:pause',{until:time('16:18'),failures:2});
+  await h.tick();
+  assert.equal(h.dispatched.length,0);
+  assert.equal(h.store.has('done:'+day+':delivery'),false);
+  h.at('16:22');
+  await h.tick();
+  assert.equal(h.dispatched[0].inputs.mode,'delivery');
+});
+
+test('a boundary arriving just before expiry waits once and revalidates without an early read',async t=>{
+  const h=setup();
+  const cloud=await h.claim('cloud');
+  const reader=t.mock.method(globalThis,'fetch',async()=>fresh());
+  const key='upstox:candles:pause';
+  h.store.set(key,{until:time('09:20')+750,failures:4});
+  const timer=t.mock.method(globalThis,'setTimeout',(done,ms)=>{
+    assert.equal(reader.mock.callCount(),0);
+    assert.ok(ms>=750&&ms<=1000);
+    h.advance(ms);done();
+  });
+  assert.equal((await cloud.bridge('read',candle)).status,200);
+  assert.equal(timer.mock.callCount(),1);
+  assert.equal(reader.mock.callCount(),1);
+  h.store.set(key,{until:time('09:20')+1700,failures:4});
+  timer.mock.mockImplementation((done,ms)=>{h.store.delete('control');h.advance(ms);done()});
+  assert.equal((await cloud.bridge('read',candle)).status,409);
+  assert.equal(reader.mock.callCount(),1);
+});
+
+test('an all-WAIT close remains unverified and does not delay Delivery or suppress later checks',async()=>{
+  const h=setup('16:02');
+  const close=await h.claim('cloud','close');
+  const wait={...snapshot(),time_ist:day+'T16:02:00+05:30',
+    metrics:{reason:'No completed Intraday scan is available for a closing report.'}};
+  assert.equal((await close.bridge('result',wait)).status,204);
+  await close.release();
+  h.at('16:07');await h.tick();
+  assert.equal(h.dispatched.length,0);
+  assert.equal(h.store.has('done:'+day+':close'),false);
+  assert.equal(h.data.has('owner-upstox/reports/'+report('intraday')),false);
+  h.at('16:12');await h.tick();
+  assert.equal(h.dispatched[0].inputs.mode,'delivery');
+  h.store.set('done:'+day+':delivery',true);
+  h.at('16:17');await h.tick();
+  assert.equal(h.dispatched[1].inputs.mode,'close');
+});
+
+test('the 14:30 receipt is counted, including on a full day of WAITs',async()=>{
+  const h=setup('14:30');
+  const cloud=await h.claim('cloud');
+  const slots=Object.fromEntries(Array.from({length:63},(_,i)=>[560+5*i,'WAIT']));
+  const wait={...snapshot(),time_ist:day+'T14:30:08+05:30',metrics:{reason:'Upstox rate limit cooldown.'},
+    events:[{type:'OWNER_AUDIT',days:{[day]:slots}}]};
+  assert.equal((await cloud.bridge('result',wait)).status,204);
+  const result=JSON.parse(new TextDecoder().decode(h.data.get('owner-upstox/intraday.json')));
+  assert.match(result.metrics.reason,/63 WAIT.*0 unconfirmed/);
 });

@@ -3,6 +3,53 @@ const IST=330*60000, TTL=90_000;
 const actorKeys={pc:'PC_KEY',cloud:'CLOUD_KEY'};
 const modes=new Set(['intraday','close','delivery']);
 const preferences=new Set(['AUTO','PC','CLOUD']);
+const pauseKey='upstox:candles:pause',readKey='upstox:reads',budgetKey='upstox:budget:until';
+const held=(seconds,source)=>new Response('Candle requests paused.',{status:429,
+ headers:{'Cache-Control':'no-store','Retry-After':String(seconds),'X-Scan-Pause':source}});
+// Include the partial second at the start of every rolling window. After
+// one minute round UP to the end of each ten-second bucket. No early expiry.
+export function reserveRead(history,now){
+ const sec=Math.floor(now/1000),buckets=[];
+ let second=0,minute=0,total=0;
+ for(const [stamp,count] of history){
+  if(stamp<sec-1800)continue;
+  const end=stamp<sec-60?Math.floor(stamp/10)*10+9:stamp;
+  const last=buckets.at(-1);
+  if(last?.[0]===end)last[1]+=count;
+  else buckets.push([end,count]);
+  total+=count;
+  if(end>=sec-60)minute+=count;
+  if(end>=sec-1)second+=count;
+ }
+ // Reserve headroom for non-scanner use. The engine keeps its own
+ // stricter 1,900-candle limit. This ledger includes supplemental reads.
+ let retry=0;
+ for(const [span,n,max] of [[1,second,40],[60,minute,450],[1800,total,1950]]){
+  if(n<max)continue;
+  const first=buckets.find(([end])=>end>=sec-span);
+  retry=Math.max(retry,first[0]+span+1-sec);
+ }
+ if(!retry){
+  if(buckets.at(-1)?.[0]===sec)buckets.at(-1)[1]++;
+  else buckets.push([sec,1]);
+ }
+ return {buckets,retry};
+}
+function waitSummary(payload,actor,s){
+ const owner=actor==='pc'?'PC':'Cloud';
+ if(payload.mode!=='intraday'||s.m<560||s.m>=875||!Array.isArray(payload.events))return owner;
+ const audit=payload.events.find(e=>e?.type==='OWNER_AUDIT'&&e.days?.[s.day]);
+ if(!audit)return owner;
+ const slots=audit.days[s.day],plan=audit.scan_plans?.[s.day];
+ const minutes=Array.isArray(plan)?plan:Array.from({length:63},(_,i)=>560+5*i);
+ let wait=0,missing=0;
+ for(const minute of minutes){
+  if(!Number.isInteger(minute)||minute<560||minute>870||minute>s.m)continue;
+  if(slots[minute]==='WAIT')wait++;
+  else if(!['ok','late'].includes(slots[minute]))missing++;
+ }
+ return owner+' · '+wait+' WAIT · '+missing+' unconfirmed';
+}
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const same=(a,b)=>{
  if(typeof a!=='string'||typeof b!=='string'||b.length<43||a.length!==b.length)return false;
@@ -53,6 +100,11 @@ export class Coordinator {
    if(s.m<start)return json({dispatch:false});
    const key='dispatch:'+s.day+':'+body.mode;
    if(await store.get('done:'+s.day+':'+body.mode))return json({dispatch:false});
+   // A Delivery run needs daily candles. Never dispatch a cloud read
+   // into a known hold. A close may still use already recorded receipts.
+   if(body.mode==='delivery'&&((await store.get(pauseKey))?.until>now||
+       (await store.get(budgetKey))>now))return json({dispatch:false});
+   if(body.mode==='close'&&(await store.get('close:defer:'+s.day))>now)return json({dispatch:false});
    if(now-(await store.get(key)||0)<300000)return json({dispatch:false});
    await store.put(key,now);return json({dispatch:true});
   }
@@ -73,7 +125,7 @@ export class Coordinator {
   if(body.op==='release'){await store.put('control',{preference,lease:null});return json({ok:true})}
   return json({error:'unknown operation'},400);
  }
- async bridge(body,actor){
+ async bridge(body,actor,canWait=true){
   if(this.env.HYBRID_ACTIVE!=='yes')return json({error:'hybrid inactive'},409);
   const record=await this.state.storage.get('control'),l=record?.lease,now=this.clock();
   const s=session(now,JSON.parse(this.env.VERIFIED_HOLIDAYS||'{}'));
@@ -86,24 +138,65 @@ export class Coordinator {
   if(!/^https:\/\/[a-z0-9.-]+\.pages\.dev$/.test(this.env.BRIDGE_ORIGIN||'')||!this.env.BACKEND?.fetch)return json({error:'bridge unavailable'},503);
   // Keep the Upstox candle pause across restarts and PC/cloud lease changes.
   const candle=path==='read'&&typeof payload.path==='string'&&payload.path.startsWith('/v3/historical-candle/')&&!payload.resource;
-  const warning=path==='result'&&payload.status==='WAIT'&&/^Upstox rate limit/i.test(payload.metrics?.reason||'');
-  const pauseKey='upstox:candles:pause';
-  const pause=(candle||warning)?await this.state.storage.get(pauseKey):null;
-  const held=seconds=>new Response('Upstox candle cooldown.',{status:429,headers:{'Cache-Control':'no-store','Retry-After':String(seconds)}});
-  if(pause?.until>now){
-   if(candle)return held(Math.ceil((pause.until-now)/1000));
-   if(warning){
-    const when=new Date(Math.ceil(pause.until/1000)*1000+330*60000).toISOString();
+  const warning=path==='result'&&payload.status==='WAIT'&&/^(Upstox rate limit|Upstox candle pause|Shared request budget)/i.test(payload.metrics?.reason||'');
+  let pause;
+  if(warning){
+   const store=this.state.storage;
+   pause=await store.get(pauseKey);
+   const budget=await store.get(budgetKey)||0;
+   const until=Math.max(pause?.until||0,budget);
+   if(until>now){
+    const when=new Date(Math.ceil(until/1000)*1000+IST).toISOString();
     const resume=(when.slice(0,10)===s.day?'':when.slice(0,10)+' ')+when.slice(11,19);
-    payload.metrics.reason='Upstox rate limit (HTTP 429). Candle reads paused until at least '+resume+' IST.';
+    const cause=budget>=(pause?.until||0)?'Shared request budget.':'Upstox rate limit (HTTP 429).';
+    payload.metrics.reason=cause+' Candle reads paused until at least '+resume+' IST.';
+   }else if(/cooldown/i.test(payload.metrics.reason)){
+    payload.metrics.reason='Runner cooldown. No new candle request for this scan.';
    }
+   payload.metrics.reason+=' · '+waitSummary(payload,actor,s);
   }
   const data=JSON.stringify(payload), size=new TextEncoder().encode(data).length;
   if(size>(path==='result'?1500000:512))return json({error:'too large'},413);
+  if(path==='read'){
+   // Serialize reservations, never the network request. Re-check the lease
+   // inside the queue so an old actor cannot spend the next actor's quota.
+   const denied=await this.serial(async()=>{
+    const store=this.state.storage,lease=(await store.get('control'))?.lease,at=this.clock();
+    if(lease?.id!==l.id||lease.until<=at||session(at,{}).m>=1020)return json({error:'lease expired'},409);
+    if(candle){
+     pause=await store.get(pauseKey);
+     if(pause?.until>at){
+      const remaining=pause.until-at;
+      if(canWait&&remaining<=3000)return remaining;
+      return held(Math.ceil(remaining/1000),'cooldown');
+     }
+    }
+    const {buckets,retry}=reserveRead(await store.get(readKey)||[],at);
+    if(retry){
+     const until=(Math.floor(at/1000)+retry)*1000;
+     if((await store.get(budgetKey)||0)<until)await store.put(budgetKey,until);
+     return held(retry,'budget');
+    }
+    await store.put(readKey,buckets);
+   });
+   if(typeof denied==='number'){
+    // A scan starts eight seconds into a slot. A previous response can
+    // arrive a fraction later. Wait outside the lock and fence again.
+    await new Promise(resolve=>setTimeout(resolve,denied+20));
+    return this.bridge(body,actor,false);
+   }
+   if(denied)return denied;
+  }
   const request=new Request(this.env.BRIDGE_ORIGIN+'/_publish/upstox/'+path,{method:'POST',headers:{'Content-Type':'application/json','Content-Length':String(size)},body:data});
   // BACKEND must target the private named CoordinatorBridge service entrypoint,
   // never the publicly reachable default Worker fetch handler.
   const result=await this.env.BACKEND.fetch(request);
+  // An all-WAIT session has no live report input. Keep the gap visible,
+  // leave the PC retries intact and avoid five-minute cloud re-dispatches.
+  if(l.mode==='close'&&path==='result'&&result.status===204&&payload.status==='WAIT'&&
+     !payload.private_pdf&&payload.metrics?.reason==='No completed Intraday scan is available for a closing report.'){
+   await this.state.storage.put('close:defer:'+s.day,now+15*60000);
+  }
   if(candle&&result.status===429){
    const hint=Number(result.headers.get('Retry-After'));
    const retry=Number.isSafeInteger(hint)&&hint>0&&hint<=253402300799?hint:0;
@@ -115,7 +208,7 @@ export class Coordinator {
     const fallback=[0,240,480,960,1800][failures];
     const until=Math.max(overlap?prev.until:at+fallback*1000,at+retry*1000);
     if(until!==prev?.until)await this.state.storage.put(pauseKey,{until,failures});
-    return held(Math.max(1,Math.ceil((until-at)/1000)));
+    return held(Math.max(1,Math.ceil((until-at)/1000)),'provider');
    });
   }
   if(candle&&result.status===200&&pause){

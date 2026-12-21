@@ -23,7 +23,21 @@ class Client:
             raise ValueError("Coordinator not configured")
         self.actor,self.origin,self.key=actor,origin,key
         self.opener=urllib.request.build_opener(NoRedirect())
+        self._pause_lock=threading.Lock()
+        self._pause_until=0.0
+        self._pause_reason=""
     def send(self,op,**body):
+        route=body.get("path")
+        payload=body.get("payload")
+        candle=(op=="bridge" and route=="read" and isinstance(payload,dict)
+                and not payload.get("resource")
+                and str(payload.get("path","")).startswith("/v3/historical-candle/"))
+        if candle:
+            with self._pause_lock:
+                # Let the coordinator handle the last seconds, including
+                # HTTP rounding and transit time, before any upstream read.
+                if time.monotonic()+3<self._pause_until:
+                    raise FeedResponse(self._pause_reason)
         req=urllib.request.Request(self.origin+"/coordinate",method="POST",headers={"Authorization":"Bearer "+self.key,"Content-Type":"application/json","User-Agent":"DailyScanHybrid/1.0"},data=json.dumps({"actor":self.actor,"op":op,**body},allow_nan=False,separators=(",",":")).encode())
         try:
             with self.opener.open(req,timeout=25) as res:
@@ -41,10 +55,19 @@ class Client:
             if op == 'bridge' and exc.code in (401,429,500,502,503,504):
                 label = 'Owner feed'
                 if exc.code == 429:
-                    route = body.get('path')
-                    payload = body.get('payload')
-                    candle = (route == 'read' and isinstance(payload, dict) and
-                              str(payload.get('path', '')).startswith('/v3/historical-candle/'))
+                    headers=exc.headers or {}
+                    source=headers.get("X-Scan-Pause")
+                    seconds=headers.get("Retry-After","")
+                    # The pinned engine stops a batch on HTTP 429. Its separate
+                    # exponential timer only applies to uncoordinated responses.
+                    if (candle and source in ("provider","cooldown","budget")
+                            and re.fullmatch(r"[1-9][0-9]{0,8}",seconds)):
+                        reason=("Shared request budget" if source=="budget" else "Upstox candle pause")+" HTTP 429"
+                        with self._pause_lock:
+                            until=time.monotonic()+int(seconds)
+                            if until>self._pause_until:
+                                self._pause_until,self._pause_reason=until,reason
+                            raise FeedResponse(self._pause_reason) from None
                     label = 'Upstox rate limit' if candle else {
                         'result': 'Publication rate limit', 'state': 'State rate limit',
                         'read': 'Supplemental feed rate limit'
