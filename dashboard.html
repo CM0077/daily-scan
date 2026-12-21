@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Project Workspace</title>
+<title>Daily Scan</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2230%22%20height%3D%2230%22%20rx%3D%227%22%20fill%3D%22%23172230%22%20stroke%3D%22%23426078%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22m7%2023%206-7%205%203%207-10m-6%200h6v6%22%20fill%3D%22none%22%20stroke%3D%22%2365e6a4%22%20stroke-width%3D%222.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
 <style>
 :root {
@@ -124,6 +124,16 @@ summary{font-size:.9rem;font-weight:650}summary .badge{margin-left:6px}
 .checklist{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.3rem 1rem;padding:0;list-style:none}
 .checklist li{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--border);padding:.4rem 0}
 .checks-heading{margin-top:.5rem}
+.delivery-range-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:.6rem;margin-top:.6rem}
+.delivery-range-chart{min-width:0;border:1px solid var(--border);border-radius:8px;padding:.65rem}
+.delivery-range-header{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+.delivery-range-header h4{margin:0}
+.delivery-range-chart{--price-trend:var(--muted)}
+.delivery-range-chart[data-trend="up"]{--price-trend:var(--green)}
+.delivery-range-chart[data-trend="down"]{--price-trend:var(--red)}
+.delivery-range-chart .range-change{color:var(--price-trend);font-variant-numeric:tabular-nums;white-space:nowrap}
+.delivery-range-chart .chart polyline{stroke:var(--price-trend)}
+.delivery-range-chart .chart-point{fill:var(--price-trend)}
 .price-figure{margin:.65rem 0;max-width:680px;min-width:0}
 .price-figure figcaption{font-size:.77rem;color:var(--muted);margin:0 0 .15rem}
 .chart{width:100%;max-width:680px;height:auto;aspect-ratio:600/112;display:block}
@@ -145,6 +155,10 @@ footer{margin-top:14px;font-size:.75rem;color:var(--muted)}
 }
 @media(max-width:350px){.headerline{display:flex;flex-wrap:wrap}.marketstatus{text-align:left}.buy-front{grid-template-columns:1fr}}
 
+#watchRows tr[data-stock-lookup]{cursor:pointer}
+#watchRows tr[data-stock-lookup]:is(:hover,:focus-within)>td{background:var(--accent-fill)}
+#watchRows .watch-lookup-link{color:inherit}
+#watchRows .watch-lookup-link:not(:hover):not(:focus-visible){text-decoration:none}
 .lookup-search{max-width:560px;margin:.75rem 0}
 .lookup-search label{display:block;font-size:.8rem;font-weight:650;margin-bottom:.32rem}
 .lookup-search input{width:100%;padding:.65rem .75rem}
@@ -295,9 +309,9 @@ main{padding-top:8px;padding-bottom:14px}
 <body data-dashboard-section="dashboard">
 <header>
   <div class="headerline">
-    <a class="brand" href="#dashboard" aria-label="Project Workspace overview">
+    <a class="brand" href="#dashboard" aria-label="Daily Scan overview">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="m3 18 6-6 4 3 7-8m-6 0h6v6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <h1>Project Workspace</h1><span class="badge neutral">Upstox · Owner only</span>
+      <h1>Daily Scan</h1><span class="badge neutral">Upstox · Owner only</span>
     </a>
     <div class="modewrap"><span class="modecaption">Strategy view</span><div class="modebar" role="group" aria-label="Trading strategy"><button type="button" id="modeIntraday" aria-pressed="true">Intraday</button><button type="button" id="modeDelivery" aria-pressed="false">Delivery</button></div></div>
     <div class="marketstatus"><span id="session" class="badge neutral">Checking session</span><p id="clock"></p><form action="/logout" method="post"><button type="submit">Sign out everywhere</button></form></div>
@@ -325,7 +339,7 @@ main{padding-top:8px;padding-bottom:14px}
     <span class="hit-caption hit-note" id="deliveryHitNote" title="Looks at daily highs over the next 20 regular sessions, starting after the signal day. Exactly 5% does not count. Early hits are shown separately until the full window ends.">More than 5% above entry within 20 sessions · Not a profit rate</span>
   </aside>
   </div>
-  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a class="impact-jump" href="#news">Market news</a><a href="?data=upstox-scan&mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
+  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a class="impact-jump" href="#news">Market news</a><a href="#reports">PDF reports</a></div></div>
   <div class="grid" id="indexTiles" aria-label="Market overview"></div>
   <div id="scanDetails" role="region" aria-labelledby="scanDetailsLabel">
     <div class="scan-heading"><span id="scanDetailsLabel">Scan status and details</span><span id="scanOverview"></span></div>
@@ -419,8 +433,8 @@ const cache={get:(k)=>{try{return localStorage.getItem(k)}catch{return null}},pu
 const readMode=()=>{const v=new URLSearchParams(location.search).get('mode');return v==='delivery'||v==='intraday'?v:(cache.get('owner-upstox-mode')==='delivery'?'delivery':'intraday')};
 let mode=readMode(),livePage=0,outcomePage=0,stockLimit=20;
 const isDelivery=()=>mode==='delivery';
-const primary=['dashboard','live','watchlist'];
-const navGroups=[['Market',['stocks','market','sectors','news']],['Review',['history','performance','reports','backtesting']],['Tools',['calendar','system','settings']]];
+const primary=['dashboard','stocks','watchlist'];
+const navGroups=[['Market',['market','sectors','news']],['Review',['history','performance','reports','backtesting']],['Tools',['calendar','system','settings']]];
 function navLink(key){const a=el('a',sections[key]);a.href='#'+key;a.dataset.key=key;return a}
 for(const key of primary)$('nav').insertBefore(navLink(key),$('moreNav'));
 for(const [name,keys] of navGroups){
@@ -434,7 +448,7 @@ function showRoute(){
  $('moreNav').toggleAttribute('data-active',!primary.includes(target));
  $('moreNav').open=false;
 }
-function modeButtons(){for(const key of ['intraday','delivery'])$(key==='intraday'?'modeIntraday':'modeDelivery').setAttribute('aria-pressed',String(key===mode));document.documentElement.dataset.mode=mode;const lookupNav=document.querySelector('#nav [data-key="stocks"]');if(lookupNav)lookupNav.textContent=isDelivery()?'Stock Lookup':'Stock Analysis'}
+function modeButtons(){for(const key of ['intraday','delivery'])$(key==='intraday'?'modeIntraday':'modeDelivery').setAttribute('aria-pressed',String(key===mode));document.documentElement.dataset.mode=mode;const lookupNav=document.querySelector('#nav [data-key="stocks"]');if(lookupNav)lookupNav.textContent='Stock Lookup'}
 function switchMode(next,{persist=false,replace=false}={}){if(next!==mode){mode=next;livePage=0;outcomePage=0;stockLimit=20;for(const id of ['liveFilter','stockFilter','historyFilter','historyDate','historySide'])$(id).value='';$('stockCards').replaceChildren()}if(persist){cache.put('owner-upstox-mode',next);const url=new URL(location.href);url.searchParams.set('mode',next);history[replace?'replaceState':'pushState'](null,'',url)}modeButtons();showRoute();render()}
 $('modeIntraday').onclick=()=>switchMode('intraday',{persist:true});$('modeDelivery').onclick=()=>switchMode('delivery',{persist:true});
 window.addEventListener('hashchange',showRoute);window.addEventListener('popstate',()=>switchMode(readMode()));
@@ -487,15 +501,11 @@ function decisionBadge(status){
  badge.classList.add('decision-badge');
  return badge;
 }
-const verifiedGrowwSlugs=new Map([
-  ['ASTERDM','aster-dm-healthcare-ltd'],
-  ['GLENMARK','glenmark-pharmaceuticals-ltd'],
-  ['SUNPHARMA','sun-pharmaceutical-industries-ltd'],
-  ['SAKSOFT','saksoft-ltd'],
-  ['UNOMINDA','minda-industries-ltd'],
-  ['CROMPTON','crompton-greaves-consumer-electricals-ltd'],
-  ['IVALUE','ivalue-infosolutions-ltd'],
-]);
+// Groww Nifty 500 constituents, matched by exact NSE trading symbol.
+const verifiedGrowwSlugs=new Map(Object.entries({"360ONE":"iifl-wealth-management-ltd-1568865430949","AADHARHFC":"aadhar-housing-finance-ltd","AARTIIND":"aarti-industries-ltd","AAVAS":"aavas-financiers-ltd","ABB":"abb-india-ltd","ABBOTINDIA":"abbott-india-ltd","ABCAPITAL":"aditya-birla-capital-ltd","ABDL":"allied-blenders-and-distillers-ltd","ABREL":"century-textiles-industries-ltd","ABSLAMC":"aditya-birla-sun-life-amc-ltd","ACC":"acc-ltd","ACE":"action-construction-equipment-ltd","ACMESOLAR":"acme-solar-holdings-ltd","ACUTAAS":"ami-organics-ltd","ADANIENSOL":"adani-transmission-ltd","ADANIENT":"adani-enterprises-ltd","ADANIGREEN":"adani-green-energy-ltd","ADANIPORTS":"adani-ports-and-special-economic-zone-ltd","ADANIPOWER":"adani-power-ltd","AEGISLOG":"aegis-logistics-ltd","AEGISVOPAK":"aegis-vopak-terminals-ltd","AETHER":"aether-industries-ltd","AFCONS":"afcons-infrastructure-ltd","AFFLE":"affle-india-ltd","AIAENG":"aia-engineering-ltd","AIIL":"authum-investment-infrastructure-ltd","AJANTPHARM":"ajanta-pharma-ltd","ALKEM":"alkem-laboratories-ltd","AMBER":"amber-enterprises-india-ltd","AMBUJACEM":"ambuja-cements-ltd","ANANDRATHI":"anand-rathi-wealth-services-ltd","ANANTRAJ":"anant-raj-ltd","ANGELONE":"angel-broking-ltd","ANTHEM":"anthem-biosciences-ltd","ANURAS":"anupam-rasayan-india-ltd","APARINDS":"apar-industries-ltd","APLAPOLLO":"apl-apollo-tubes-ltd","APOLLOHOSP":"apollo-hospitals-enterprise-ltd","APOLLOTYRE":"apollo-tyres-ltd","APTUS":"aptus-value-housing-finance-india-ltd","ARE&M":"amara-raja-batteries-ltd","ASAHIINDIA":"asahi-india-glass-ltd","ASHOKLEY":"ashok-leyland-ltd","ASIANPAINT":"asian-paints-ltd","ASTERDM":"aster-dm-healthcare-ltd","ASTRAL":"astral-poly-technik-ltd","ATGL":"adani-gas-ltd","ATHERENERG":"ather-energy-ltd","ATUL":"atul-ltd","AUBANK":"au-small-finance-bank-ltd","AUROPHARMA":"aurobindo-pharma-ltd","AVANTIFEED":"avanti-feeds-ltd","AWL":"adani-wilmar-ltd","AXISBANK":"axis-bank-ltd","AZAD":"azad-engineering-ltd","BAGMANE":"bagmane-prime-office-reit","BAJAJ-AUTO":"bajaj-auto-ltd","BAJAJFINSV":"bajaj-finserv-ltd","BAJAJHFL":"bajaj-housing-finance-ltd","BAJAJHLDNG":"bajaj-holdings-investment-ltd","BAJFINANCE":"bajaj-finance-ltd","BALKRISIND":"balkrishna-industries-ltd","BALRAMCHIN":"balrampur-chini-mills-ltd","BANDHANBNK":"bandhan-bank-ltd","BANKBARODA":"bank-of-baroda","BANKINDIA":"bank-of-india","BATAINDIA":"bata-india-ltd","BBOX":"agc-networks-ltd","BDL":"bharat-dynamics-ltd","BEL":"bharat-electronics-ltd","BELRISE":"belrise-industries-ltd","BEML":"beml-ltd","BERGEPAINT":"berger-paints-india-ltd","BHARATCOAL":"bharat-coking-coal-ltd","BHARATFORG":"bharat-forge-ltd","BHARTIARTL":"bharti-airtel-ltd","BHARTIHEXA":"bharti-hexacom-ltd","BHEL":"bharat-heavy-electricals-ltd","BIOCON":"biocon-ltd","BIRET":"brookfield-india-real-estate-trust-reit","BLS":"bls-international-services-ltd","BLUESTARCO":"blue-star-ltd","BOSCHLTD":"bosch-ltd","BPCL":"bharat-petroleum-corporation-ltd","BRIGADE":"brigade-enterprises-ltd","BRITANNIA":"britannia-industries-ltd","BSE":"bse-ltd","BSOFT":"kpit-technologies-ltd","CAMS":"computer-age-management-services-ltd","CANBK":"canara-bank","CANFINHOME":"can-fin-homes-ltd","CANHLIFE":"canara-hsbc-life-insurance-company-ltd","CAPLIPOINT":"caplin-point-laboratories-ltd","CARBORUNIV":"carborundum-universal-ltd","CARTRADE":"cartrade-tech-ltd","CASTROLIND":"castrol-india-ltd","CCL":"ccl-products-india-ltd","CDSL":"central-depository-services-india-ltd","CEATLTD":"ceat-ltd","CEMPRO":"itd-cementation-india-ltd","CENTRALBK":"central-bank-of-india","CESC":"cesc-ltd","CGCL":"capri-global-capital-ltd","CGPOWER":"cg-power-industrial-solutions-ltd","CHAMBLFERT":"chambal-fertilisers-chemicals-ltd","CHENNPETRO":"chennai-petroleum-corporation-ltd","CHOICEIN":"choice-international-ltd","CHOLAFIN":"cholamandalam-investment-finance-company-ltd","CHOLAHLDNG":"ti-financial-holdings-ltd","CIEINDIA":"mahindra-cie-automotive-ltd","CIPLA":"cipla-ltd","CLEAN":"clean-science-and-technology-ltd","CLEANMAX":"clean-max-enviro-energy-solutions-pvt-ltd","CMPDI":"central-mine-planning-design-institute-ltd","COALINDIA":"coal-india-ltd","COCHINSHIP":"cochin-shipyard-ltd","COFORGE":"niit-technologies-ltd","COHANCE":"suven-pharmaceuticals-ltd","COLPAL":"colgatepalmolive-india-ltd","CONCOR":"container-corporation-of-india-ltd","CONCORDBIO":"concord-biotech-ltd","COROMANDEL":"coromandel-international-ltd","CPPLUS":"aditya-infotech-ltd","CRAFTSMAN":"craftsman-automation-ltd","CREDITACC":"creditaccess-grameen-ltd","CRISIL":"crisil-ltd","CROMPTON":"crompton-greaves-consumer-electricals-ltd","CUB":"city-union-bank-ltd","CUMMINSIND":"cummins-india-ltd","CUPID":"cupid-ltd","CYIENT":"cyient-ltd","DABUR":"dabur-india-ltd","DALBHARAT":"odisha-cement-ltd","DATAPATTNS":"data-patterns-india-ltd","DEEPAKFERT":"deepak-fertilisers-petrochemicals-corporation-ltd","DEEPAKNTR":"deepak-nitrite-ltd","DELHIVERY":"delhivery-ltd","DEVYANI":"devyani-international-ltd","DIVISLAB":"divis-laboratories-ltd","DIXON":"dixon-technologies-india-ltd","DLF":"dlf-ltd","DMART":"avenue-supermarts-ltd","DOMS":"doms-industries-ltd","DRREDDY":"dr-reddys-laboratories-ltd","ECLERX":"eclerx-services-ltd","EICHERMOT":"eicher-motors-ltd","EIDPARRY":"eid-parry-india-ltd","EIHOTEL":"eih-ltd","ELECON":"elecon-engineering-company-ltd","ELGIEQUIP":"elgi-equipments-ltd","EMAMILTD":"emami-ltd","EMBASSY":"embassy-office-parks-reit","EMCURE":"emcure-pharmaceuticals-ltd","EMMVEE":"emmvee-photovoltaic-power-ltd","ENDURANCE":"endurance-technologies-ltd","ENGINERSIN":"engineers-india-ltd","ENRIN":"siemens-energy-india-ltd","ESCORTS":"escorts-ltd","ETERNAL":"zomato-ltd","EXIDEIND":"exide-industries-ltd","FACT":"fertilisers-chemicals-travancore-ltd","FEDERALBNK":"the-federal-bank-ltd","FINCABLES":"finolex-cables-ltd","FIRSTCRY":"brainbees-solutions-ltd","FIVESTAR":"fivestar-business-finance-ltd","FLUOROCHEM":"inox-fluorochemicals-ltd","FORCEMOT":"force-motors-ltd","FORTIS":"fortis-healthcare-ltd","FRACTAL":"fractal-analytics-ltd","FSL":"firstsource-solutions-ltd","GABRIEL":"gabriel-india-ltd","GAIL":"gail-india-ltd","GALLANTT":"gallantt-metal-ltd","GESHIP":"the-great-eastern-shipping-company-ltd","GICRE":"general-insurance-corporation-of-india-ltd","GILLETTE":"gillette-india-ltd","GLAND":"gland-pharma-ltd","GLAXO":"glaxosmithkline-pharmaceuticals-ltd","GLENMARK":"glenmark-pharmaceuticals-ltd","GMDCLTD":"gujarat-mineral-development-corporation-ltd","GMRAIRPORT":"gmr-infrastructure-ltd","GODFRYPHLP":"godfrey-phillips-india-ltd","GODREJCP":"godrej-consumer-products-ltd","GODREJIND":"godrej-industries-ltd","GODREJPROP":"godrej-properties-ltd","GPIL":"godawari-power-ispat-ltd","GRANULES":"granules-india-ltd","GRAPHITE":"graphite-india-ltd","GRASIM":"grasim-industries-ltd","GRAVITA":"gravita-india-ltd","GROWW":"billionbrains-garage-ventures-ltd","GRSE":"garden-reach-shipbuilders-engineers-ltd","GVT&D":"ge-td-india-ltd","HAL":"hindustan-aeronautics-ltd","HAVELLS":"havells-india-ltd","HBLENGINE":"hbl-power-systems-ltd","HCLTECH":"hcl-technologies-ltd","HDBFS":"hdb-financial-services-ltd","HDFCAMC":"hdfc-asset-management-company-ltd","HDFCBANK":"hdfc-bank-ltd","HDFCLIFE":"hdfc-standard-life-insurance-co-ltd","HEGAM":"heg-ltd","HEGRAPHITE":"heg-graphite-ltd","HEROMOTOCO":"hero-motocorp-ltd","HEXT":"hexaware-technologies-limited","HFCL":"himachal-futuristic-communications-ltd","HINDALCO":"hindalco-industries-ltd","HINDCOPPER":"hindustan-copper-ltd","HINDPETRO":"hindustan-petroleum-corporation-ltd","HINDUNILVR":"hindustan-unilever-ltd","HINDZINC":"hindustan-zinc-ltd","HOMEFIRST":"home-first-finance-company-india-ltd","HONASA":"honasa-consumer-ltd","HONAUT":"honeywell-automation-india-ltd","HSCL":"himadri-speciality-chemical-ltd","HUDCO":"housing-urban-development-corporation-ltd","HYUNDAI":"hyundai-motor-india-ltd","ICICIAMC":"icici-prudential-asset-management-company-ltd","ICICIBANK":"icici-bank-ltd","ICICIGI":"icici-lombard-general-insurance-co-ltd","ICICILIFE":"icici-prudential-life-insurance-company-ltd","IDBI":"idbi-bank-ltd","IDEA":"vodafone-idea-ltd","IDFCFIRSTB":"idfc-bank-ltd","IEX":"indian-energy-exchange-ltd","IFCI":"ifci-ltd","IGIL":"international-gemmological-institute-india-ltd","IGL":"indraprastha-gas-ltd","IIFL":"iifl-holdings-ltd","IKS":"inventurus-knowledge-solutions-ltd","INDHOTEL":"the-indian-hotels-company-ltd","INDIACEM":"the-india-cements-ltd","INDIAMART":"indiamart-intermesh-ltd","INDIANB":"indian-bank","INDIGO":"interglobe-aviation-ltd","INDUSINDBK":"indusind-bank-ltd","INDUSTOWER":"bharti-infratel-ltd","INFY":"infosys-ltd","INOXINDIA":"inox-india-ltd","INOXWIND":"inox-wind-ltd","INTELLECT":"intellect-design-arena-ltd","IOB":"indian-overseas-bank","IOC":"indian-oil-corporation-ltd","IPCALAB":"ipca-laboratories-ltd","IRB":"irb-infrastructure-developers-ltd","IRCON":"ircon-international-ltd","IRCTC":"indian-railway-catering-tourism-corpn-ltd","IREDA":"indian-renewable-energy-development-agency-ltd-1569588972606","IRFC":"indian-railway-finance-corporation-ltd","ITC":"itc-ltd","ITCHOTELS":"itc-hotels-ltd-463","ITI":"iti-ltd","J&KBANK":"the-jammu-kashmir-bank-ltd","JAINREC":"jain-resource-recycling-ltd","JBMA":"jbm-auto-ltd","JINDALSAW":"jindal-saw-ltd","JINDALSTEL":"jindal-steel-power-ltd","JIOFIN":"jio-financial-services-ltd","JKCEMENT":"jk-cement-ltd","JKTYRE":"jk-tyre-industries-ltd","JMFINANCIL":"jm-financial-ltd","JPPOWER":"jaiprakash-power-ventures-ltd","JSL":"jindal-stainless-ltd","JSWCEMENT":"jsw-cement-ltd","JSWENERGY":"jsw-energy-ltd","JSWINFRA":"jsw-infrastructure-ltd","JSWSTEEL":"jsw-steel-ltd","JUBLFOOD":"jubilant-foodworks-ltd","JUBLINGREA":"jubilant-ingrevia-ltd","JWL":"commercial-engineers-body-builders-company-ltd","JYOTICNC":"jyoti-cnc-automation-ltd","KAJARIACER":"kajaria-ceramics-ltd","KALYANKJIL":"kalyan-jewellers-india-ltd","KARURVYSYA":"karur-vysya-bank-ltd","KAYNES":"kaynes-technology-india-ltd","KEC":"kec-international-ltd","KEI":"kei-industries-ltd","KFINTECH":"kfin-technologies-ltd","KIMS":"krishna-institute-of-medical-sciences-ltd","KIRLOSBROS":"kirloskar-brothers-ltd","KIRLOSENG":"kirloskar-oil-engines-ltd","KOTAKBANK":"kotak-mahindra-bank-ltd","KPIL":"kalpataru-power-transmission-ltd","KPITTECH":"kpit-engineering-ltd","KPRMILL":"kpr-mill-ltd","KSB":"ksb-ltd","LALPATHLAB":"dr-lal-pathlabs-ltd","LAURUSLABS":"laurus-labs-ltd","LEMONTREE":"lemon-tree-hotels-ltd","LENSKART":"lenskart-solutions-ltd","LGEINDIA":"lg-electronics-india-ltd","LICHSGFIN":"lic-housing-finance-ltd","LICI":"life-insurance-corporation-of-india","LINDEINDIA":"linde-india-ltd","LLOYDSME":"lloyds-metals-energy-ltd","LODHA":"lodha-developers-ltd","LT":"larsen-toubro-ltd","LTF":"lt-finance-holdings-ltd","LTFOODS":"lt-foods-ltd","LTM":"larsen-toubro-infotech-ltd","LTTS":"lt-technology-services-ltd","LUPIN":"lupin-ltd","M&M":"mahindra-mahindra-ltd","M&MFIN":"mahindra-mahindra-financial-services-ltd","MAHABANK":"bank-of-maharashtra","MANAPPURAM":"manappuram-finance-ltd","MANKIND":"mankind-pharma-ltd","MARICO":"marico-ltd","MARUTI":"maruti-suzuki-india-ltd","MAXHEALTH":"max-healthcare-institute-ltd","MAZDOCK":"mazagon-dock-shipbuilders-ltd","MCX":"multi-commodity-exchange-of-india-ltd","MEDANTA":"global-health-ltd","MEESHO":"meesho-ltd","MFSL":"max-financial-services-ltd","MGL":"mahanagar-gas-ltd","MINDACORP":"minda-corporation-ltd","MMTC":"mmtc-ltd","MOTHERSON":"motherson-sumi-systems-ltd","MOTILALOFS":"motilal-oswal-financial-services-ltd","MPHASIS":"mphasis-ltd","MRF":"mrf-ltd","MRPL":"mangalore-refinery-petrochemicals-ltd","MSUMI":"motherson-sumi-wiring-india-ltd","MTARTECH":"mtar-technologies-ltd","MUTHOOTFIN":"muthoot-finance-ltd","NAM-INDIA":"reliance-nippon-life-asset-management-ltd","NATCOPHARM":"natco-pharma-ltd","NATIONALUM":"national-aluminium-company-ltd","NAUKRI":"info-edge-india-ltd","NAVA":"nava-bharat-ventures-ltd","NAVINFLUOR":"navin-fluorine-international-ltd","NBCC":"nbcc-india-ltd","NCC":"ncc-ltd","NESTLEIND":"nestle-india-ltd","NETWEB":"netweb-technologies-india-ltd","NEULANDLAB":"neuland-laboratories-ltd","NH":"narayana-hrudayalaya-ltd","NHPC":"nhpc-ltd","NIACL":"the-new-india-assurance-co-ltd","NLCINDIA":"nlc-india-ltd","NMDC":"nmdc-ltd","NSLNISP":"nmdc-steel-ltd","NTPC":"ntpc-ltd","NTPCGREEN":"ntpc-green-energy-ltd","NUVAMA":"nuvama-wealth-management-ltd","NUVOCO":"nuvoco-vistas-corporation-ltd","NYKAA":"fsn-ecommerce-ventures-ltd","OBEROIRLTY":"oberoi-realty-ltd","OFSS":"oracle-financial-services-software-ltd","OIL":"oil-india-ltd","OLAELEC":"ola-electric-mobility-ltd","OLECTRA":"olectra-greentech-ltd","ONESOURCE":"onesource-specialty-pharma-ltd","ONGC":"oil-natural-gas-corporation-ltd","PAGEIND":"page-industries-ltd","PARADEEP":"paradeep-phosphates-ltd","PATANJALI":"ruchi-soya-industries-ltd","PAYTM":"one-communications-ltd","PCBL":"phillips-carbon-black-ltd","PERSISTENT":"persistent-systems-ltd","PETRONET":"petronet-lng-ltd","PFC":"power-finance-corporation-ltd","PFOCUS":"prime-focus-ltd","PGEL":"pg-electroplast-ltd","PHOENIXLTD":"phoenix-mills-ltd","PIDILITIND":"pidilite-industries-ltd","PIIND":"pi-industries-ltd","PINELABS":"pine-labs-ltd","PIRAMALFIN":"dewan-housing-finance-corporation-ltd","PNB":"punjab-national-bank","PNBHOUSING":"pnb-housing-finance-ltd","POLICYBZR":"pb-fintech-ltd","POLYCAB":"polycab-india-ltd","POLYMED":"poly-medicure-ltd","POONAWALLA":"magma-fincorp-ltd","POWERGRID":"power-grid-corporation-of-india-ltd","POWERINDIA":"abb-power-products-systems-india-ltd","PPLPHARMA":"piramal-pharma-ltd","PREMIERENE":"premier-energies-ltd","PRESTIGE":"prestige-estate-projects-ltd","PRIVISCL":"fairchem-speciality-ltd","PTCIL":"ptc-industries-ltd","PVRINOX":"pvr-ltd","PWL":"physicswallah-ltd","RADICO":"radico-khaitan-ltd","RAILTEL":"railtel-corporation-of-india-ltd","RAINBOW":"rainbow-childrens-medicare-ltd","RAMCOCEM":"the-ramco-cements-ltd","RBLBANK":"rbl-bank-ltd","RECLTD":"rec-ltd","REDINGTON":"redington-india-ltd","RELIANCE":"reliance-industries-ltd","RHIM":"orient-refractories-ltd","RITES":"rites-ltd","RKFORGE":"ramkrishna-forgings-ltd","RPOWER":"reliance-power-ltd","RRKABEL":"rr-kabel-ltd","RUBICON":"rubicon-research-ltd","RVNL":"rail-vikas-nigam-ltd","SAGILITY":"sagility-india-ltd","SAIL":"steel-authority-of-india-ltd","SAILIFE":"sai-life-sciences-ltd","SAMMAANCAP":"indiabulls-housing-finance-ltd","SANSERA":"sansera-engineering-ltd","SARDAEN":"sarda-energy-minerals-ltd","SBICARD":"sbi-cards-payment-services-ltd","SBILIFE":"sbi-life-insurance-company-ltd","SBIN":"state-bank-of-india","SCHAEFFLER":"schaeffler-india-ltd","SCHNEIDER":"schneider-electric-infrastructure-ltd","SCI":"shipping-corporation-of-india-ltd","SHREECEM":"shree-cement-ltd","SHRIPISTON":"shriram-pistons-rings-ltd","SHRIRAMFIN":"shriram-transport-finance-company-ltd","SHYAMMETL":"shyam-metalics-energy-ltd","SIEMENS":"siemens-ltd","SIGNATURE":"signatureglobal-india-ltd","SJVN":"sjvn-ltd","SOBHA":"sobha-ltd","SOLARINDS":"solar-industries-india-ltd","SONACOMS":"sona-blw-precision-forgings-ltd","SRF":"srf-ltd","STARHEALTH":"star-health-and-allied-insurance-company-ltd","STLTECH":"sterlite-technologies-ltd","SUMICHEM":"sumitomo-chemical-india-ltd","SUNDARMFIN":"sundaram-finance-ltd","SUNPHARMA":"sun-pharmaceutical-industries-ltd","SUNTV":"sun-tv-network-ltd","SUPREMEIND":"supreme-industries-ltd","SUZLON":"suzlon-energy-ltd","SWANCORP":"swan-energy-ltd","SWIGGY":"swiggy-ltd","SYNGENE":"syngene-international-ltd","SYRMA":"syrma-sgs-technology-ltd","TARIL":"transformers-rectifiers-india-ltd","TATACAP":"tata-capital-ltd","TATACHEM":"tata-chemicals-ltd","TATACOMM":"tata-communications-ltd","TATACONSUM":"tata-global-beverages-ltd","TATAELXSI":"tata-elxsi-ltd","TATAINVEST":"tata-investment-corporation-ltd","TATAPOWER":"tata-power-company-ltd","TATASTEEL":"tata-steel-ltd","TATATECH":"tata-technologies-ltd","TBOTEK":"tbo-tek-ltd","TCS":"tata-consultancy-services-ltd","TDPOWERSYS":"td-power-systems-ltd","TECHM":"tech-mahindra-ltd","TECHNOE":"techno-electric-engineering-company-ltd","TEGA":"tega-industries-ltd","TEJASNET":"tejas-networks-ltd","TENNIND":"tenneco-clean-air-india-ltd","THANGAMAYL":"thangamayil-jewellery-ltd","THERMAX":"thermax-ltd","TIINDIA":"tube-investments-of-india-ltd","TIMKEN":"timken-india-ltd","TITAGARH":"titagarh-wagons-ltd","TITAN":"titan-company-ltd","TMCV":"tata-motors-ltd-22","TMPV":"tata-motors-ltd","TORNTPHARM":"torrent-pharmaceuticals-ltd","TORNTPOWER":"torrent-power-ltd","TRENT":"trent-ltd","TRIDENT":"trident-ltd","TRITURBINE":"triveni-turbine-ltd","TVSMOTOR":"tvs-motor-company-ltd","UBL":"united-breweries-ltd","UCOBANK":"uco-bank","ULTRACEMCO":"ultratech-cement-ltd","UNIONBANK":"union-bank-of-india","UNITDSPR":"united-spirits-ltd","UNOMINDA":"minda-industries-ltd","UPL":"upl-ltd","URBANCO":"urban-company-ltd","USHAMART":"usha-martin-ltd","UTIAMC":"uti-asset-management-company-ltd","VAML":"vedanta-aluminium-metal-ltd","VBL":"varun-beverages-ltd","VEDL":"vedanta-ltd","VEDPOWER":"talwandi-sabo-power-ltd","VIJAYA":"vijaya-diagnostic-centre-ltd","VISL":"vedanta-iron-and-steel-ltd","VMM":"vishal-mega-mart-ltd","VOGL":"malco-energy-ltd","VOLTAS":"voltas-ltd","VTL":"vardhman-textiles-ltd","WAAREEENER":"waaree-energies-ltd","WELCORP":"welspun-corp-ltd","WELSPUNLIV":"welspun-india-ltd","WHIRLPOOL":"whirlpool-of-india-ltd","WIPRO":"wipro-ltd","WOCKPHARMA":"wockhardt-ltd","YESBANK":"yes-bank-ltd","ZEEL":"zee-entertainment-enterprises-ltd","ZENSARTECH":"zensar-technologies-ltd","ZENTEC":"zen-technologies-ltd","ZFCVINDIA":"wabco-india-ltd","ZYDUSLIFE":"cadila-healthcare-ltd","ZYDUSWELL":"zydus-wellness-ltd"}));
+for(const [symbol,slug] of [['SAKSOFT','saksoft-ltd'],['IVALUE','ivalue-infosolutions-ltd'],['TTML','tata-teleservices-maharashtra-ltd']]){
+ if(!verifiedGrowwSlugs.has(symbol))verifiedGrowwSlugs.set(symbol,slug);
+}
 const ownerGrowwSlugs=new Map([
   ['CHOICEIN','choice-international-ltd'],
 ]);
@@ -504,7 +514,7 @@ function growwDestination(symbol,supplied){
  const slug=verifiedGrowwSlugs.get(ticker) || (ownerView() && ownerGrowwSlugs.get(ticker));
  if(slug)return {url:'https://groww.in/stocks/'+slug,direct:true};
  if(typeof supplied==='string'&&/^https:\/\/groww\.in\/stocks\/[a-z0-9-]+\/?$/.test(supplied))return {url:supplied,direct:true};
- return {url:'https://groww.in/search?q='+encodeURIComponent(ticker),direct:false};
+ return {url:null,direct:false};
 }
 function buyNameExpires(scan,strategy,now=Date.now()){
  if(!scan.live||scan.decision!=='BUY')return 0;
@@ -529,7 +539,8 @@ function clearExpiredBuyMarks(now=Date.now()){
 }
 function growwLink(row,compact=false,until=0){
  const link=growwDestination(row.symbol,row.groww_url);
- const action=link.direct?'Open '+row.symbol+' on Groww':'Search Groww for '+row.symbol;
+ if(!link.direct)return el('span',compact?row.symbol:'No verified Groww stock page','muted');
+ const action='Open '+row.symbol+' on Groww';
  const a=markCurrentBuy(safeLink(compact?row.symbol:action,link.url),until);
  if(compact){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -542,7 +553,7 @@ function growwLink(row,compact=false,until=0){
  a.setAttribute('aria-label',action+' (opens in a new tab)');
  return a;
 }
-const signalTable=(rows,fil,buyUntil=0)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.side==='BUY'?growwLink(r,true,buyUntil):r.symbol,b(r.setup==='EARLY_5M'?'EARLY BUY':r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
+const signalTable=(rows,fil,buyUntil=0)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),growwLink(r,true,r.side==='BUY'?buyUntil:0),b(r.setup==='EARLY_5M'?'EARLY BUY':r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
 const signalRow=(s,time,session)=>({time_ist:time,session:s.session??session,symbol:s.sym||s.symbol,groww_url:s.groww_url,side:s.side,entry:s.enter??s.entry,stop:s.stop,target1:s.t1??s.target1,target2:s.t2??s.target2,score:s.score,setup:s.setup});
 function quoteTiles(d,keys){return keys.map(([k,name])=>{const q=obj(obj(d.indices)[k]);return tile(name,num(q.price,2),q.time?pct(q.session_change)+' · '+timestr(q.time)+(q.delayed?' · Delayed':''):'No timestamped quote',Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'')})}
 const PDF_JS_ROOT='https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
@@ -674,7 +685,7 @@ const seen=new Set((()=>{try{return list(JSON.parse(cache.get('owner-upstox-aler
 const canNotify=()=>('Notification' in window)&&window.isSecureContext;
 function notice(){const supported=canNotify();$('notify').disabled=!supported||Notification.permission==='denied';const active=supported&&Notification.permission==='granted'&&cache.get('owner-upstox-browser-alerts')==='on';$('notify').textContent=(active?'Turn off':'Enable')+' browser alerts';plain('notificationState',!supported?'This browser or page does not support secure desktop notifications. Scanner events are still visible in the dashboard.':Notification.permission==='denied'?'Browser permission is blocked. Update the site permission in your browser to enable alerts.':active?'Browser alerts are enabled on this device.':'Browser alerts are off on this device.')}
 $('notify').onclick=async()=>{if(!canNotify())return;if(Notification.permission==='granted'&&cache.get('owner-upstox-browser-alerts')==='on')cache.put('owner-upstox-browser-alerts','off');else if(await Notification.requestPermission()==='granted')cache.put('owner-upstox-browser-alerts','on');notice()};notice();
-function notifyEvents(es){if(!canNotify()||Notification.permission!=='granted'||cache.get('owner-upstox-browser-alerts')!=='on')return;for(const e of es.slice().reverse()){if(!eventTitles[e.key]||(seen.has(e.strategy+':'+e.id)||(e.strategy==='intraday'&&seen.has(e.id)))||!validAge(age(e.at),10))continue;seen.add(e.strategy+':'+e.id);try{new Notification('Project Workspace',{body:e.message||e.symbol||'Project Workspace',tag:e.strategy+':'+e.id})}catch{}}cache.put('owner-upstox-alert-seen',JSON.stringify([...seen].slice(-500)))}
+function notifyEvents(es){if(!canNotify()||Notification.permission!=='granted'||cache.get('owner-upstox-browser-alerts')!=='on')return;for(const e of es.slice().reverse()){if(!eventTitles[e.key]||(seen.has(e.strategy+':'+e.id)||(e.strategy==='intraday'&&seen.has(e.id)))||!validAge(age(e.at),10))continue;seen.add(e.strategy+':'+e.id);try{new Notification('Daily Scan',{body:e.message||e.symbol||'Daily Scan',tag:e.strategy+':'+e.id})}catch{}}cache.put('owner-upstox-alert-seen',JSON.stringify([...seen].slice(-500)))}
 const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h=obj(x.system??x.system_health),local=session(),candles=age(snap.candle_end),snapshotAge=age(snap.time_ist??x.now), status=norm(snap.status);
  if(strategy==="delivery"){
   const expected=expectedDailySession(local),evaluated=sessionOf(snap),lastBar=String(snap.candle_end??snap.last_completed_session??'').slice(0,10);
@@ -758,12 +769,10 @@ function drawFrontBuys(){
    t.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((cell,i)=>{cell.dataset.label=headers[i]}));
    region.append(t);card.append(region);
   }
-  const canViewHistory=v.kind!=='current';
-  const more=el('a',canViewHistory?(moreRows?'View all in history →':'Signal history →'):'All BUYs →','buy-front-more');
-  more.href='?data=upstox-scan&mode='+strategy+(canViewHistory?'#history':'#live');
-  more.setAttribute('aria-label',(canViewHistory?'Open ':'See all ')+title+(canViewHistory?' history':' signals'));
+  const more=el('a','Signal History →','buy-front-more');
+  more.href='?data=upstox-scan&mode='+strategy+'#history';
+  more.setAttribute('aria-label',strategy==='delivery'?'Delivery Signal History':'Intraday Signal History');
   const actions=el('div',null,'buy-front-actions');actions.append(more);
-  if(strategy==='delivery'){const lookup=el('a','Stock lookup →','buy-front-more');lookup.href='?data=upstox-scan&mode=delivery#stocks';actions.append(lookup)}
   card.append(actions);
   return card;
  });
@@ -776,10 +785,42 @@ function showAll(c){
  set('liveRows',[signalTable(items.slice(livePage*size,(livePage+1)*size),c.live?'No ranked BUY signals match this filter.':'No current BUY signals. Earlier signals are in Signal History.',buyNameExpires(c,mode))]);
 }
 function compactQuotes(d,keys,day,actualDay=day){return keys.map(([k,n])=>{
- const q=obj(obj(d.indices)[k]);
- if(dateKey(q.time)!==day||!isNum(q.price))return tile(n,'—','Waiting for today’s quote');
- return tile(n,num(q.price,2),pct(q.session_change)+(day!==actualDay?' · Previous day':q.delayed?' · Delayed':''),Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'');
+ const q=obj(obj(d.indices)[k]), isVix=k==='vix';
+ const available=dateKey(q.time)===day&&isNum(q.price);
+ const delta=available&&isNum(q.session_change)?Number(q.session_change):null;
+ const tone=delta===null||delta===0?'neutral':(isVix?delta<0:delta>0)?'good':'bad';
+ const note=isVix?(delta===null?'':delta===0?' · Steady':delta<0?' · Calmer market':' · More volatility'):'';
+ const context=available?(day!==actualDay?' · Previous day':q.delayed?' · Delayed':''):'';
+ const box=tile(n,available?num(q.price,2):'—','',tone==='neutral'?'':tone);
+ const line=box.lastElementChild;
+ line.style.gridColumn='1/-1';
+ line.append(b(delta===null?'WAIT':delta===0?'NEUTRAL':tone.toUpperCase(),delta===null?'wait':tone),
+   document.createTextNode(available?' '+(delta===null?'Change unavailable':pct(delta))+note+context:' Waiting for today’s quote'));
+ box.title=isVix?'India VIX measures expected Nifty volatility over the next 30 calendar days, not market direction.':
+   'Market context only: positive change is Good; negative change is Bad. Not a BUY or SELL signal.';
+ if(isVix){const meaning=el('small','Expected 30-day volatility, not market direction.');box.append(meaning);}
+ return box;
 })}
+function deliveryWatchTicker(raw){
+ const symbol=String(raw??'').trim().toUpperCase();
+ return /^[A-Z0-9][A-Z0-9&._-]{0,29}$/.test(symbol)?symbol:'';
+}
+function deliveryWatchLookupUrl(raw){
+ const ticker=deliveryWatchTicker(raw);if(!ticker)return null;
+ const url=new URL(location.href);
+ url.searchParams.set('mode','delivery');url.searchParams.set('ticker',ticker);url.hash='stocks';
+ return url.pathname+url.search+url.hash;
+}
+function deliveryWatchLookupLink(symbol,price,href){
+ const a=el('a',price,'watch-lookup-link');a.href=href;a.title='Open Stock Lookup for '+symbol;
+ a.setAttribute('aria-label','Open Stock Lookup for '+symbol+' (last completed price '+price+')');
+ return a;
+}
+function deliveryWatchRowClick(e,row,selection){
+ return !e.defaultPrevented && e.button===0 && !e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey
+  && !e.target.closest('a,button,input,select,textarea,summary')
+  && !(selection&&!selection.isCollapsed&&row.contains(selection.anchorNode));
+}
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
  const completeStats=shown&&(!isDelivery()||ov.ready||ov.archivedReady);
@@ -795,7 +836,18 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  set('liveState',[decisionBadge(c.decision),el('span',c.reason+(m.reason&&!c.ready?' '+m.reason:''),'decision-note')]);
  showAll(c);
  const watch=c.ready?list(s.watches):[];
- set('watchRows',[table(['Stock','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume'],watch.map(w=>[w.symbol??w.sym,money(w.price??w.current_price),money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—']),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.')]);
+ const scores=isDelivery()?new Map(list(s.lookup).map(x=>[x.symbol,x.score])):null;
+ const watchTable=table(['Stock','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume',...(scores?['Score']:[])],watch.map(w=>{
+  const symbol=w.symbol??w.sym, price=money(w.price??w.current_price), href=isDelivery()?deliveryWatchLookupUrl(symbol):null;
+  const ticker=growwLink({...w,symbol},true);
+  return [ticker,href?deliveryWatchLookupLink(symbol,price,href):price,money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—',...(scores?[num(scores.get(symbol))]:[])];
+ }),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.');
+ if(isDelivery())for(const row of watchTable.querySelectorAll('tbody tr')){
+  const link=row.querySelector('.watch-lookup-link');if(!link)continue;
+  row.dataset.stockLookup='true';
+  row.addEventListener('click',e=>{if(deliveryWatchRowClick(e,row,window.getSelection()))link.click()});
+ }
+ set('watchRows',[watchTable]);
  const br=obj(s.breadth),up=br.up??br.advances,down=br.down??br.declines,flat=br.flat??br.unchanged;plain('breadth',isNum(up)?'Shortlist breadth vs previous close: '+num(up)+' advances · '+num(down)+' declines · '+num(flat)+' unchanged of '+num(br.universe??br.sample)+' evaluated.':'Shortlist breadth is unavailable.');
  const groups=[['gainers','Top gainers'],['losers','Top losers'],['active','Most active by traded value']];
  set('movers',groups.map(([k,l])=>{const box=el('div',null,'tile');const vals=list(m[k]);box.append(el('h3',l),table(['Stock',k==='active'?'Traded value':'Change'],vals.map(x=>[x.symbol,k==='active'&&isNum(x.turnover)?'₹'+num(x.turnover/10000000,2)+' cr':pct(x.change)]),'No completed values.'));return box}));
@@ -821,6 +873,7 @@ function closingChart(snapshot,symbol,strategy){
  const format=new Intl.DateTimeFormat('en-GB',daily?{day:'numeric',month:'short',timeZone:'UTC'}:{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Kolkata'});
  const axis=t=>format.format(new Date(t));
  const figure=el('figure',null,'price-figure');
+ figure.dataset.changePct=String(100*(lastPrice/valid[0][1]-1));
  figure.append(el('figcaption',(daily?'Completed daily closes':'Completed 5-minute closes')+' · Last '+money(lastPrice)+' · Range '+money(lo)+'–'+money(hi)));
  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
  svg.setAttribute('viewBox','0 0 600 112');svg.setAttribute('class','chart');svg.setAttribute('role','img');
@@ -845,6 +898,50 @@ function closingChart(snapshot,symbol,strategy){
  const headings=el('div',null,'chart-axis');headings.append(el('span',axis(first)+(daily?'':' IST')),el('span',axis(last)+(daily?'':' IST')));
  figure.append(svg,headings);
  return figure;
+}
+function deliveryRangeCharts(snapshot,symbol,intraday){
+ const node=el('div',null,'delivery-range-charts');
+ node.setAttribute('aria-label','Upstox price charts');
+ const daily=obj(snapshot.price_history),year=obj(snapshot.chart_1y),day=obj(intraday.chart_1d);
+ const points=(series,key)=>{const times=list(series[key]),prices=list(obj(series.close)[symbol]);return times.length&&times.length===prices.length?times.map((time,i)=>({time,price:prices[i]})):[]};
+ const end=dateKey(snapshot.session??snapshot.candle_end);
+ const anchor=new Date(end+'T00:00:00Z');
+ const monthStart=Number.isFinite(anchor.getTime())?new Date(Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()-1,1)):null;
+ if(monthStart)monthStart.setUTCDate(Math.min(anchor.getUTCDate(),new Date(Date.UTC(monthStart.getUTCFullYear(),monthStart.getUTCMonth()+1,0)).getUTCDate()));
+ const monthFrom=monthStart?monthStart.toISOString().slice(0,10):null;
+ const cutoff=monthFrom;
+ const dailyPoints=points(daily,'sessions');
+ const recentDays=cutoff?dailyPoints.filter(x=>x.time>=cutoff&&x.time<=end):[];
+ const sessionLabel=dateKey(day.session??intraday.candle_end??intraday.session);
+ const compactDay=points(day,'times');
+ const oneDay=(compactDay.length?compactDay:list(obj(intraday.charts)[symbol])).filter(x=>dateKey(x.time)===sessionLabel);
+ const monthComplete=cutoff!==null&&dailyPoints.some(x=>x.time<=cutoff)&&recentDays.some(x=>x.time===end&&isNum(x.price));
+ const usableYear=points(year,'sessions').filter(x=>x.time<=end);
+ const yearAvailable=usableYear.filter(x=>isNum(x.price)&&Number(x.price)>0);
+ const yearOld=yearAvailable.length?Date.parse(yearAvailable[0].time+'T00:00:00Z'):NaN;
+ const yearCoverage=Number.isFinite(yearOld)&&Number.isFinite(anchor.getTime())&&(anchor-yearOld)>=350*86400000;
+ for(const range of [
+  {title:'1 Day',bars:oneDay,mode:'intraday',basis:compactDay.length?'candle_end':intraday.chart_time_basis,detail:sessionLabel?'Latest scanned session · '+sessionLabel+' · 5-minute closes':'5-minute closes',missing:'No verified 5-minute prices were retained for this stock.'},
+  {title:'1 Month',bars:recentDays,mode:'delivery',detail:monthComplete?'Completed daily closes':'Available daily closes · history may be partial',missing:'No verified recent daily prices are available for this stock.'},
+  {title:'1 Year',bars:usableYear,mode:'delivery',detail:yearCoverage?'Weekly closing prices':'Available weekly closes · less than one year of history',missing:'One-year chart data has not been published for this stock.'}
+ ]){
+  const panel=el('section',null,'delivery-range-chart'),heading=el('h4',range.title),header=el('div',null,'delivery-range-header');
+  header.append(heading);
+  const snap={charts:{[symbol]:range.bars},chart_time_basis:range.basis};
+  const chart=closingChart(snap,symbol,range.mode);
+  if(chart){
+   const caption=chart.querySelector('figcaption');if(caption)caption.textContent=caption.textContent.replace(/^.*?(?= · Last)/,range.detail);
+   const actual=Number(chart.dataset.changePct),visible=Number(actual.toFixed(2));
+   if(Number.isFinite(visible)){
+    panel.dataset.trend=visible>0?'up':visible<0?'down':'flat';
+    const pctLabel=(visible>0?'+':visible<0?'−':'')+Math.abs(visible).toFixed(2)+'%';
+    const value=el('strong',pctLabel,'range-change');value.title='Price change from the first to the last plotted close, not trade profit';
+    header.append(value);
+   }
+  }
+  panel.append(header,chart??empty(range.missing));node.append(panel);
+ }
+ return node;
 }
 function articleNode(a,symbol){const n=el('p',null,'rowline');if(symbol)n.append(el('strong',symbol+' · '));n.append(safeLink(a.title||'Headline',a.link),el('small',' · '+(a.publisher||'Source not supplied')+(a.published?' · '+a.published:'')));return n}
 let lookupChoice='';
@@ -922,7 +1019,7 @@ function drawDeliveryLookup(d,c){
  const header=el('div',null,'buy-front-head');
  header.append(markCurrentBuy(el('h3',row.name||row.symbol),available&&decision==='BUY'?buyNameExpires(c,'delivery'):0),decisionBadge(decision));
  card.append(header,el('p',row.symbol+' · NSE'+(!row.directoryOnly&&c.evaluated?' · Session '+c.evaluated:''),'muted'));
- if(row.directoryOnly){card.append(el('p',row.reason,'muted'));set('deliveryLookupResult',[card]);return}
+ if(row.directoryOnly){card.append(growwLink(row),el('p',row.reason,'muted'));set('deliveryLookupResult',[card]);return}
  const summary=!available?'Latest session is not verified. Any score below is historical, not a current BUY.':row.reason;
  card.append(el('p',summary,'muted'));
  const score=el('p',null,'lookup-score');
@@ -952,7 +1049,7 @@ function drawDeliveryLookup(d,c){
   card.append(details);
  }
  if(ownerView())ownerDailyCard(card,row.research);
- const plotted=closingChart(c.snap,row.symbol,"delivery");if(plotted)card.append(plotted);
+ card.append(deliveryRangeCharts(c.snap,row.symbol,obj(model.snapshot)));
  card.append(growwLink(row));
  set('deliveryLookupResult',[card]);
 }
@@ -992,13 +1089,13 @@ function drawHistory(d){const filter=$('historyFilter').value.trim().toUpperCase
   const outcomes=list(d.outcomes).filter(o=>(o.symbol??o.sym??'').toUpperCase().includes(filter)&&(!day||o.session===day)), count=Math.max(1,Math.ceil(outcomes.length/30));
   outcomePage=Math.min(outcomePage,count-1);$('outcomePager').hidden=count<=1;$('outcomePrev').disabled=outcomePage===0;$('outcomeNext').disabled=outcomePage>=count-1;
   plain('outcomePage','Page '+(outcomePage+1)+' of '+count);
-  set('outcomeRows',[table(['Stock','Signal session','Entry','Last tracked','Last close','Move','Sessions','Target 1 hit','Target 2 hit','Stop hit','Lifecycle'],outcomes.slice(outcomePage*30,(outcomePage+1)*30).map(o=>[o.symbol??o.sym,o.session,money(o.entry),o.last_session,money(o.last_price),pct(o.change_pct),num(o.sessions_elapsed),o.target1_date,o.target2_date,o.stop_date,o.result??o.status]),'No matching Delivery lifecycle rows.')]);
+  set('outcomeRows',[table(['Stock','Signal session','Entry','Last tracked','Last close','Move','Sessions','Target 1 hit','Target 2 hit','Stop hit','Lifecycle'],outcomes.slice(outcomePage*30,(outcomePage+1)*30).map(o=>[growwLink({...o,symbol:o.symbol??o.sym},true),o.session,money(o.entry),o.last_session,money(o.last_price),pct(o.change_pct),num(o.sessions_elapsed),o.target1_date,o.target2_date,o.stop_date,o.result??o.status]),'No matching Delivery lifecycle rows.')]);
   return;
  }
  $('outcomePager').hidden=true;
  const p=x=>isNum(x?.price)?money(x.price)+(x.asof?' (earlier candle)':''):isNum(x?.px)?money(x.px)+(x.asof?' (earlier candle)':''):'—';
  const extraHighs=ownerView()?['High by noon','High after signal']:[];
- set('outcomeRows',[table(['Stock','Entry',...extraHighs,'12:00','15:15','15:30','Recorded outcome'],list(d.outcomes).map(o=>[o.symbol??o.sym,money(o.entry),...(extraHighs.length?[money(o.noon_peak),money(o.peak)]:[]),p(o.p12??o.p1200),p(o.p315),p(o.p330),o.result??o.outcome??o.status]),'No post-close outcome rows published.')]);
+ set('outcomeRows',[table(['Stock','Entry',...extraHighs,'12:00','15:15','15:30','Recorded outcome'],list(d.outcomes).map(o=>[growwLink({...o,symbol:o.symbol??o.sym},true),money(o.entry),...(extraHighs.length?[money(o.noon_peak),money(o.peak)]:[]),p(o.p12??o.p1200),p(o.p315),p(o.p330),o.result??o.outcome??o.status]),'No post-close outcome rows published.')]);
 }
 function drawPerformance(d){const rows=Object.entries(obj(d.performance));set('performanceRows',[table(['Period','Report days','Signals','Target hits / measured','Target-hit rate','Average close move','False breakouts','Unresolved','Best recorded setups','Outcomes'],rows.map(([k,stat])=>{const s=obj(stat),f=obj(s.false_breakouts),setups=list(s.setups).map(x=>typeof x==='string'?x:(x.label??x.name??x.setup??'Setup')+(isNum(x.target_hit_rate)?' ('+num(x.target_hit_rate,1)+'%)':'')).slice(0,3).join(', ');return [k,num(s.report_days),num(s.signals),num(s.target_hits)+' / '+num(s.measured),isNum(s.target_hit_rate)?num(s.target_hit_rate,1)+'%':'—',pct(s.average_close_change),num(f.count??f.hits??s.false_breakouts)+' / '+num(f.samples??s.false_breakout_samples),num(s.unresolved??s.missing),setups||'—',Object.entries(obj(s.outcomes)).map(([name,count])=>name+': '+num(count)).join(' · ')||'—']}),'No measured performance report is available.')]);
  const rep=obj(d.backtest);set('replaySummary',Object.keys(rep).length?[el('p','Replay '+(rep.date||rep.day||rep.session||'')+' · '+(rep.status||'Published')),el('p','Signals: '+num(rep.total_signals??rep.signal_count??(Array.isArray(rep.signals)?rep.signals.length:rep.signals))+' · Measured outcomes: '+num(rep.measured??rep.summary?.measured)),el('p',list(rep.warnings).join(' ')||rep.note||rep.warning||'')]:[empty('No machine-readable replay summary has been published.')]);}
@@ -1208,7 +1305,7 @@ function ownerReadiness(v){
    recorded:count.missing<63||i||d,opening:slots['560']||'Unverified'};
   // Leave today's jobs time for their scheduled report retries. Never skip a
   // missing past weekday, even if the scanner recorded no event for it.
-  if(day===v.day&&(v.m<950||!i||!d)){pending=row;continue}
+  if(day===v.day&&(v.m<950||(v.m<23*60&&(!i||!d)))){pending=row;continue}
   rows.push(row);
  }
  let streak=0;
@@ -1284,23 +1381,6 @@ function ownerMetrics(values){
   ['Futures basis',pos(spot)&&pos(future)?pct(100*(future/spot-1)):'—'],
   ['Put / call OI',put>=0&&pos(call)?num(put/call,2):'—']];
 }
-function ownerInputs(){
- if($('ownerInputs'))return;
- const block=el('details');block.id='ownerInputs';
- block.append(el('summary','Optional inputs · fundamentals, market depth and derivatives'),
-  empty('These fields use your figures for one company and timestamp. Use the same reporting period, price units, expiry and depth levels. Values stay in this tab and never change a signal.'));
- const form=el('form'),grid=el('div',null,'grid'),out=el('div',null,'grid');
- const fields=['Share price','Trailing EPS','Book value / share','Net income','Revenue','Bid quantity','Ask quantity','Spot price','Futures price','Put open interest','Call open interest'].map((name,i)=>{
-  const label=el('label',name),input=el('input');input.type='number';input.step='any';input.autocomplete='off';input.style.width='100%';
-  if(![1,2,3].includes(i))input.min='0';
-  label.append(input);grid.append(label);return input;
- });
- function update(){out.replaceChildren(...ownerMetrics(fields.map(f=>f.valueAsNumber)).map(([k,v])=>tile(k,v)))}
- form.onsubmit=e=>e.preventDefault();form.oninput=update;
- const clear=el('button','Clear figures');clear.type='button';clear.onclick=()=>{form.reset();update()};
- form.append(grid,out,clear);block.append(form,empty('Depth shows resting quantities, not executed order flow. No live order book, financial statement or derivatives feed is connected.'));
- $('stocks').append(block);update();
-}
 function ownerQuoteContext(s){
  if(!s.candle_end||s.status==='WAIT')return {};
  const br=obj(s.breadth),counts=[br.up??br.advances??br.advance,br.down??br.declines??br.decline,br.flat??br.unchanged];
@@ -1329,7 +1409,6 @@ function ownerEnvironment(c){
    const box=el('div');box.id=id;$(parent).append(box);
   }
  }
- ownerInputs();
  const stamped=s.candle_end?timestr(s.candle_end):'No completed scan';
  const caption=stamped+(c.ready?'':' · Historical or incomplete');
  const sectors=el('div',null,'scroll');
@@ -1554,6 +1633,10 @@ async function refresh(){if(loading)return;clearTimeout(refreshTimeout);loading=
 $('refresh').onclick=refresh;
 $('liveFilter').addEventListener('input',()=>{livePage=0;showAll(scans(currentModel()))});
 $('livePrev').onclick=()=>{livePage--;showAll(scans(currentModel()))};$('liveNext').onclick=()=>{livePage++;showAll(scans(currentModel()))};
+if(isDelivery()&&location.hash==='#stocks'){
+ const ticker=deliveryWatchTicker(new URLSearchParams(location.search).get('ticker'));
+ if(ticker){$('deliverySearch').value=ticker;lookupChoice=ticker}
+}
 $('deliverySearch').addEventListener('input',()=>{lookupChoice='';drawStock(currentModel(),scans(currentModel()))});
 $('deliverySearch').addEventListener('keydown',e=>{
  if(e.key!=='Enter')return;
