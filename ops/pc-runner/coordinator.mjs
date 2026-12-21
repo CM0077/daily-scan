@@ -84,12 +84,46 @@ export class Coordinator {
   if(path==='state'&&!['intraday','delivery'].includes(payload.mode))return json({error:'bad state'},400);
   if(path==='result'&&(payload.mode!==strategy||payload.kind||(l.mode==='intraday'&&payload.private_pdf)||String(payload.session??payload.time_ist??'').slice(0,10)!==s.day))return json({error:'bad snapshot'},400);
   if(!/^https:\/\/[a-z0-9.-]+\.pages\.dev$/.test(this.env.BRIDGE_ORIGIN||'')||!this.env.BACKEND?.fetch)return json({error:'bridge unavailable'},503);
+  // Keep the Upstox candle pause across restarts and PC/cloud lease changes.
+  const candle=path==='read'&&typeof payload.path==='string'&&payload.path.startsWith('/v3/historical-candle/')&&!payload.resource;
+  const warning=path==='result'&&payload.status==='WAIT'&&/^Upstox rate limit/i.test(payload.metrics?.reason||'');
+  const pauseKey='upstox:candles:pause';
+  const pause=(candle||warning)?await this.state.storage.get(pauseKey):null;
+  const held=seconds=>new Response('Upstox candle cooldown.',{status:429,headers:{'Cache-Control':'no-store','Retry-After':String(seconds)}});
+  if(pause?.until>now){
+   if(candle)return held(Math.ceil((pause.until-now)/1000));
+   if(warning){
+    const when=new Date(Math.ceil(pause.until/1000)*1000+330*60000).toISOString();
+    const resume=(when.slice(0,10)===s.day?'':when.slice(0,10)+' ')+when.slice(11,19);
+    payload.metrics.reason='Upstox rate limit (HTTP 429). Candle reads paused until at least '+resume+' IST.';
+   }
+  }
   const data=JSON.stringify(payload), size=new TextEncoder().encode(data).length;
   if(size>(path==='result'?1500000:512))return json({error:'too large'},413);
   const request=new Request(this.env.BRIDGE_ORIGIN+'/_publish/upstox/'+path,{method:'POST',headers:{'Content-Type':'application/json','Content-Length':String(size)},body:data});
   // BACKEND must target the private named CoordinatorBridge service entrypoint,
   // never the publicly reachable default Worker fetch handler.
   const result=await this.env.BACKEND.fetch(request);
+  if(candle&&result.status===429){
+   const hint=Number(result.headers.get('Retry-After'));
+   const retry=Number.isSafeInteger(hint)&&hint>0&&hint<=253402300799?hint:0;
+   return this.serial(async()=>{
+    const at=this.clock(),prev=await this.state.storage.get(pauseKey);
+    // Concurrent responses belong to one failure. Only a longer provider hint extends it.
+    const overlap=prev?.until>now;
+    const failures=overlap?prev.failures:Math.min(4,(prev?.until>at-3600000?prev.failures:0)+1);
+    const fallback=[0,240,480,960,1800][failures];
+    const until=Math.max(overlap?prev.until:at+fallback*1000,at+retry*1000);
+    if(until!==prev?.until)await this.state.storage.put(pauseKey,{until,failures});
+    return held(Math.max(1,Math.ceil((until-at)/1000)));
+   });
+  }
+  if(candle&&result.status===200&&pause){
+   await this.serial(async()=>{
+    const current=await this.state.storage.get(pauseKey);
+    if(current?.until===pause.until)await this.state.storage.put(pauseKey,null);
+   });
+  }
   // An accepted write can precede the stored PDF receipt. Suppress retries only after reading it back.
   if(result.status===200&&path==='state'&&l.mode!=='intraday'&&payload.mode===strategy){
    const saved=await result.clone().json();
