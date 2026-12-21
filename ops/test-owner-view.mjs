@@ -179,3 +179,21 @@ test('a partial day with both reports remains incomplete',()=>{
  assert.equal(r.rows[0].verified,false);
 });
 
+
+test('missing either expected PDF counts against reliability at 23:00 IST',()=>{
+ for(const key of ['intraday','delivery']){
+  const model=receipts(),files=key==='intraday'?model.report_files:model.delivery.report_files;
+  const file='upstox_'+key+'_'+day+'.pdf';
+  files.splice(files.indexOf(file),1);
+  const before=checkSessions(model,{day,m:22*60+59});
+  assert.equal(before.pending.day,day);
+  assert.equal(before.streak,20);
+  const after=checkSessions(model,{day,m:23*60});
+  assert.equal(after.pending,null);
+  assert.equal(after.streak,0);
+  assert.equal(after.rows[0].day,day);
+  assert.equal(after.rows[0].ok,63);
+  assert.equal(after.rows[0][key],false);
+  assert.equal(after.rows[0].verified,false);
+ }
+});
