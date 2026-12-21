@@ -1360,8 +1360,10 @@ function ownerTopics(){
 }
 function ownerModelLines(p,c){
  const info=obj(p.learning),rows=list(c.snap.signals).filter(x=>x.side==='BUY'&&isNum(x.paper_probability));
- const out=[el('h3','Walk-forward model · net-positive paper trades'),empty(info.stage||'Waiting for closed paper trades.'),
-  empty(num(info.closed??0)+' settled · '+num(info.tested??0)+' later observations · '+num(info.folds??0)+' test blocks · '+num(info.prospective??0)+' prospective outcomes')];
+ const heading=el('h3','Walk-forward model · net-positive paper trades');
+ if(!Object.keys(info).length)return [heading,empty('Walk-forward results are unavailable for this snapshot.')];
+ const out=[heading,empty(info.stage||'Waiting for closed paper trades.'),
+  empty(num(info.closed)+' settled · '+num(info.tested)+' later observations · '+num(info.folds)+' test blocks · '+num(info.prospective)+' prospective outcomes')];
  if(info.risk){
   const g=el('div',null,'grid'),r=info.risk;
   g.append(tile('Positive after costs',pct(r.win_pct),r.n+' simulated exits'),tile('Median return',pct(r.median)),tile('Worst trade',pct(r.worst)),tile('Downside deviation',pct(r.downside),'Relative to zero'));
@@ -1379,6 +1381,11 @@ function ownerModelLines(p,c){
  out.push(empty('Score-based logistic regression. Estimates require at least 60 later observations across three blocks and lower error than the historical base rate. No automatic trading or rule changes.'));
  if(rows.length)out.push(table(['Paper estimate','Model trained through','Estimated positive net result'],rows.map(x=>[x.sym,x.model_through,pct(100*x.paper_probability)]),''));
  return out;
+}
+
+function ownerPaperSummary(p,outcomes){
+ if(isNum(p.closed))return p.closed+' of '+p.count+' closed · Mean net return '+pct(p.avg);
+ return outcomes.length?'Paper summary unavailable for this snapshot. Recorded outcomes are shown below.':'Awaiting paper results.';
 }
 
 function ownerTradeCosts(x){
@@ -1490,7 +1497,7 @@ function ownerResearch(d,c){
   outcomes.map(x=>{const y=obj(x.paper);return [x.sym,x.session??d.outcome_date,x.screen_v1?.decision||'Untracked',y.first??y.state??'Unmeasured',money(y.fill),money(y.exit),money(y.fees),money(y.net),pct(y.pct),y.ended?timestr(y.ended):'—']}),
   'Waiting for private outcomes.'));
  const lines=[el('h3',(isDelivery()?'Delivery':'Intraday')+' paper trades'),empty('Assumes one share at the next full bar open, 0.05% slippage and 0.10% fees each way. Exit at stop, first target or time limit. Ambiguous bars are unmeasured. Hit rates measure price moves separately.'),
-  el('p',isNum(p.closed)?p.closed+' of '+p.count+' closed · Mean net return '+pct(p.avg):'Awaiting paper results.'),paper,...ownerQualityLines(s,p,outcomes),
+  el('p',ownerPaperSummary(p,outcomes)),paper,...ownerQualityLines(s,p,outcomes),
   el('h3','Rule review'),empty([p.rule,p.stage||'Collecting evidence','No automatic rule changes'].filter(Boolean).join(' · '))];
  for(const key of ['validation','forward']){
   const r=p[key];if(r)lines.push(el('p',key+' · '+r.start+' to '+r.end+' · baseline '+pct(r.base)+' · proposal '+pct(r.candidate)+' · '+r.kept+'/'+r.total+' retained'));
