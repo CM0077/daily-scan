@@ -75,7 +75,8 @@ async function connections(env, requireExclusive=true) {
 export class Coordinator {
  constructor(state,env,clock=Date.now){this.state=state;this.env=env;this.clock=clock;this.tail=Promise.resolve()}
  // Serialize acquisition, preference and publication; reads can run concurrently.
- serial(fn){const p=this.tail.then(fn,fn);this.tail=p.catch(()=>{});return p}
+ /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+ serial(fn){const p=this.tail.then(fn,fn);this.tail=p.then(()=>{},()=>{});return p}
  async control(body,actor){
   const now=this.clock(),store=this.state.storage,
    h=JSON.parse(this.env.VERIFIED_HOLIDAYS||'{}'),s=session(now,h);
