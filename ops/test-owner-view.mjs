@@ -179,3 +179,28 @@ test('a partial day with both reports remains incomplete',()=>{
  assert.equal(r.rows[0].verified,false);
 });
 
+
+test('Delivery watchlist links preselect the exact ticker on the protected lookup route',()=>{
+ const make=new Function('location',section('function deliveryWatchTicker','function deliveryWatchLookupLink')+'return deliveryWatchLookupUrl;');
+ const href=make({href:'https://example.test/owner?data=upstox-scan&mode=delivery#watchlist'});
+ assert.equal(href('poonawalla'),'/owner?data=upstox-scan&mode=delivery&ticker=POONAWALLA#stocks');
+ assert.equal(new URL(href('M&M'),'https://example.test').searchParams.get('ticker'),'M&M');
+ assert.equal(href('https://example.test'),null);
+ assert.match(src,/if\(ticker\)\{\$\('deliverySearch'\)\.value=ticker;lookupChoice=ticker\}/);
+});
+test('Delivery row clicks leave Groww, keyboard-accessible links and text selection alone',()=>{
+ const isRowClick=new Function(section('function deliveryWatchRowClick','function drawSummary')+'return deliveryWatchRowClick;')();
+ const row={contains:n=>n==='text'}, blank={button:0,target:{closest:()=>null}};
+ assert.equal(isRowClick(blank,row,null),true);
+ for(const options of [{target:{closest:()=>({})}},{defaultPrevented:true},{ctrlKey:true},{button:1}]){
+  assert.equal(isRowClick({...blank,...options},row,null),false);
+ }
+ assert.equal(isRowClick(blank,row,{isCollapsed:false,anchorNode:'text'}),false);
+});
+
+test('Delivery watchlist appends Stock Lookup scores, not relative-volume surrogates',()=>{
+ const watch=section(" const watch=c.ready?list(s.watches):[];",' const br=obj(s.breadth)');
+ assert.match(watch,/new Map\(list\(s\.lookup\)\.map\(x=>\[x\.symbol,x\.score\]\)\)/);
+ assert.match(watch,/'Relative volume',\.\.\.\(scores\?\['Score'\]:\[\]\)/);
+ assert.match(watch,/\(scores\?\[num\(scores\.get\(symbol\)\)\]:\[\]\)/);
+});
