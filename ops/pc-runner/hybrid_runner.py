@@ -39,7 +39,16 @@ class Client:
             # Never retry an expired or unauthorized lease.
             exc.close()
             if op == 'bridge' and exc.code in (401,429,500,502,503,504):
-                label = 'Upstox rate limit' if exc.code == 429 else 'Owner feed'
+                label = 'Owner feed'
+                if exc.code == 429:
+                    route = body.get('path')
+                    payload = body.get('payload')
+                    candle = (route == 'read' and isinstance(payload, dict) and
+                              str(payload.get('path', '')).startswith('/v3/historical-candle/'))
+                    label = 'Upstox rate limit' if candle else {
+                        'result': 'Publication rate limit', 'state': 'State rate limit',
+                        'read': 'Supplemental feed rate limit'
+                    }.get(route, 'Bridge rate limit')
                 raise FeedResponse(f"{label} HTTP {exc.code}") from None
             raise Denied("Coordinator rejected the request") from None
         except (OSError,ValueError,urllib.error.URLError):

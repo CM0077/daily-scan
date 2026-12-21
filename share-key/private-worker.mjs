@@ -337,7 +337,17 @@ async function ownerScanJob(req,env,p,coordinated=false) {
   try{response=await fetch('https://api.upstox.com'+json.path,{headers:{Accept:'application/json',Authorization:'Bearer '+token,'Cache-Control':'no-store',Pragma:'no-cache'},redirect:'manual',cf:{cacheTtl:0,cacheEverything:false}});}
   catch{return reply('Upstox unreachable.',502);}
   if(response.status===401||response.status===403)return reply('Upstox rejected the Analytics Token.',401);
-  if(response.status===429)return reply('Upstox rate limit.',429);
+  if(response.status===429){
+   // Pass only a normalized delay to the coordinator. Never forward provider bodies or credentials.
+   const raw=(response.headers.get('Retry-After')||'').trim();
+   const end=/^[A-Z][a-z]{2}, .* GMT$/.test(raw)?Date.parse(raw):NaN;
+   const delay=/^\d{1,9}$/.test(raw)?Number(raw):Math.ceil((end-Date.now())/1000);
+   const retry=Number.isSafeInteger(delay)&&delay>0?delay:0;
+   const type=(response.headers.get('Content-Type')||'').toLowerCase();
+   const format=type.includes('json')?'json':type.includes('html')?'html':'other';
+   console.warn('Upstox candle HTTP 429',JSON.stringify({format,retrySeconds:retry||null}));
+   return reply('Upstox rate limit.',429,'text/plain; charset=utf-8',retry?{'Retry-After':String(retry)}:{});
+  }
   if(!response.ok||!response.headers.get('Content-Type')?.includes('json'))return reply('Feed unavailable.',502);
   return reply(response.body,200,'application/json');
  }

@@ -154,3 +154,94 @@ test('pending cutover, wrong service and disabled coordinator stay inert',async(
   assert.equal((await h.call('pc','claim',{mode:'intraday'})).status,409);
   assert.equal((await h.call('pc','status').then(r=>r.json())).ready,false);
 });
+
+const candle={path:'/v3/historical-candle/intraday/NSE_INDEX%7CNifty%2050/minutes/5'};
+const busy=(retry='')=>new Response('sensitive upstream body',{status:429,
+  headers:{'Retry-After':retry,'X-Private':'never forward','Content-Type':'text/html'}});
+const fresh=()=>Response.json({status:'success',data:{candles:[]}});
+
+test('a provider pause survives handoff without blocking receipts or extending on local checks',async t=>{
+  const h=setup();
+  await h.call('pc','preference',{preference:'AUTO'});
+  const pc=await h.claim('pc');
+  const reader=t.mock.method(globalThis,'fetch',async()=>busy('1200'));
+  const blocked=await pc.bridge('read',candle);
+  assert.equal(blocked.status,429);
+  assert.equal(blocked.headers.get('Retry-After'),'1200');
+  assert.equal(blocked.headers.get('X-Private'),null);
+  assert.doesNotMatch(await blocked.text(),/sensitive/);
+  const wait={...snapshot(),metrics:{reason:'Upstox rate limit HTTP 429'}};
+  assert.equal((await pc.bridge('result',wait)).status,204);
+  const stored=JSON.parse(new TextDecoder().decode(h.data.get('owner-upstox/intraday.json')));
+  assert.equal(stored.status,'WAIT');
+  assert.match(stored.metrics.reason,/09:40:00 IST/);
+  assert.equal((await pc.bridge('state',{mode:'intraday'})).status,200);
+  await pc.release();
+  h.at('09:25');
+  const cloud=await h.claim('cloud');
+  const held=await cloud.bridge('read',candle);
+  assert.equal(held.status,429);
+  assert.equal(held.headers.get('Retry-After'),'900');
+  assert.equal(reader.mock.callCount(),1);
+  assert.equal((await pc.bridge('read',candle)).status,409);
+  await cloud.release();
+  h.at('09:40');
+  reader.mock.mockImplementation(async()=>fresh());
+  const resumed=await h.claim('cloud');
+  assert.equal((await resumed.bridge('read',candle)).status,200);
+  assert.equal(reader.mock.callCount(),2);
+  reader.mock.mockImplementation(async()=>busy('invalid'));
+  assert.equal((await resumed.bridge('read',candle)).headers.get('Retry-After'),'240');
+});
+
+test('concurrent throttles count once, preserve longest delay, late success cannot clear a newer pause',async t=>{
+  const h=setup();
+  const cloud=await h.claim('cloud');
+  let resolve,start;
+  const slow=new Promise(r=>{resolve=r});
+  const started=new Promise(r=>{start=r});
+  const reader=t.mock.method(globalThis,'fetch',async()=>{start();return slow});
+  const pending=cloud.bridge('read',candle);
+  await started;
+  const hints=['100','360'];
+  reader.mock.mockImplementation(async()=>busy(hints.shift()));
+  const pair=await Promise.all([cloud.bridge('read',candle),cloud.bridge('read',candle)]);
+  assert.deepEqual(pair.map(r=>r.status),[429,429]);
+  resolve(fresh());
+  assert.equal((await pending).status,200);
+  assert.equal((await cloud.bridge('read',candle)).headers.get('Retry-After'),'360');
+  assert.equal(reader.mock.callCount(),3);
+  await cloud.release();
+  h.at('09:30');
+  const next=await h.claim('cloud');
+  assert.equal((await next.bridge('read',candle)).headers.get('Retry-After'),'480');
+});
+
+test('HTTP date hints are normalized and optional reads do not stop candles',async t=>{
+  const h=setup();
+  const cloud=await h.claim('cloud');
+  const until=new Date(Date.now()+750000).toUTCString();
+  const reader=t.mock.method(globalThis,'fetch',async()=>busy(until));
+  const quote=await cloud.bridge('read',{resource:'quotes',keys:['NSE_EQ|INE002A01018']});
+  assert.equal(quote.status,429);
+  const first=await cloud.bridge('read',candle);
+  assert.equal(first.status,429);
+  assert.ok(Math.abs(Number(first.headers.get('Retry-After'))-750)<=2);
+  assert.equal(reader.mock.callCount(),2);
+});
+
+test('repeated upstream limits reach a full 30 minute pause, without extending it on a local WAIT',async t=>{
+  const h=setup();
+  const reader=t.mock.method(globalThis,'fetch',async()=>busy());
+  for(const [at,seconds] of [['09:20',240],['09:25',480],['09:35',960],['09:55',1800],['10:15',600]]){
+    h.at(at);
+    const cloud=await h.claim('cloud');
+    assert.equal((await cloud.bridge('read',candle)).headers.get('Retry-After'),String(seconds));
+    await cloud.release();
+  }
+  assert.equal(reader.mock.callCount(),4);
+  h.at('10:25');
+  reader.mock.mockImplementation(async()=>fresh());
+  assert.equal((await (await h.claim('cloud')).bridge('read',candle)).status,200);
+  assert.equal(reader.mock.callCount(),5);
+});

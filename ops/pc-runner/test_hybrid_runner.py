@@ -62,3 +62,15 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(exc):
                 lease.bridge("read",{})
             self.assertEqual(lease.lost.is_set(),status==409)
+
+    def test_rate_limit_labels_separate_candles_from_portal_writes(self):
+        client=Client("cloud","https://fixture.pages.dev","a"*43)
+        client.opener=Mock()
+        for route,payload,label in (
+            ("read",{"path":"/v3/historical-candle/intraday/test"},"Upstox"),
+            ("read",{"resource":"quotes"},"Supplemental feed"),
+            ("state",{},"State"),("result",{},"Publication"),
+        ):
+            client.opener.open.side_effect=urllib.error.HTTPError("https://fixture.pages.dev",429,"test",{},None)
+            with self.assertRaisesRegex(FeedResponse,"^"+label+" rate limit HTTP 429$"):
+                client.send("bridge",path=route,payload=payload)
