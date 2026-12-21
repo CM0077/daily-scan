@@ -56,6 +56,33 @@ resume. The PC sync runs weekdays at 22:00 IST and retries any unverified files
 on its next run. The calendar deliberately stops at the end of 2026 pending
 a verified replacement. New scans cannot start at or after 17:00 IST.
 
+## Yahoo Finance reference during repeated Upstox limits
+
+After two separate upstream candle throttles in the shared backoff sequence, the
+coordinator marks a rate-limited WAIT for the private dashboard. A parallel
+429, a duplicate receipt, a local quota hold and a non-feed WAIT cannot raise
+the count. The marker expires with the pause. A healthy result removes it.
+
+In Overview, use **Open Yahoo file** to select your own export up to 1 MB.
+The panel accepts Yahoo portfolio CSV with Symbol, Current Price, Date and Time
+columns (NSE .NS symbols, INR prices, YYYY-MM-DD or MM/DD/YYYY, IST times),
+or Yahoo quoteResponse JSON with NSE, INR and regular-market timestamps.
+Only select a CSV exported in India time. It has no independent time zone
+metadata. This panel ignores holdings and other portfolio columns.
+
+With browser file handles the page re-reads the selected file once per minute
+during qualifying outages that day. The file must receive updated data from
+an authorized source. Other browsers require selecting an updated export.
+Use **Disconnect file** or reload to forget the selection. The page makes
+no automated requests to Yahoo. Keep this separate from the Upstox engine,
+signals, learning, reports and scan success counts.
+
+Intraday quotes expire at five minutes. Delivery accepts same-day quotes
+from 15:30 up to 16:10 IST during the 16:10 to 17:00 reporting window.
+The private portal uses the ownerDisplayContext helper in
+`ops/portal-display-context.mjs`. Keep the deployed portal's other transforms
+and bindings intact when updating the helper.
+
 ## Local verification
 
 Run `python -B -m unittest -v test_hybrid_runner test_nightly_sync test_windows_host` and
