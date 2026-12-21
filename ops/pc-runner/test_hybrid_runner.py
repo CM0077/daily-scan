@@ -74,3 +74,39 @@ class TransportTests(unittest.TestCase):
             client.opener.open.side_effect=urllib.error.HTTPError("https://fixture.pages.dev",429,"test",{},None)
             with self.assertRaisesRegex(FeedResponse,"^"+label+" rate limit HTTP 429$"):
                 client.send("bridge",path=route,payload=payload)
+
+    def test_shared_pause_does_not_start_a_second_engine_backoff(self):
+        from unittest.mock import patch
+        from contextlib import nullcontext
+        for source in ("provider","cooldown","budget"):
+            c=Client("cloud","https://fixture.pages.dev","a"*43)
+            c.opener=Mock()
+            def read():
+                return c.send("bridge",path="read",payload={"path":"/v3/historical-candle/intraday/test"})
+            headers={"Retry-After":"300","X-Scan-Pause":source}
+            c.opener.open.side_effect=urllib.error.HTTPError("https://fixture.pages.dev",429,"test",headers,None)
+            with patch("hybrid_runner.time.monotonic",return_value=10) as clock:
+                for now in (10,306):
+                    clock.return_value=now
+                    with self.assertRaises(FeedResponse) as ctx:
+                        read()
+                    self.assertIn("HTTP 429",str(ctx.exception))
+                    self.assertNotIn("rate limit",str(ctx.exception).lower())
+                self.assertEqual(c.opener.open.call_count,1)
+                c.opener.open.side_effect=None
+                response=Mock(status=200)
+                response.read.return_value=b'{"ok":true}'
+                c.opener.open.return_value=nullcontext(response)
+                self.assertEqual(c.send("bridge",path="state",payload={"mode":"intraday"}),{"ok":True})
+                clock.return_value=309.5
+                self.assertEqual(read(),{"ok":True})
+                self.assertEqual(c.opener.open.call_count,3)
+
+    def test_unrecognized_or_invalid_delay_keeps_pinned_engine_backoff(self):
+        c=Client("pc","https://fixture.pages.dev","a"*43)
+        c.opener=Mock()
+        for source,delay in (("provider","0"),("other","60"),("cooldown","-1"),("budget","bad"),("provider","99999999999999")):
+            headers={"Retry-After":delay,"X-Scan-Pause":source}
+            c.opener.open.side_effect=urllib.error.HTTPError("https://fixture.pages.dev",429,"test",headers,None)
+            with self.assertRaisesRegex(FeedResponse,"Upstox rate limit HTTP 429"):
+                c.send("bridge",path="read",payload={"path":"/v3/historical-candle/intraday/test"})
