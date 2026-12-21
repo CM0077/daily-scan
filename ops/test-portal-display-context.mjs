@@ -153,3 +153,92 @@ test('Intraday lookup searches saved history without promoting it to a current s
   assert.equal(run('F',data,new Set(),false,20).cards.length,2);
   assert.equal(apply(patched),patched);
 });
+
+function referencePage(){
+  const nodes=new Map(),now=Date.parse(stamp('11:56'));
+  const v={day,open:true,m:716};
+  const s={...snap,status:'WAIT',signals:[],research_fallback:{source:'Yahoo Finance',cause:'upstox_429',until:now+600000}};
+  function el(tag,text,cls){
+    return {tag,textContent:text,cls,style:{},children:[],
+      set id(id){this.key=id;nodes.set(id,this)},
+      remove(){nodes.delete(this.key)},
+      after(){},append(...children){this.children.push(...children)},
+      replaceChildren(...children){this.children=children}};
+  }
+  el('div').id='ownerReceipt';
+  const ctx=vm.createContext({s,now,v,delivery:false,failed:false,authorized:true,el,
+    $:id=>nodes.get(id),tile:(...fields)=>fields});
+  const code=section(patched,'let yahooFile=null','function ownerHealth(){');
+  assert.doesNotMatch(code,/\b(fetch|localStorage|sessionStorage|sendBeacon|XMLHttpRequest|innerHTML)\b/);
+  vm.runInContext(utils+code+
+    'Date.now=()=>now;const isDelivery=()=>delivery,currentModel=()=>({snapshot:s}),ownerView=()=>authorized,dateKey=x=>String(x).slice(0,10);',ctx);
+  return {ctx,nodes,run:js=>vm.runInContext(js,ctx)};
+}
+test('Yahoo is owner-only, conditional on an unexpired WAIT, and independent of decisions',()=>{
+  const {ctx,nodes,run}=referencePage();
+  assert.ok(patched.includes('try{yahooPanel(v)}'));
+  const original=JSON.stringify(ctx.s);
+  const draw=()=>{run('yahooPanel(v)');return nodes.has('yahooReference')};
+  assert.equal(draw(),true);
+  assert.equal(JSON.stringify(ctx.s),original);
+  for(const [name,value] of [['failed',true],['authorized',false],['delivery',true],['now',ctx.now+300000],['now',ctx.now-1]]){
+    const old=ctx[name];ctx[name]=value;assert.equal(draw(),false);ctx[name]=old;
+  }
+  for(const patch of [{replay:true},{signals:[{}]},{status:'BUY'},{status:'DO NOT BUY'},{research_fallback:null},
+    {research_fallback:{...ctx.s.research_fallback,until:ctx.now}},{data_source:'Other'},{time_ist:'bad'}]){
+    ctx.s={...JSON.parse(original),...patch};assert.equal(draw(),false);
+  }
+});
+test('Yahoo portfolio CSV limits by venue, timestamp, price and session and keeps the newest quote',()=>{
+  const {ctx,run}=referencePage();
+  ctx.csv='Symbol,Current Price,Date,Time,Comment\r\n'+[
+    'TEST.NS,"1,220.50",12/18/2026,11:55:09 AM,"one, two"',
+    'TEST.NS,1220,2026-12-18,11:54 IST,old',
+    'NSE&B.NS,202.25,2026-12-18,11:51:01,ok',
+    'BAD.NS,220,2026-12-18,11:51,expired',
+    'NY.NS,100,2026-12-18,11:56 ET,unknown zone',
+    'FUTURE.NS,12,2026-12-18,11:56:01,future',
+    'YESTERDAY.NS,21,12/17/2026,11:55,previous session',
+    'WRONG.BO,99,12/18/2026,11:55,BSE',
+    'BADPRICE.NS,-2,12/18/2026,11:55,negative',
+    '<img>.NS,42,12/18/2026,11:55,bad'
+  ].join('\n');
+  assert.equal(run('JSON.stringify(yahooFresh(yahooRows(csv),v.day,false,now).map(q=>[q.symbol,q.price]))'),
+    '[["NSE&B.NS",202.25],["TEST.NS",1220.5]]');
+  assert.equal(run('yahooRows("Symbol,Price\\nTEST.NS,100").length'),0);
+  assert.equal(run('yahooRows("a".repeat(1048577)).length'),0);
+  assert.throws(()=>run('yahooRows(csv+\'\\n"unterminated\')'));
+  assert.equal(run('yahooFresh(yahooRows(csv),v.day,true,now).length'),0);
+});
+test('Yahoo quote JSON filters delayed and foreign data and requires a separate closing quote for Delivery',()=>{
+  const {ctx,run}=referencePage();
+  const q={symbol:'TEST.NS',exchange:'NSI',currency:'INR',regularMarketTime:Date.parse(stamp('15:30'))/1000,regularMarketPrice:108};
+  ctx.src=JSON.stringify({quoteResponse:{result:[q,{...q,exchangeDataDelayedBy:15,symbol:'LATE.NS'},
+    {...q,symbol:'WRONG.NS',exchange:'BSE'},{...q,symbol:'USD.NS',currency:'USD'},
+    {...q,symbol:'EARLY.NS',regularMarketTime:q.regularMarketTime-1}]}});
+  ctx.now=Date.parse(stamp('16:10'));ctx.delivery=true;ctx.v.m=970;ctx.v.open=false;
+  ctx.s.mode='delivery';ctx.s.time_ist=stamp('16:10');ctx.s.research_fallback.until=ctx.now+1800000;
+  assert.equal(run('yahooWindow(s,v,delivery,now)'),true);
+  assert.equal(run('yahooFresh(yahooRows(src),v.day,delivery,now).map(x=>x.symbol).join()'),'TEST.NS');
+  ctx.v.m=1020;assert.equal(run('yahooWindow(s,v,delivery,now)'),false);
+});
+test('a local export updates during the outage, is never sent, and disappears on Upstox recovery',async()=>{
+  const {ctx,nodes,run}=referencePage();
+  let reads=0;
+  ctx.handle={getFile:async()=>({size:100,text:async()=>{reads++;
+    return 'Symbol,Current Price,Date,Time\nTEST.NS,'+(99+reads)+',12/18/2026,11:55'}})};
+  const before=JSON.stringify(ctx.s);
+  run('yahooPanel(v)');
+  await run('yahooFile=handle;yahooRead(handle)');
+  run('yahooPanel(v)');
+  assert.equal(nodes.get('yahooPrices').children[0][1],'₹100.00');
+  ctx.now+=60000;run('yahooPanel(v)');await new Promise(resolve=>setImmediate(resolve));run('yahooPanel(v)');
+  assert.equal(nodes.get('yahooPrices').children[0][1],'₹101.00');
+  assert.equal(JSON.stringify(ctx.s),before);
+  ctx.s.status='DO NOT BUY';ctx.now+=60000;run('yahooPanel(v)');
+  assert.equal(nodes.has('yahooReference'),false);
+  assert.equal(run('yahooCache.length'),0);
+  assert.equal(reads,2);
+  ctx.s.status='WAIT';ctx.v.day='2026-12-21';run('yahooPanel(v)');
+  assert.equal(run('yahooFile'),null);
+});

@@ -273,6 +273,52 @@ test('shared pause identifies the cause and records actual owner and dated WAIT 
   assert.doesNotMatch(read().metrics.reason,/HTTP 429/);
 });
 
+test('Yahoo reference requires two independent provider throttles and clears on recovery',async t=>{
+  const h=setup(), read=()=>JSON.parse(new TextDecoder().decode(h.data.get('owner-upstox/intraday.json')));
+  const reader=t.mock.method(globalThis,'fetch',async()=>busy());
+  await h.call('pc','preference',{preference:'AUTO'});
+  const pc=await h.claim('pc');
+  const wait={...snapshot(),metrics:{reason:'Upstox candle pause HTTP 429'},
+    research_fallback:{source:'client supplied',until:time('14:30')}};
+  await pc.bridge('read',candle);
+  await pc.bridge('read',candle);
+  for(let i=0;i<2;i++){
+    assert.equal((await pc.bridge('result',wait)).status,204);
+    assert.equal(read().research_fallback,undefined);
+  }
+  await pc.release();
+  h.at('09:25');
+  const cloud=await h.claim('cloud');
+  wait.time_ist=day+'T09:25:08+05:30';
+  assert.equal((await cloud.bridge('read',candle)).status,429);
+  assert.equal(reader.mock.callCount(),2);
+  for(const reason of ['Upstox rate limit HTTP 429','Upstox rate limit cooldown. Waiting for a later scan.']){
+    await cloud.bridge('result',{...wait,metrics:{reason}});
+    assert.deepEqual(read().research_fallback,{source:'Yahoo Finance',cause:'upstox_429',until:time('09:33')});
+    assert.equal(read().status,'WAIT');
+    assert.deepEqual(read().signals,[]);
+    assert.deepEqual(read().dashboard_history,[]);
+    const state=await (await cloud.bridge('state',{mode:'intraday'})).json();
+    assert.equal(state.research_fallback,undefined);
+  }
+  for(const fields of [{metrics:{reason:'Shared request budget'}},{metrics:{reason:'No candles'}},
+    {status:'DO NOT BUY'},{replay:true},{signals:[{side:'BUY'}]}]){
+    await cloud.bridge('result',{...wait,...fields});
+    assert.equal(read().research_fallback,undefined);
+  }
+  h.store.set('upstox:budget:until',time('09:26'));
+  await cloud.bridge('result',wait);
+  assert.equal(read().research_fallback,undefined);
+  await cloud.release();
+  h.at('09:35');
+  reader.mock.mockImplementation(async()=>fresh());
+  const recovered=await h.claim('pc');
+  assert.equal((await recovered.bridge('read',candle)).status,200);
+  await recovered.bridge('result',{...wait,time_ist:day+'T09:35:08+05:30'});
+  assert.equal(read().research_fallback,undefined);
+  assert.equal(reader.mock.callCount(),3);
+});
+
 test('a rolling request budget survives handoff, rejects a parallel excess and leaves state open',async t=>{
   const h=setup();
   await h.call('pc','preference',{preference:'AUTO'});

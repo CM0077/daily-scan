@@ -139,12 +139,22 @@ export class Coordinator {
   if(!/^https:\/\/[a-z0-9.-]+\.pages\.dev$/.test(this.env.BRIDGE_ORIGIN||'')||!this.env.BACKEND?.fetch)return json({error:'bridge unavailable'},503);
   // Keep the Upstox candle pause across restarts and PC/cloud lease changes.
   const candle=path==='read'&&typeof payload.path==='string'&&payload.path.startsWith('/v3/historical-candle/')&&!payload.resource;
+  // Only the shared provider ledger can enable the separate research view.
+  // A client, duplicate publication or a local request limit must not do it.
+  if(path==='result')delete payload.research_fallback;
   const warning=path==='result'&&payload.status==='WAIT'&&/^(Upstox rate limit|Upstox candle pause|Shared request budget)/i.test(payload.metrics?.reason||'');
   let pause;
   if(warning){
    const store=this.state.storage;
    pause=await store.get(pauseKey);
    const budget=await store.get(budgetKey)||0;
+   if(l.mode!=='close' && !payload.private_pdf && !payload.replay &&
+      payload.data_source==='Upstox V3 OHLCV' && payload.signals?.length===0 &&
+      /^Upstox (rate limit|candle pause)/i.test(payload.metrics.reason) &&
+      pause?.failures>=2 && pause.until>now && budget<=now &&
+      (l.mode==='delivery'||s.m>=560)){
+    payload.research_fallback={source:'Yahoo Finance',cause:'upstox_429',until:pause.until};
+   }
    const until=Math.max(pause?.until||0,budget);
    if(until>now){
     const when=new Date(Math.ceil(until/1000)*1000+IST).toISOString();
