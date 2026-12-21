@@ -10,7 +10,33 @@ import extended_review as delivery
 
 OPEN = 560
 LAST = 870
-SLOTS = (LAST-OPEN)//5+1
+REGULAR_SLOTS = tuple(range(OPEN, LAST + 1, 5))
+SLOTS = len(REGULAR_SLOTS)
+
+
+def doubling_slots():
+    slots, minute, gap = [], OPEN, 5
+    while minute <= LAST:
+        slots.append(minute)
+        minute += gap
+        gap *= 2
+    return tuple(slots)
+
+
+DOUBLING_SLOTS = doubling_slots()
+
+
+def configured_slots(value):
+    if not value:
+        return REGULAR_SLOTS
+    if value == "double-v1":
+        return DOUBLING_SLOTS
+    raise ValueError("Unknown owner Intraday scan cadence.")
+
+
+def expected_slots(event, session):
+    value = event.get("scan_plans", {}).get(str(session))
+    return DOUBLING_SLOTS if value == list(DOUBLING_SLOTS) else REGULAR_SLOTS
 GRACE = 180
 VERSION = 'owner-v1'
 
@@ -69,14 +95,14 @@ def receipt_counts(event, session, opening=False):
     """Count only the expected candle boundaries for this session."""
     slots = event.get("days", {}).get(str(session), {})
     counts = dict(timely=0, late=0, wait=0, missing=0)
-    for minute in range(OPEN, (OPEN if opening else LAST) + 1, 5):
+    for minute in ((OPEN,) if opening else expected_slots(event, session)):
         key = {"ok": "timely", "late": "late", "WAIT": "wait"}.get(
             slots.get(str(minute)), "missing")
         counts[key] += 1
     return counts
 
 
-def audit(events, now, holidays):
+def audit(events, now, holidays, plan=REGULAR_SLOTS):
     """Use acknowledged publications only. Count missing intervening sessions."""
     prior = audit_event(events)
     days = dict(prior.get('days',{}))
@@ -85,15 +111,20 @@ def audit(events, now, holidays):
     for d in delivery.trading_days(pd.Timestamp(start).date(),now.date(),holidays):
         days.setdefault(str(d),{})
     days = dict(sorted(days.items())[-21:])
+    previous_plans = prior.get('scan_plans', {})
+    plans = {d: previous_plans[d] for d in days if previous_plans.get(d) == list(DOUBLING_SLOTS)}
+    if plan == DOUBLING_SLOTS:
+        plans.setdefault(day, list(plan))
     streak = 0
     for date,slots in days.items():
-        if date==day and now.hour*60+now.minute < LAST+5:
+        expected = DOUBLING_SLOTS if date in plans else REGULAR_SLOTS
+        if date==day and now.hour*60+now.minute < expected[-1]+5:
             continue
-        streak = streak+1 if all(slots.get(str(i))=='ok' for i in range(OPEN,LAST+1,5)) else 0
+        streak = streak+1 if all(slots.get(str(i))=='ok' for i in expected) else 0
     current = days.get(day,{})
     return dict(id='audit-'+day,type='OWNER_AUDIT',time_ist=now.isoformat(),title='Unattended scans',
                 message=f'{min(streak,20)}/20 complete sessions · 09:20 {current.get(str(OPEN),"unverified")}',
-                days=days,streak=min(streak,20),version=VERSION,
+                days=days,scan_plans=plans,streak=min(streak,20),version=VERSION,
                 comparisons=prior.get('comparisons',{}),
                 trials=prior.get('trials',{}) if prior.get('time_ist','')[:10]==day else {},
                 forecasts=prior.get('forecasts',{}) if prior.get('time_ist','')[:10]==day else {},
@@ -104,6 +135,8 @@ def acknowledge(event, target, result, ack):
     minute = target.hour*60+target.minute
     day = str(target.date())
     slots = event['days'][day]
+    if minute not in expected_slots(event, day):
+        return 'unscheduled'
     boundary = target.floor('5min')
     valid = (result.get('candle_end')==boundary.isoformat() and result['status'] in ('BUY','DO NOT BUY')
              and result['metrics'].get('received',0)>0)
