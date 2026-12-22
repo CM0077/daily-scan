@@ -24,7 +24,10 @@
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 a{color:var(--accent);text-underline-offset:.18em}
-.current-buy-name,.current-buy-name:visited{color:var(--green)}
+.current-buy-name,.current-buy-name:visited{color:var(--green);font-weight:750}
+.current-watch-name,.current-watch-name:visited{color:var(--yellow);font-weight:700}
+.score-chip{display:inline-block;background:var(--accent-fill);color:var(--ink);border:1px solid var(--border);border-radius:5px;padding:.08rem .32rem;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.groww-search-hint{font-size:.72em;color:var(--muted);margin-left:.25em}
 button,input,select{font:inherit;color:var(--ink);background:var(--panel-2);border:1px solid var(--border);border-radius:7px;padding:.52rem .65rem}
 button,summary{cursor:pointer}button:disabled{opacity:.52;cursor:default}
 :where(button,a,summary,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -499,6 +502,55 @@ const verifiedGrowwSlugs=new Map([
   ['UNOMINDA','minda-industries-ltd'],
   ['CROMPTON','crompton-greaves-consumer-electricals-ltd'],
   ['IVALUE','ivalue-infosolutions-ltd'],
+  // Canonical public Groww pages verified by NSE symbol, December 22, 2026.
+  ['BELRISE','belrise-industries-ltd'],
+  ["NAM-INDIA","reliance-nippon-life-asset-management-ltd"],
+  ["PVRINOX","pvr-ltd"],
+  ["ATHERENERG","ather-energy-ltd"],
+  ["DATAPATTNS","data-patterns-india-ltd"],
+  ["LT","larsen-toubro-ltd"],
+  ["LTTS","lt-technology-services-ltd"],
+  ["FSL","firstsource-solutions-ltd"],
+  ["LAURUSLABS","laurus-labs-ltd"],
+  ["ACUTAAS","ami-organics-ltd"],
+  ["ENGINERSIN","engineers-india-ltd"],
+  ["POONAWALLA","magma-fincorp-ltd"],
+  ["BBOX","agc-networks-ltd"],
+  ["AUROPHARMA","aurobindo-pharma-ltd"],
+  ["HONASA","honasa-consumer-ltd"],
+  ["AEGISLOG","aegis-logistics-ltd"],
+  ["AZAD","azad-engineering-ltd"],
+  ["COHANCE","suven-pharmaceuticals-ltd"],
+  ["SAILIFE","sai-life-sciences-ltd"],
+  ["DIVISLAB","divis-laboratories-ltd"],
+  ["MOTILALOFS","motilal-oswal-financial-services-ltd"],
+  ["APOLLOHOSP","apollo-hospitals-enterprise-ltd"],
+  ["NYKAA","fsn-ecommerce-ventures-ltd"],
+  ["EICHERMOT","eicher-motors-ltd"],
+  ["MAXHEALTH","max-healthcare-institute-ltd"],
+  ["MINDACORP","minda-corporation-ltd"],
+  ["NEULANDLAB","neuland-laboratories-ltd"],
+  ["PPLPHARMA","piramal-pharma-ltd"],
+  ["INDUSINDBK","indusind-bank-ltd"],
+  ["KALYANKJIL","kalyan-jewellers-india-ltd"],
+  ["M&M","mahindra-mahindra-ltd"],
+  ["URBANCO","urban-company-ltd"],
+  ["MEESHO","meesho-ltd"],
+  ["MTARTECH","mtar-technologies-ltd"],
+  ["PTCIL","ptc-industries-ltd"],
+  ["TECHM","tech-mahindra-ltd"],
+  ["CEMPRO","itd-cementation-india-ltd"],
+  ["JYOTICNC","jyoti-cnc-automation-ltd"],
+  ["SYRMA","syrma-sgs-technology-ltd"],
+  ["ZYDUSLIFE","cadila-healthcare-ltd"],
+  ["PERSISTENT","persistent-systems-ltd"],
+  ["COFORGE","niit-technologies-ltd"],
+  ["BHEL","bharat-heavy-electricals-ltd"],
+  ["STARHEALTH","star-health-and-allied-insurance-company-ltd"],
+  ["CYIENT","cyient-ltd"],
+  ["BSE","bse-ltd"],
+  ["MARICO","marico-ltd"],
+  ["MEDANTA","global-health-ltd"],
 ]);
 const ownerGrowwSlugs=new Map([
   ['CHOICEIN','choice-international-ltd'],
@@ -536,6 +588,7 @@ function growwLink(row,compact=false,until=0){
  const action=link.direct?'Open '+row.symbol+' on Groww':'Search Groww for '+row.symbol;
  const a=markCurrentBuy(safeLink(compact?row.symbol:action,link.url),until);
  if(compact){
+  if(!link.direct)a.append(el('small','search','groww-search-hint'));
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 16 16');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','external-icon');
   const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d','M4 12 12 4M6 4h6v6');
@@ -546,7 +599,18 @@ function growwLink(row,compact=false,until=0){
  a.setAttribute('aria-label',action+' (opens in a new tab)');
  return a;
 }
-const signalTable=(rows,fil,buyUntil=0)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.side==='BUY'?growwLink(r,true,buyUntil):r.symbol,b(r.setup==='EARLY_5M'?'EARLY BUY':r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]),fil);
+function scoreChip(value){
+ if(!isNum(value)||Number(value)<0)return '—';
+ const chip=el('span',num(value,1),'score-chip');
+ chip.title='Recorded rules score; not a probability of profit';return chip;
+}
+function watchScore(row,delivery){return delivery?scoreChip(row.score):'—';}
+function watchStockLink(row,current=true){
+ const link=growwLink({...row,symbol:row.symbol??row.sym},true);
+ if(current)link.classList.add('current-watch-name');
+ return link;
+}
+const signalTable=(rows,fil,buyUntil=0)=>table([isDelivery()?'NSE session':'Time IST','Stock','Signal','Entry','Stop','Target 1','Target 2','Score'],rows.map(r=>[isDelivery()?(r.session||String(r.time_ist||'').slice(0,10)):timestr(r.time_ist),r.side==='BUY'?growwLink(r,true,buyUntil):growwLink(r,true),b(r.setup==='EARLY_5M'?'EARLY BUY':r.side,colorFor(r.side)),money(r.entry),money(r.stop),money(r.target1),money(r.target2),scoreChip(r.score)]),fil);
 const signalRow=(s,time,session)=>({time_ist:time,session:s.session??session,symbol:s.sym||s.symbol,groww_url:s.groww_url,side:s.side,entry:s.enter??s.entry,stop:s.stop,target1:s.t1??s.target1,target2:s.t2??s.target2,score:s.score,setup:s.setup});
 function quoteTiles(d,keys){return keys.map(([k,name])=>{const q=obj(obj(d.indices)[k]);return tile(name,num(q.price,2),q.time?pct(q.session_change)+' · '+timestr(q.time)+(q.delayed?' · Delayed':''):'No timestamped quote',Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'')})}
 const PDF_JS_ROOT='https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
@@ -751,7 +815,7 @@ function drawFrontBuys(){
   const dateLine=el('p',status,'muted');if(v.date)dateLine.title=v.date;card.append(dateLine);
   if(shown.length){
    const region=el('div',null,'front-list');
-   const t=table(headers,shown.map(r=>[growwLink(r,true,v.kind==='current'?greenUntil:0),money(r.entry),money(r.stop),money(r.target1),money(r.target2),num(r.score,1)]));
+   const t=table(headers,shown.map(r=>[growwLink(r,true,v.kind==='current'?greenUntil:0),money(r.entry),money(r.stop),money(r.target1),money(r.target2),scoreChip(r.score)]));
    t.classList.add('front-table');
    t.setAttribute('aria-label',title+' signal prices (Indian rupees)');
    t.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((cell,i)=>{cell.dataset.label=headers[i]}));
@@ -790,10 +854,20 @@ function rememberOwnerScan(strategy,s,archived){
     !(m.received>0&&m.universe>=m.received)||!(end<=recorded&&recorded<=Date.now()+60000))return;
  const prior=savedOwnerScans.get(strategy);
  if(prior&&(end<prior.end||(end===prior.end&&recorded<prior.recorded)))return;
- const names=rows=>list(rows).map(r=>archived?r:r?.sym||r?.symbol)
-   .filter(v=>typeof v==='string'&&v.length>0).join(', ')||'None';
+ const names=rows=>list(rows).map(r=>archived?{symbol:r}:{symbol:r?.sym||r?.symbol,score:r?.score,groww_url:r?.groww_url})
+   .filter(v=>typeof v.symbol==='string'&&v.symbol.length>0);
  savedOwnerScans.set(strategy,{recorded,end,when:timestr(s.candle_end),coverage:m.received+'/'+m.universe,
    status:String(s.status).replaceAll('_',' '),buys:names(archived?s.buys:s.signals),watch:names(archived?s.watch:s.watches)});
+}
+function savedStockLine(label,rows,scoreAllowed){
+ const node=el('p',label+': ');
+ if(!rows.length){node.append(document.createTextNode('None'));return node;}
+ rows.forEach((row,i)=>{
+  if(i)node.append(document.createTextNode(', '));
+  node.append(growwLink(row,true));
+  if(scoreAllowed&&isNum(row.score))node.append(document.createTextNode(' · '),scoreChip(row.score));
+ });
+ return node;
 }
 function drawSavedOwnerScan(){
  let panel=$('savedOwnerScan');
@@ -821,8 +895,8 @@ function drawSavedOwnerScan(){
  panel.firstElementChild.textContent='Saved Upstox '+(mode==='delivery'?'Delivery':'Intraday')+' · '+saved.when+' · '+saved.coverage+' stocks';
  panel.lastElementChild.replaceChildren(
   el('p','Historical result only · '+saved.status+' · No live alerts from this record.','muted'),
-  el('p','Recorded BUY signals: '+saved.buys),
-  el('p','Recorded watchlist: '+saved.watch));
+  savedStockLine('Recorded BUY signals',saved.buys,true),
+  savedStockLine('Recorded watchlist',saved.watch,mode==='delivery'));
 }
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
  drawSavedOwnerScan();
@@ -840,7 +914,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  set('liveState',[decisionBadge(c.decision),el('span',c.reason+(m.reason&&!c.ready?' '+m.reason:''),'decision-note')]);
  showAll(c);
  const watch=c.ready?list(s.watches):[];
- set('watchRows',[table(['Stock','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume'],watch.map(w=>[w.symbol??w.sym,money(w.price??w.current_price),money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—']),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.')]);
+ set('watchRows',[table(['Stock','Status','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume','Score'],watch.map(w=>[watchStockLink(w),b('WATCH','wait'),money(w.price??w.current_price),money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—',watchScore(w,isDelivery())]),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.')]);
  const br=obj(s.breadth),up=br.up??br.advances,down=br.down??br.declines,flat=br.flat??br.unchanged;plain('breadth',isNum(up)?'Shortlist breadth vs previous close: '+num(up)+' advances · '+num(down)+' declines · '+num(flat)+' unchanged of '+num(br.universe??br.sample)+' evaluated.':'Shortlist breadth is unavailable.');
  const groups=[['gainers','Top gainers'],['losers','Top losers'],['active','Most active by traded value']];
  set('movers',groups.map(([k,l])=>{const box=el('div',null,'tile');const vals=list(m[k]);box.append(el('h3',l),table(['Stock',k==='active'?'Traded value':'Change'],vals.map(x=>[x.symbol,k==='active'&&isNum(x.turnover)?'₹'+num(x.turnover/10000000,2)+' cr':pct(x.change)]),'No completed values.'));return box}));
@@ -965,9 +1039,11 @@ function drawDeliveryLookup(d,c){
  const card=el('article',null,'lookup-card');
  card.setAttribute('aria-label',row.symbol+' Delivery score');
  const header=el('div',null,'buy-front-head');
- header.append(markCurrentBuy(el('h3',row.name||row.symbol),available&&decision==='BUY'?buyNameExpires(c,'delivery'):0),decisionBadge(decision));
+ const heading=markCurrentBuy(el('h3',row.name||row.symbol),available&&decision==='BUY'?buyNameExpires(c,'delivery'):0);
+ if(available&&decision==='WATCH')heading.classList.add('current-watch-name');
+ header.append(heading,decisionBadge(decision));
  card.append(header,el('p',row.symbol+' · NSE'+(!row.directoryOnly&&c.evaluated?' · Session '+c.evaluated:''),'muted'));
- if(row.directoryOnly){card.append(el('p',row.reason,'muted'));set('deliveryLookupResult',[card]);return}
+ if(row.directoryOnly){card.append(el('p',row.reason,'muted'),growwLink(row));set('deliveryLookupResult',[card]);return}
  const summary=!available?'Latest session is not verified. Any score below is historical, not a current BUY.':row.reason;
  card.append(el('p',summary,'muted'));
  const score=el('p',null,'lookup-score');
@@ -1013,11 +1089,15 @@ function drawStock(d,c){
  const points=list(obj(c.snap.charts)[r.symbol]), now=sig.current_price??sig.price??outcome?.last_price??points.at(-1)?.price, move=isNum(r.entry)&&Number(r.entry)>0&&isNum(now)?100*(Number(now)/Number(r.entry)-1):null;
  const det=el('details');det.dataset.symbol=r.symbol;det.open=open.has(r.symbol);const title=el('summary',r.symbol);const fresh=watch?c.ready:(Boolean(sig.sym??sig.symbol)&&c.live);
  if(fresh&&!watch&&r.side==='BUY')markCurrentBuy(title,buyNameExpires(c,mode));
+ if(fresh&&watch)title.classList.add('current-watch-name');
  title.append(b(fresh?r.side:'Logged / last snapshot',fresh?colorFor(r.side):'neutral'));if(isDelivery())title.append(b('DELIVERY','neutral'));
  const articles=list(obj(sig.news).articles);if(articles.some(a=>validAge(headlineAge(a.published),1440)))title.append(b('NEW','neutral'));
  det.append(title,el('p',isDelivery()?'NSE session: '+(r.session||String(r.time_ist||'').slice(0,10)||'Unavailable')+' · Horizon: '+(isNum(sig.horizon_sessions)?num(sig.horizon_sessions)+' sessions':'Not recorded'):'Signal / candidate time: '+timestr(r.time_ist), 'muted'));
  if(outcome)det.append(el('p','Lifecycle: '+(outcome.result??outcome.status??'Unknown')+' · Last tracked session: '+(outcome.last_session??'Unavailable')+' · '+pct(outcome.change_pct),'muted'));
  const prices=el('div',null,'grid');prices.append(tile('Entry',money(r.entry)),tile('Last completed price',money(now),isNum(move)?pct(move)+' vs entry':'Not a live quote'),tile('Stop-loss',money(r.stop)),tile('Target 1',money(r.target1)),tile('Target 2',money(r.target2)),tile(sig.setup==='EARLY_5M'?'First candle high':'Breakout level',money(sig.breakout)));det.append(prices);
+ if(!watch&&r.side==='BUY'&&isNum(r.score)){
+  const score=el('p','Recorded rules score: ');score.append(scoreChip(r.score));det.append(score);
+ }
  if(sig.setup==='EARLY_5M')det.append(el('p','Early momentum setup. Not a confirmed 15-minute breakout.','muted'));
  const checks=obj(sig.checklist), ul=el('ul',null,'checklist');for(const [k,label] of Object.entries(isDelivery()?dailyChecks:checkLabels)){const state=checks[k], item=el('li');item.append(el('span',label),b(state===true||state==='PASS'?'PASS':state===false||state==='FAIL'?'FAIL':'Not recorded',state===true||state==='PASS'?'good':state===false||state==='FAIL'?'bad':'neutral'));ul.append(item)}
  const sec=obj(sig.sector), sector=sec.name??(typeof sig.sector==='string'?sig.sector:'Not recorded'), sectorChange=obj(obj(d.indices)[sec.index_key]).session_change??sig.sector_change;
