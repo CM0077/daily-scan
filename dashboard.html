@@ -28,6 +28,17 @@ a{color:var(--accent);text-underline-offset:.18em}
 .current-watch-name,.current-watch-name:visited{color:var(--yellow);font-weight:700}
 .score-chip{display:inline-block;background:var(--accent-fill);color:var(--ink);border:1px solid var(--border);border-radius:5px;padding:.08rem .32rem;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
 .groww-search-hint{font-size:.72em;color:var(--muted);margin-left:.25em}
+.watch-row{cursor:pointer}.watch-row:hover td,.watch-row-open td{background:var(--panel-2)}
+.watch-row-cell{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.watch-setup-toggle{display:inline-flex;align-items:center;gap:.4rem;background:transparent;border:0;padding:.35rem .15rem;font-weight:750;color:var(--yellow);text-align:left;white-space:nowrap}
+.watch-setup-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.watch-setup-toggle::before{content:'▸';color:var(--muted)}.watch-setup-toggle[aria-expanded="true"]::before{content:'▾'}
+.watch-groww{font-size:.75rem;white-space:nowrap}
+.watch-detail-cell{padding:0!important;white-space:normal!important;background:var(--panel-2)}
+.watch-setup{padding:.85rem;max-width:calc(100vw - 46px);min-width:0;white-space:normal;overflow-wrap:anywhere}
+.watch-setup .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,112px),1fr));gap:.5rem}
+.watch-setup .tile strong{font-size:.98rem}.watch-setup .checklist{margin:.4rem 0}
+.watch-setup .watch-setup-note{margin:.5rem 0;line-height:1.5}
 button,input,select{font:inherit;color:var(--ink);background:var(--panel-2);border:1px solid var(--border);border-radius:7px;padding:.52rem .65rem}
 button,summary{cursor:pointer}button:disabled{opacity:.52;cursor:default}
 :where(button,a,summary,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -792,6 +803,9 @@ function homeBuys(d,c){
  if(!rows.length&&c.archivedReady)rows.push(...ranked(c));
  return {kind:rows.length?'logged':'empty',date,rows};
 }
+function strategySectionUrl(strategy,section,href=location.href){
+ const url=new URL(href);url.searchParams.set('mode',strategy);url.hash=section;return url.href;
+}
 const frontBuyPreview=rows=>rows.slice(0,3);
 let frontRenderKey='';
 function drawFrontBuys(){
@@ -821,12 +835,10 @@ function drawFrontBuys(){
    t.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((cell,i)=>{cell.dataset.label=headers[i]}));
    region.append(t);card.append(region);
   }
-  const canViewHistory=v.kind!=='current';
-  const more=el('a',canViewHistory?(moreRows?'View all in history →':'Signal history →'):'All BUYs →','buy-front-more');
-  more.href='?mode='+strategy+(canViewHistory?'#history':'#live');
-  more.setAttribute('aria-label',(canViewHistory?'Open ':'See all ')+title+(canViewHistory?' history':' signals'));
+  const more=el('a','Signal History →','buy-front-more');
+  more.href=strategySectionUrl(strategy,'history');
+  more.setAttribute('aria-label','Open '+title+' signal history');
   const actions=el('div',null,'buy-front-actions');actions.append(more);
-  if(strategy==='delivery'){const lookup=el('a','Stock lookup →','buy-front-more');lookup.href='?mode=delivery#stocks';actions.append(lookup)}
   card.append(actions);
   return card;
  });
@@ -897,6 +909,10 @@ function drawSavedOwnerScan(){
   el('p','Historical result only · '+saved.status+' · No live alerts from this record.','muted'),
   savedStockLine('Recorded BUY signals',saved.buys,true),
   savedStockLine('Recorded watchlist',saved.watch,mode==='delivery'));
+ const active=scans(currentModel(),mode);
+ if(saved.watch.length&&active.ready&&timestamp(active.snap.candle_end)===saved.end&&list(active.snap.watches).length){
+  const setup=el('a','Open WATCH setups →');setup.href=strategySectionUrl(mode,'watchlist');panel.lastElementChild.append(setup);
+ }else if(saved.watch.length)panel.lastElementChild.append(empty('Saved names only. Current setup details require a verified WATCH snapshot.'));
 }
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
  drawSavedOwnerScan();
@@ -904,7 +920,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  const completeStats=shown&&(!isDelivery()||ov.ready||ov.archivedReady);
  const scanLabel=ov.live?'Latest complete scan':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
  plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
- plain('watchIntro',isDelivery()?'Daily-chart setups near 20-session resistance. A watch is not a BUY. Updates use completed daily candles.':'Watchlist candidates are not BUY signals. Early momentum checks start at 9:20 AM IST; confirmed opening-range checks start at 9:35 AM IST. Both require completed candles.');
+ plain('watchIntro',(isDelivery()?'Daily-chart setups near 20-session resistance. Updates use completed daily candles.':'Candidates use completed five-minute candles. Early checks begin at 9:20 AM IST, confirmed opening-range checks at 9:35 AM IST.')+' Tap a stock row to expand its setup. Groww opens separately. WATCH is not a BUY.');
  plain('marketModeNote',(ownerView()?'Upstox NSE index feed · ':'Shared NSE index feed · ')+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
  set('indexTiles',compactQuotes(d,idx,overviewDate(c.local),c.local.day));
  set('marketTiles',q);
@@ -914,7 +930,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  set('liveState',[decisionBadge(c.decision),el('span',c.reason+(m.reason&&!c.ready?' '+m.reason:''),'decision-note')]);
  showAll(c);
  const watch=c.ready?list(s.watches):[];
- set('watchRows',[table(['Stock','Status','Last completed price',isDelivery()?'20-session resistance':'Opening-range high','Relative volume','Score'],watch.map(w=>[watchStockLink(w),b('WATCH','wait'),money(w.price??w.current_price),money(w.breakout),isNum(w.rvol??(!isDelivery()?w.score:null))?num(w.rvol??w.score,2)+'×':'—',watchScore(w,isDelivery())]),c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.')]);
+ drawWatchlist(watch,c,isDelivery());
  const br=obj(s.breadth),up=br.up??br.advances,down=br.down??br.declines,flat=br.flat??br.unchanged;plain('breadth',isNum(up)?'Shortlist breadth vs previous close: '+num(up)+' advances · '+num(down)+' declines · '+num(flat)+' unchanged of '+num(br.universe??br.sample)+' evaluated.':'Shortlist breadth is unavailable.');
  const groups=[['gainers','Top gainers'],['losers','Top losers'],['active','Most active by traded value']];
  set('movers',groups.map(([k,l])=>{const box=el('div',null,'tile');const vals=list(m[k]);box.append(el('h3',l),table(['Stock',k==='active'?'Traded value':'Change'],vals.map(x=>[x.symbol,k==='active'&&isNum(x.turnover)?'₹'+num(x.turnover/10000000,2)+' cr':pct(x.change)]),'No completed values.'));return box}));
@@ -922,6 +938,105 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
 }
 const checkLabels={vwap:'VWAP confirmation',ema:'EMA 9/20/50 alignment',orb:'Opening-range breakout',opening_move:'Early opening momentum',rvol:'Relative volume threshold',rsi:'RSI within required range',macd:'MACD momentum',adx:'ADX strength threshold',nifty:'Nifty trend confirmation'};
 const dailyChecks={liquidity:'Average daily traded value',ema_trend:'Daily EMA 20 / 50 / 200 trend',weekly_trend:'Weekly trend confirmation',benchmark:'Nifty daily trend',rsi:'Daily RSI in range',macd:'Daily MACD momentum',adx:'Daily ADX strength',rvol:'Daily relative volume',breakout:'20-session resistance breakout',atr_extension:'Breakout extension within ATR'};
+// Watch candidates are read-only. They never acquire BUY levels or orders by opening a row.
+const openWatchSetups=new Set();
+function watchSetupData(w,c,delivery){
+ const symbol=String(w.symbol??w.sym??'');
+ const related=list(delivery?c.snap.lookup:c.snap.technical_rows).find(row=>(row.symbol??row.sym)===symbol)||{};
+ // Both rows originate in this exact snapshot; the watch row takes precedence.
+ const info={...related,...w,checklist:{...obj(related.checklist),...obj(w.checklist)}};
+ return {symbol,info,delivery,price:info.price??info.current_price,breakout:info.breakout,
+  rvol:info.rvol??(!delivery?info.score:null),score:delivery?info.score:null};
+}
+function watchSetupMetrics(setup){
+ const {info,delivery,price,breakout,rvol,score}=setup;
+ const validPrice=isNum(price)&&Number(price)>0,validLevel=isNum(breakout)&&Number(breakout)>0;
+ const gap=validPrice&&validLevel?100*(Number(breakout)-Number(price))/Number(price):null;
+ const fields=[
+  ['Last completed price',money(price),validPrice],
+  [delivery?'20-session resistance':'Opening-range high',money(breakout),validLevel],
+  ['Distance to level',gap==null?'—':num(Math.abs(gap),2)+'% '+(gap>0?'below':gap<0?'above':'at level'),gap!=null],
+  ['Relative volume',num(rvol,2)+'×',isNum(rvol)],
+  ['RSI',num(info.rsi,1),isNum(info.rsi)],['ADX',num(info.adx,1),isNum(info.adx)],
+  ['ATR',money(info.atr),isNum(info.atr)],['ATR %',num(info.atr_pct,2)+'%',isNum(info.atr_pct)],
+  ['EMA 9',money(info.ema9),isNum(info.ema9)],['EMA 20',money(info.ema20),isNum(info.ema20)],
+  ['EMA 50',money(info.ema50),isNum(info.ema50)],['EMA 200',money(info.ema200),isNum(info.ema200)],
+  ['VWAP',money(info.vwap),isNum(info.vwap)],['MACD histogram',num(info.macd_hist,3),isNum(info.macd_hist)],
+  ['Avg daily turnover','₹'+num(info.turnover_cr,1)+' cr',isNum(info.turnover_cr)],
+  ['Relative strength vs Nifty',num(info.edge,2)+' pp',isNum(info.edge)],
+  ['Horizon',num(info.horizon_sessions)+' sessions',isNum(info.horizon_sessions)],
+  ['Rules score',num(score,1),isNum(score)]
+ ];
+ return fields.filter(x=>x[2]);
+}
+function watchSetupChecks(setup){
+ const names=setup.delivery?dailyChecks:checkLabels,checks=setup.info.checklist;
+ return Object.entries(names).map(([key,label])=>{
+  const state=checks[key];return [label,state===true||state==='PASS'?'PASS':state===false||state==='FAIL'?'FAIL':'Not recorded'];
+ });
+}
+function buildWatchSetup(w,c,delivery){
+ const x=watchSetupData(w,c,delivery),info=x.info,box=el('div',null,'watch-setup');
+ const top=el('div',null,'buy-front-head');
+ top.append(el('h3',x.symbol+' · '+(delivery?'Delivery':'Intraday')+' WATCH setup'),b('WATCH','wait'));
+ box.append(top,el('p','Completed scan: '+timestr(c.snap.time_ist)+' · Not a BUY signal.','muted'));
+ const fields=watchSetupMetrics(x);
+ if(fields.length){const grid=el('div',null,'grid');for(const [name,value] of fields)grid.append(tile(name,value));box.append(grid);}
+ else box.append(empty('Detailed metrics were not published for this candidate.'));
+ const reason=typeof info.reason==='string'?info.reason:'';
+ if(reason)box.append(el('p',reason,'watch-setup-note'));
+ const checks=watchSetupChecks(x);
+ if(checks.some(([,status])=>status!=='Not recorded')){
+  const ul=el('ul',null,'checklist');
+  for(const [label,status] of checks){const li=el('li');li.append(el('span',label),b(status,status==='PASS'?'good':status==='FAIL'?'bad':'neutral'));ul.append(li)}
+  box.append(el('h3','Setup conditions'),ul);
+ }else box.append(empty('The scanner did not publish individual setup checks for this row.'));
+ box.append(el('p','Watch only: no BUY entry, stop-loss or targets are issued for this setup.','watch-setup-note muted'));
+ if(delivery&&ownerView()&&info.research)ownerDailyCard(box,info.research);
+ const plot=closingChart(c.snap,x.symbol,delivery?'delivery':'intraday');if(plot)box.append(plot);
+ box.append(growwLink({...w,symbol:x.symbol}));
+ return box;
+}
+function drawWatchlist(watches,c,delivery){
+ const strategy=delivery?'delivery':'intraday',prefix=strategy+':';
+ const rows=watches.filter(w=>typeof (w.symbol??w.sym)==='string'&&(w.symbol??w.sym).length);
+ const keys=new Set(rows.map(w=>prefix+(w.symbol??w.sym)));
+ for(const key of openWatchSetups)if(key.startsWith(prefix)&&!keys.has(key))openWatchSetups.delete(key);
+ if(!rows.length){set('watchRows',[empty(c.ready?'No candidates available in this scan.':'No fresh watchlist has been published.')]);return}
+ const headers=['Stock','Status','Last completed price',delivery?'20-session resistance':'Opening-range high','Relative volume','Score'];
+ const active=document.activeElement?.dataset?.watchKey;
+ const controls=[];
+ const tableNode=table(headers,rows.map((w,index)=>{
+  const symbol=w.symbol??w.sym,key=prefix+symbol,cell=el('div',null,'watch-row-cell');
+  const button=el('button',symbol+' · Setup','watch-setup-toggle');
+  button.type='button';button.dataset.watchKey=key;
+  button.setAttribute('aria-expanded','false');button.setAttribute('aria-controls','watch-detail-'+strategy+'-'+index);
+  const link=growwLink({...w,symbol});link.classList.add('watch-groww');
+  link.textContent=growwDestination(symbol,w.groww_url).direct?'Groww ↗':'Search Groww ↗';
+  cell.append(button,link);controls.push({key,button,w});
+  return [cell,b('WATCH','wait'),money(w.price??w.current_price),money(w.breakout),
+   isNum(w.rvol??(!delivery?w.score:null))?num(w.rvol??w.score,2)+'×':'—',watchScore(w,delivery)];
+ }));
+ const dataRows=[...tableNode.querySelectorAll('tbody tr')];
+ dataRows.forEach((row,index)=>{
+  const {key,button,w}=controls[index];
+  row.classList.add('watch-row');
+  const detail=el('tr');detail.id='watch-detail-'+strategy+'-'+index;
+  const td=el('td',null,'watch-detail-cell');td.colSpan=headers.length;detail.append(td);
+  row.after(detail);
+  const render=()=>{
+   const open=openWatchSetups.has(key);
+   detail.hidden=!open;button.setAttribute('aria-expanded',String(open));row.classList.toggle('watch-row-open',open);
+   td.replaceChildren(...(open?[buildWatchSetup(w,c,delivery)]:[]));
+  };
+  const toggle=()=>{if(openWatchSetups.has(key))openWatchSetups.delete(key);else openWatchSetups.add(key);render()};
+  button.onclick=toggle;
+  row.onclick=e=>{if(!e.target.closest('a,button,input,select,textarea'))toggle()};
+  render();
+ });
+ set('watchRows',[tableNode]);
+ if(active){controls.find(x=>x.key===active)?.button.focus({preventScroll:true})}
+}
 function closingChart(snapshot,symbol,strategy){
  const daily=strategy==='delivery',store=obj(snapshot.price_history);
  const data=list(obj(store.close)[symbol]),sessions=list(store.sessions);
@@ -1689,6 +1804,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ownerTime
 function pauseForSignIn(){
  signInRequired=true;
  savedOwnerScans.clear();
+ openWatchSetups.clear();
  model={};
  impactEdition=null;
  lastDashboardCheck=0;
