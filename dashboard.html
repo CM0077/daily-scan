@@ -446,7 +446,7 @@ document.addEventListener('click',e=>{if(!$('moreNav').contains(e.target))$('mor
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('moreNav').open){$('moreNav').open=false;$('moreNav').querySelector('summary').focus()}});modeButtons();showRoute();
 function theme(name){document.documentElement.dataset.theme=name;$('theme').textContent='Switch to '+(name==='dark'?'light':'dark')+' mode';cache.put('nse-theme',name)}
 theme(cache.get('nse-theme')==='light'?'light':'dark');$('theme').onclick=()=>theme(document.documentElement.dataset.theme==='dark'?'light':'dark');
-let model={}, failed=false, loading=false;
+let model={}, failed=false, loading=false, signInRequired=false;
 function currentModel(which=mode){
  if(which==="intraday")return model;
  return {now:model.now,indices:model.indices,holidays:model.holidays,calendar_years:model.calendar_years,...obj(model.delivery)};
@@ -1122,7 +1122,7 @@ function drawImpactFeed(checkedId,storiesId){
  $(storiesId).scrollTop=scrollPosition;
 }
 async function refreshImpact(){
- if(impactBusy)return;
+ if(signInRequired||impactBusy)return;
  impactBusy=true;
  try{
   for(const endpoint of [impactFeed,'market-impact.json']){
@@ -1532,15 +1532,30 @@ function drawRefresh(now=Date.now()){
 }
 function armRefresh(){
  clearTimeout(refreshTimeout);
- if(!document.hidden&&!loading)refreshTimeout=setTimeout(()=>{if(!document.hidden)refresh()},Math.max(0,nextRefreshAt-Date.now()));
+ if(!signInRequired&&!document.hidden&&!loading)refreshTimeout=setTimeout(()=>{if(!document.hidden)refresh()},Math.max(0,nextRefreshAt-Date.now()));
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ownerTimeChanged())render();clearExpiredBuyMarks();drawRefresh();armRefresh()});
-async function refresh(){if(loading)return;clearTimeout(refreshTimeout);loading=true;nextRefreshAt=Date.now()+DASHBOARD_REFRESH_MS;drawRefresh();
+function pauseForSignIn(){
+ signInRequired=true;
+ savedOwnerScans.clear();
+ model={};
+ impactEdition=null;
+ lastDashboardCheck=0;
+ for(const child of document.body.children)child.hidden=true;
+ const box=el('section');box.id='ownerSignIn';box.setAttribute('role','alert');
+ box.style.cssText='max-width:28rem;margin:12vh auto;padding:1.5rem';
+ const link=el('a','Sign in to Daily Scan');link.href='/';
+ const retry=el('a','Reopen the owner dashboard');retry.href=location.href;
+ box.append(el('h2','Owner sign-in required'),el('p','Updates are paused. Sign in with your owner account to continue.'),link,el('p','Already signed in?','muted'),retry);
+ document.body.append(box);
+ link.focus();
+}
+async function refresh(){if(loading||signInRequired)return;clearTimeout(refreshTimeout);loading=true;nextRefreshAt=Date.now()+DASHBOARD_REFRESH_MS;drawRefresh();
  const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];
  let result=null;try{for(const endpoint of endpoints){try{const sep=endpoint.includes('?')?'&':'?';const response=await fetch(endpoint+sep+'_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(8000):undefined});if(!response.ok){
-   if(ownerView()&&[401,403].includes(response.status)){
-    savedOwnerScans.clear();
-    model={};
+   if(location.pathname==='/owner'&&[401,403].includes(response.status)){
+    pauseForSignIn();
+    break;
    }
    continue;
   }
@@ -1559,7 +1574,7 @@ $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentMo
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
 for(const id of ['historyFilter','historyDate','historySide'])$(id).addEventListener('input',()=>{outcomePage=0;drawHistory(currentModel())});
- render();setInterval(()=>{if(overviewDate(session())!==overviewDay||ownerTimeChanged())render();else clock();ownerHealth();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
+ render();setInterval(()=>{if(signInRequired)return;if(overviewDate(session())!==overviewDay||ownerTimeChanged())render();else clock();ownerHealth();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
 </script>
 </body>
 </html>
