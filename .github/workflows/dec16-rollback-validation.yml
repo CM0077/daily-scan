@@ -1,0 +1,26 @@
+name: Dec 16 rollback validation (isolated)
+on:
+  push:
+    branches: [rollback/dec16-delivery-staging]
+    paths: ['.github/workflows/dec16-rollback-validation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-delivery-engine:
+    if: github.ref == 'refs/heads/rollback/dec16-delivery-staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 34705ffbe182d61e5f8f76efcee275dd55c561e0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact engine revision
+        run: test "$(git rev-parse HEAD)" = "34705ffbe182d61e5f8f76efcee275dd55c561e0"
+      - run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
+      - name: Validate Dec 16 scanner without live credentials
+        run: python -m unittest discover -s tests -p 'test_upstox*.py' -v
