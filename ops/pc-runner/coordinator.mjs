@@ -1,3 +1,4 @@
+import {FullFeed, checkFullFeed} from './full-feed.mjs';
 // Private coordinator. No scans until both the portal and the coordinator agree.
 const IST=330*60000, TTL=90_000;
 const actorKeys={pc:'PC_KEY',cloud:'CLOUD_KEY'};
@@ -74,6 +75,17 @@ async function connections(env, requireExclusive=true) {
 }
 export class Coordinator {
  constructor(state,env,clock=Date.now){this.state=state;this.env=env;this.clock=clock;this.tail=Promise.resolve()}
+ maintainFeed(lease,keys=[]){
+  if(!this.feed || this.feed.day!==lease.day || this.feed.stopped){
+   this.feed?.stop();
+   this.feed=new FullFeed(this.env,this.clock,lease.day);
+  }
+  for(const key of keys){
+   if(this.feed.keys.size<280)this.feed.keys.add(key);
+  }
+  const pending=this.feed.maintain(lease);
+  if(pending)this.state.waitUntil(pending);
+ }
  // Serialize acquisition, preference and publication; reads can run concurrently.
  /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
  serial(fn){const p=this.tail.then(fn,fn);this.tail=p.then(()=>{},()=>{});return p}
@@ -85,8 +97,16 @@ export class Coordinator {
   let {lease,preference}=old;
   const alive=lease&&lease.until>now&&lease.day===s.day;
   const valid=alive&&lease.actor===actor&&lease.id===body.id&&lease.mode===body.mode;
-  if(body.op==='probe')return json({connected:await connections(this.env,false),exclusive:await connections(this.env)});
-  if(body.op==='status')return json({enabled:this.env.HYBRID_ACTIVE==='yes',ready:this.env.HYBRID_ACTIVE==='yes'&&await connections(this.env),preference,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
+  if(body.op==='probe'){
+   const report={connected:await connections(this.env,false),exclusive:await connections(this.env)};
+   if(actor==='cloud'&&report.exclusive&&!alive&&this.env.HYBRID_ACTIVE==='yes'&&this.state.waitUntil){
+    report.fullFeed=await checkFullFeed(this.env,this.clock,s.day);
+   }
+   return json(report);
+  }
+  if(body.op==='status')return json({enabled:this.env.HYBRID_ACTIVE==='yes',ready:this.env.HYBRID_ACTIVE==='yes'&&await connections(this.env),preference,
+   feed:this.feed&&!this.feed.stopped?{connected:!!this.feed.socket,subscribed:this.feed.sent.size,
+    hits:this.feed.hits,rest:this.feed.misses}:null,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
   if(body.op==='preference'){
    if(actor!=='pc'||!preferences.has(body.preference))return json({error:'invalid preference'},403);
    // Do not interrupt a scan already underway. Preference is applied on the next acquisition.
@@ -119,11 +139,35 @@ export class Coordinator {
    if(preference==='AUTO'&&actor==='cloud'&&body.mode!=='intraday'&&s.m<(body.mode==='close'?936:972))return json({error:'PC report priority'},409);
    if(!await connections(this.env))return json({error:'cutover pending'},503);
    lease={id:crypto.randomUUID(),actor,mode:body.mode,day:s.day,until:now+TTL};
-   await store.put('control',{preference,lease});return json(lease);
+   await store.put('control',{preference,lease});
+   this.feed?.stop();
+   this.feed=null;
+   return json({...lease,fullFeed:body.mode==='intraday'});
   }
   if(!valid)return json({error:'lease expired'},409);
-  if(body.op==='renew'){lease.until=now+TTL;await store.put('control',{preference,lease});return json(lease)}
-  if(body.op==='release'){await store.put('control',{preference,lease:null});return json({ok:true})}
+  if(body.op==='bars'&&lease.mode==='intraday'){
+   const candles={};
+   if(this.feed?.socket){
+    for(const key of this.feed.sent){
+     const snapshot=this.feed.bars.completed(key,now);
+     if(snapshot)candles[key]=snapshot.data.candles;
+    }
+    this.feed.hits+=Object.keys(candles).length;
+   }
+   return json({boundary:Math.floor(now/300000)*300000,candles});
+  }
+  if(body.op==='renew'){
+   lease.until=now+TTL;
+   await store.put('control',{preference,lease});
+   if(lease.mode==='intraday'){
+    const keys=body.instruments;
+    const validKeys=Array.isArray(keys)&&keys.length<=280&&keys.every(key=>typeof key==='string'&&
+     /^(?:NSE_EQ\|[A-Z0-9]{12}|NSE_INDEX\|(?:Nifty (?:50|Bank|IT|Auto|Pharma|FMCG|Metal|Realty|Energy)|India VIX))$/.test(key));
+    if(this.feed||validKeys)this.maintainFeed(lease,validKeys?keys:[]);
+   }
+   return json(lease);
+  }
+  if(body.op==='release'){this.feed?.stop();await store.put('control',{preference,lease:null});return json({ok:true})}
   return json({error:'unknown operation'},400);
  }
  async bridge(body,actor,canWait=true){
@@ -139,6 +183,26 @@ export class Coordinator {
   if(!/^https:\/\/[a-z0-9.-]+\.pages\.dev$/.test(this.env.BRIDGE_ORIGIN||'')||!this.env.BACKEND?.fetch)return json({error:'bridge unavailable'},503);
   // Keep the Upstox candle pause across restarts and PC/cloud lease changes.
   const candle=path==='read'&&typeof payload.path==='string'&&payload.path.startsWith('/v3/historical-candle/')&&!payload.resource;
+  // The engine warms the same roster on desktop and cloud. Learn keys from
+  // those validated 5-minute requests, including the benchmark and indices.
+  const match=candle&&l.mode==='intraday'&&payload.path.match(
+   /^\/v3\/historical-candle\/(intraday\/)?(NSE_(?:EQ%7C[A-Z0-9]{12}|INDEX%7C(?:Nifty%20(?:50|Bank|IT|Auto|Pharma|FMCG|Metal|Realty|Energy)|India%20VIX)))\/minutes\/5(\/20\d\d-\d\d-\d\d\/20\d\d-\d\d-\d\d)?$/);
+  let streamKey,feed;
+  if(match&&!!match[1]!==!!match[3]&&this.state.waitUntil&&Object.keys(payload).length===1){
+   const key=decodeURIComponent(match[2]);
+   if(!this.feed||this.feed.stopped||this.feed.day!==l.day)this.maintainFeed(l);
+   feed=this.feed;
+   if(feed.keys.size<280)feed.keys.add(key);
+   if(match[1]&&feed.keys.has(key)){
+    streamKey=key;
+    const cached=feed.socket&&feed.bars.completed(key,now);
+    if(cached){
+     feed.hits++;
+     return json(cached);
+    }
+    feed.misses++;
+   }
+  }
   const warning=path==='result'&&payload.status==='WAIT'&&/^(Upstox rate limit|Upstox candle pause|Shared request budget)/i.test(payload.metrics?.reason||'');
   let pause;
   if(warning){
@@ -217,6 +281,9 @@ export class Coordinator {
     const current=await this.state.storage.get(pauseKey);
     if(current?.until===pause.until)await this.state.storage.put(pauseKey,null);
    });
+  }
+  if(streamKey&&result.status===200&&feed===this.feed&&!feed.stopped){
+   try{feed.bars.seed(streamKey,await result.clone().json(),now)}catch{}
   }
   // An accepted write can precede the stored PDF receipt. Suppress retries only after reading it back.
   if(result.status===200&&path==='state'&&l.mode!=='intraday'&&payload.mode===strategy){

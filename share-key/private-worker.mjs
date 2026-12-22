@@ -233,14 +233,35 @@ async function upstoxPage(req,env,u,request) {
 
 const ownerScanKeys={intraday:'owner-upstox/intraday.json',delivery:'owner-upstox/delivery.json'};
 const candlePath=/^\/v3\/historical-candle\/(?:intraday\/)?NSE_(?:EQ%7C[A-Z0-9]{12}|INDEX%7C(?:Nifty%20(?:50|Bank|IT|Auto|Pharma|FMCG|Metal|Realty|Energy)|India%20VIX))\/(?:minutes\/5|days\/1)(?:\/20\d\d-\d\d-\d\d\/20\d\d-\d\d-\d\d)?$/i;
+// Only the named coordinator service can request an upstream socket.
+async function openFullFeed(env) {
+ try {
+  const auth=await fetch('https://api.upstox.com/v3/feed/market-data-feed/authorize',{
+   headers:{Authorization:'Bearer '+env.UPSTOX_ANALYTICS_TOKEN,Accept:'application/json'},
+   redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(4000)
+  });
+  if(!auth.ok)return reply('Feed unavailable.',auth.status===429?429:502);
+  const {data}=await auth.json();
+  const target=new URL(data.authorized_redirect_uri??data.authorizedRedirectUri);
+  if(target.protocol!=='wss:'||!target.hostname.endsWith('.upstox.com')||
+     target.username||target.password||target.port)return reply('Invalid feed destination.',502);
+  target.protocol='https:';
+  const upstream=await fetch(target,{headers:{Upgrade:'websocket'},redirect:'manual'});
+  if(upstream.webSocket)return new Response(null,{status:101,webSocket:upstream.webSocket});
+ }catch{}
+ return reply('Feed unavailable.',502);
+}
+
 // Called exclusively by the named Worker service entrypoint, never the default fetch route.
 export async function coordinatorRequest(req,env) {
  const u=new URL(req.url), p=u.pathname;
- if(u.origin!=='https://scan-k7m4q9.pages.dev'||u.search||req.method!=='POST'||
+ const stream=p==='/_hybrid/full'&&req.method==='GET'&&req.headers.get('Upgrade')==='websocket';
+ if(u.origin!=='https://scan-k7m4q9.pages.dev'||u.search||(!stream&&req.method!=='POST')||
     req.headers.has('Authorization')||req.headers.has('Cookie'))return reply('Not found.',404);
  if(env.ENABLE_ACCESS!=='yes'||!cfg(env)||!env.PRIVATE?.put||
     !/^[A-Za-z0-9_-]{43}$/.test(env.PUBLISH_TOKEN??'')||!(env.UPSTOX_ANALYTICS_TOKEN?.length>=20))
    return reply('Bridge unavailable.',503);
+ if(stream)return env.HYBRID_ONLY==='yes'?openFullFeed(env):reply('Hybrid inactive.',409);
  if(p==='/_hybrid/ready'){
   await env.PRIVATE.get(ownerScanKeys.intraday,'json');
   return Response.json({bridge:true,exclusive:env.HYBRID_ONLY==='yes'},{headers:{'Cache-Control':'no-store'}});
