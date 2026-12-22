@@ -1,4 +1,4 @@
-name: Private process
+name: Upstox owner scanner
 run-name: Upstox owner scanner (${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'intraday' && (inputs.opening_backup && 'intraday backup' || 'intraday manual') || inputs.mode) || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }})
 
 on:
@@ -17,7 +17,7 @@ on:
         required: true
         default: delivery
       report_backup:
-        description: "Optional IST session date for an idempotent after-close check"
+        description: "Optional IST session date for an idempotent report check"
         type: string
         required: false
       opening_backup:
@@ -25,9 +25,6 @@ on:
         type: boolean
         required: false
         default: false
-
-env:
-  DAILY_SCAN_PRIVATE_ORIGIN: https://scan-k7m4q9.pages.dev
 
 permissions:
   contents: read
@@ -43,125 +40,54 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 358
     steps:
-      - name: Enforce stock scan cutoff
-        id: scan_window
-        env:
-          REQUESTED_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
-        run: |
-          hhmm="$(TZ=Asia/Kolkata date +%H%M)"
-          if [[ "$REQUESTED_MODE" != close ]] && (( 10#$hhmm >= 1700 )); then
-            echo "::notice::No new stock scans at or after 17:00 IST."
-            echo "allowed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "allowed=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v4
-        if: steps.scan_window.outputs.allowed == 'true'
         with:
-          ref: 0f5b8eecfbad114bb15662a7e92226e82df70613
+          ref: 34705ffbe182d61e5f8f76efcee275dd55c561e0
           persist-credentials: false
       - uses: actions/setup-python@v5
-        if: steps.scan_window.outputs.allowed == 'true'
         with:
           python-version: "3.12"
       - name: Install scanner requirements
-        if: steps.scan_window.outputs.allowed == 'true'
         run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
       - name: Validate rules without live credentials
-        if: steps.scan_window.outputs.allowed == 'true'
-        run: python -m unittest discover -s tests -p 'test_provider*.py' -v
+        run: python -m unittest discover -s tests -p 'test_upstox*.py' -v
       - name: Run and publish to the owner-only view
-        if: steps.scan_window.outputs.allowed == 'true'
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
           SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '19 3 * * 1-5' && 'intraday' || (github.event.schedule == '04 10 * * 1-5' || github.event.schedule == '27 10 * * 1-5') && 'close' || 'delivery') }}
-          REPORT_BACKUP: ${{ inputs.report_backup }}
           JOB_EVENT: ${{ github.event_name }}
+          REPORT_BACKUP: ${{ inputs.report_backup }}
           OPENING_BACKUP: ${{ inputs.opening_backup }}
         run: |
           set -euo pipefail
           umask 077
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           hhmm="$(TZ=Asia/Kolkata date +%H%M)"
-          if [[ "$SCAN_MODE" != close ]] && (( 10#$hhmm >= 1700 )); then
-            echo "::notice::No new stock scans at or after 17:00 IST."
+          if (( 10#$hhmm >= 1700 )); then
+            echo "::notice::No new scan at or after 17:00 IST."
             exit 0
           fi
+          if [[ -n "$REPORT_BACKUP" && ( "$SCAN_MODE" == intraday || "$REPORT_BACKUP" != "$(TZ=Asia/Kolkata date +%F)" ) ]]; then exit 0; fi
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
-          if [[ -n "$REPORT_BACKUP" && ( "$SCAN_MODE" == intraday || "$REPORT_BACKUP" != "$(TZ=Asia/Kolkata date +%F)" ) ]]; then exit 0; fi
-          if [[ "$JOB_EVENT" == schedule || "$OPENING_BACKUP" == true || -n "$REPORT_BACKUP" ]]; then
-            python provider_schedule.py "$SCAN_MODE" "$d/skip"
-            if [[ -e "$d/skip" ]]; then exit 0; fi
-          fi
-          if [[ "$SCAN_MODE" == close ]] && (( 10#$hhmm >= 1700 )); then
-            # A late close can render an empty-signal session from its stored
-            # receipts alone. Never fetch a roster, candles or a replay here.
-            python - <<'CLOSE'
-          import json, os
+          if [[ "$SCAN_MODE" != intraday && ( "$JOB_EVENT" != workflow_dispatch || -n "$REPORT_BACKUP" ) ]]; then
+            python - "$d/skip" <<'PYTHON'
           from pathlib import Path
-          from time import sleep
+          import os,sys
           import pandas as pd
-          import provider_audit as qa
-          from provider_owner_job import OwnerJob
-          from provider_data import FeedError
-          from provider_owner_scan import closing_pass
-          from provider_verify import summary
-
-          job = OwnerJob()
-          now = pd.Timestamp.now(tz="Asia/Kolkata")
-          day = str(now.date())
-          expected = f"upstox_intraday_{day}.pdf"
-          if os.environ.get("REPORT_BACKUP") not in ("", day):
-              raise SystemExit("The requested session has ended.")
-          prior = job.state("intraday")
-          if expected in prior.get("report_files", []):
-              print("Report already published.")
-              raise SystemExit(0)
-          print(summary(prior, day))
-          try:
-              print("Delivery PDF already present:", f"upstox_delivery_{day}.pdf" in job.state("delivery").get("report_files", []))
-          except FeedError:
-              print("::warning::Could not verify the Delivery inventory.")
-          holidays = json.loads(Path("calendar_dates.json").read_text())
-          ledger = qa.audit(prior.get("events", []), now, holidays)
-          counts = qa.receipt_counts(ledger, day)
-          if prior.get("healthy_scan_session") != day or counts["timely"] != sum(counts.values()):
-              raise SystemExit("Recovery requires a complete, acknowledged session.")
-          print("Saved records:", len(ledger["trials"]), "experimental candidates,",
-                len(ledger["fills"]), "signal acknowledgements,",
-                len(ledger["forecasts"]), "forecasts")
-          if (ledger["fills"] or ledger["forecasts"] or
-              any(t.get("paper") for t in ledger["trials"].values()) or
-              prior.get("outcome_sessions", {}).get(day) or
-              any(row.get("session") == day and row.get("side") == "BUY"
-                  for row in prior.get("dashboard_history", []))):
-              raise SystemExit("Outcomes require additional prices. Leaving the saved session unchanged.")
-          result = closing_pass(None, {}, now, holidays, prior)
-          # A trial is an experiment, never an entry. Without candles, every
-          # paper outcome must remain missing and outside measured returns.
-          trials = result.get("paper_candidates", [])
-          if (result.get("outcomes") or len(trials) != len(ledger["trials"]) or
-              any(t.get("paper", {}).get("state") != "missing" for t in trials)):
-              raise SystemExit("Recovery would alter a recorded outcome.")
-          if result.get("private_pdf", {}).get("name") != expected or result.get("metrics", {}).get("coverage") != counts:
-              raise SystemExit("Unable to verify the stored-only report.")
-          if str(pd.Timestamp.now(tz="Asia/Kolkata").date()) != day:
-              raise SystemExit("The session date changed.")
-          job.publish(result)
-          for pause in (1, 10, 25, 30):
-              sleep(pause)
-              saved = job.state("intraday")
-              if expected in saved.get("report_files", []):
-                  if qa.receipt_counts(qa.audit_event(saved.get("events", [])), day) != counts:
-                      raise SystemExit("Check the saved receipt count.")
-                  print("Private Intraday PDF verified from existing records only.")
-                  print(summary(saved, day))
-                  break
-          else:
-              raise SystemExit("Missing private report receipt after publication.")
-          CLOSE
-            exit 0
+          from upstox_owner_job import OwnerJob
+          from session_calendar import session_status
+          import json
+          now=pd.Timestamp.now(tz="Asia/Kolkata")
+          mode="intraday" if os.environ["SCAN_MODE"]=="close" else "delivery"
+          allowed,_=session_status(now.date(),json.loads(Path("exchange_holidays.json").read_text()))
+          if not allowed or now.hour<15 or f"upstox_{mode}_{now.date()}.pdf" in OwnerJob().state(mode).get("report_files",[]):
+              Path(sys.argv[1]).touch()
+          PYTHON
+            if [[ -e "$d/skip" ]]; then
+              echo "Already published or outside a verified reporting session."
+              exit 0
+            fi
           fi
           flags=()
           if [[ "$OPENING_BACKUP" == true && "$SCAN_MODE" != intraday ]]; then
@@ -172,7 +98,7 @@ jobs:
             flags+=("--watch")
           fi
           rc=0
-          python provider_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
+          python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
           if (( rc == 2 )); then
             echo "::warning::Owner WAIT published. No completed scan inferred."
             if [[ "$SCAN_MODE" != intraday && ( "$JOB_EVENT" == schedule || -n "$REPORT_BACKUP" ) ]]; then exit 2; fi
@@ -182,10 +108,10 @@ jobs:
             python - "$d/snapshot.json" <<'VERIFY'
           import json,sys
           from pathlib import Path
-          from provider_owner_job import OwnerJob
+          from upstox_owner_job import OwnerJob
           result=json.loads(Path(sys.argv[1]).read_text())
           m=result["metrics"]
-          print("Owner verification",result["mode"],result.get("session"),m.get("liquidity_received"),m.get("eligibility_universe"),m.get("received"),m.get("universe"),len(result.get("historical_sample",{}).get("groups",{})))
+          print("Owner verification",result["mode"],result.get("session"),m.get("liquidity_received"),m.get("eligibility_universe"),m.get("received"),m.get("universe"),len(result.get("replay",{}).get("groups",{})))
           if result.get("private_pdf"):
               from time import sleep
               for pause in (1,10,25,30):
@@ -196,7 +122,7 @@ jobs:
               else:
                   sys.exit("Missing private report receipt after publication")
           VERIFY
-            echo "Owner result published."
+            echo "Owner-only Upstox result published; no shared scanner files changed."
           else
             echo "The entry window ended before a scan could publish."
           fi
