@@ -764,7 +764,42 @@ function compactQuotes(d,keys,day,actualDay=day){return keys.map(([k,n])=>{
  if(dateKey(q.time)!==day||!isNum(q.price))return tile(n,'—','Waiting for today’s quote');
  return tile(n,num(q.price,2),pct(q.session_change)+(day!==actualDay?' · Previous day':q.delayed?' · Delayed':''),Number(q.session_change)>0?'good':Number(q.session_change)<0?'bad':'');
 })}
+// Read-only history. Never substitute saved rows into scans(), alerts or live signals.
+const savedOwnerScans=new Map();
+function drawSavedOwnerScan(){
+ let panel=$('savedOwnerScan');
+ if(!ownerView()){
+  savedOwnerScans.clear();
+  if(panel)panel.remove();
+  return;
+ }
+ for(const strategy of ['intraday','delivery']){
+  const s=obj(currentModel(strategy).snapshot),m=obj(s.metrics);
+  const t=timestamp(s.candle_end),recorded=timestamp(s.time_ist);
+  if(s.mode!==strategy||s.data_source!=='Upstox V3 OHLCV'||historicalScan(s)||
+     !['BUY','WATCH','DO_NOT_BUY'].includes(norm(s.status))||
+     !(m.received>0&&m.universe>=m.received)||!(t<=recorded&&recorded<=Date.now()+60000))continue;
+  if(recorded<(savedOwnerScans.get(strategy)?.recorded??0))continue;
+  const names=rows=>list(rows).map(r=>r?.sym||r?.symbol).filter(Boolean).join(', ')||'None';
+  savedOwnerScans.set(strategy,{recorded,when:timestr(s.candle_end),coverage:m.received+'/'+m.universe,
+    status:String(s.status).replaceAll('_',' '),buys:names(s.signals),watch:names(s.watches)});
+ }
+ const saved=savedOwnerScans.get(mode);
+ if(!saved){if(panel)panel.remove();return}
+ if(!panel){
+  panel=el('details',null,'events-details');
+  panel.id='savedOwnerScan';
+  panel.append(el('summary'),el('div'));
+  $('indexTiles').after(panel);
+ }
+ panel.firstElementChild.textContent='Saved Upstox '+(mode==='delivery'?'Delivery':'Intraday')+' · '+saved.when+' · '+saved.coverage+' stocks';
+ panel.lastElementChild.replaceChildren(
+  el('p','Historical result only · '+saved.status+' · No live alerts from this record.','muted'),
+  el('p','Recorded BUY signals: '+saved.buys),
+  el('p','Recorded watchlist: '+saved.watch));
+}
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
+ drawSavedOwnerScan();
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
  const completeStats=shown&&(!isDelivery()||ov.ready||ov.archivedReady);
  const scanLabel=ov.live?'Latest complete scan':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
