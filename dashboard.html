@@ -870,8 +870,15 @@ function rememberOwnerScan(strategy,s,archived){
  if(prior&&(end<prior.end||(end===prior.end&&recorded<prior.recorded)))return;
  const names=rows=>list(rows).map(r=>archived?{symbol:r}:{symbol:r?.sym||r?.symbol,score:r?.score,groww_url:r?.groww_url})
    .filter(v=>typeof v.symbol==='string'&&v.symbol.length>0);
- savedOwnerScans.set(strategy,{recorded,end,when:timestr(s.candle_end),coverage:m.received+'/'+m.universe,
-   status:String(s.status).replaceAll('_',' '),buys:names(archived?s.buys:s.signals),watch:names(archived?s.watch:s.watches)});
+ const buys=names(archived?s.buys:s.signals),watch=names(archived?s.watch:s.watches);
+ const count=v=>Number.isInteger(v)&&v>=0?v:null;
+ // Dec 16 Intraday rejected_count is received minus featured BUY rows and WATCH rows.
+ // Archived BUY rows may be a featured subset; never report their length as total BUY.
+ const counts={buy:count(m.buy_count)??(archived&&norm(s.status)!=='BUY'?0:null),
+  watch:count(m.watch_count)??(archived?watch.length:null),
+  rejected:count(m.rejected_count)??(archived&&strategy==='intraday'?Math.max(0,m.received-buys.length-watch.length):null)};
+ savedOwnerScans.set(strategy,{recorded,end,day:dateKey(s.candle_end),when:timestr(s.candle_end),coverage:m.received+'/'+m.universe,
+   status:String(s.status).replaceAll('_',' '),buys,watch,counts});
 }
 function savedStockLine(label,rows,scoreAllowed){
  const node=el('p',label+': ');
@@ -920,13 +927,15 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  drawSavedOwnerScan();
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
  const completeStats=shown&&(!isDelivery()||ov.ready||ov.archivedReady);
- const scanLabel=ov.live?'Latest complete scan':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
+ const saved=ownerView()&&!isDelivery()&&!ov.live?savedOwnerScans.get('intraday'):null;
+ const archivedCounts=saved?.day===overviewDate(c.local)?saved.counts:null;
+ const scanLabel=ov.live?'Latest complete scan':archivedCounts?'Saved '+saved.when+' · Not live':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
  plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
  plain('watchIntro',(isDelivery()?'Daily-chart setups near 20-session resistance. Updates use completed daily candles.':'Candidates use completed five-minute candles. Early checks begin at 9:20 AM IST, confirmed opening-range checks at 9:35 AM IST.')+' Tap a stock row to expand its setup. Groww opens separately. WATCH is not a BUY.');
  plain('marketModeNote',(ownerView()?'Upstox NSE index feed · ':'Shared NSE index feed · ')+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
  set('indexTiles',compactQuotes(d,idx,overviewDate(c.local),c.local.day));
  set('marketTiles',q);
- set('signalTiles',[tile('BUY',num(completeStats?(metrics.buy_count??(ov.live?accepted.length:null)):null),scanLabel,ov.live&&accepted.length?'good':''),tile('WATCH',num(completeStats?(metrics.watch_count??(ov.ready?list(ov.snap.watches).length:null)):null),ov.ready?'Near breakout':scanLabel,'wait'),tile('Rejected',num(completeStats?(metrics.rejected_count??metrics.rejected):null),completeStats&&metrics.rejected_count!=null?'Eligible but no setup':'No exact count','bad')]);
+ set('signalTiles',[tile('BUY',num(archivedCounts?archivedCounts.buy:completeStats?(metrics.buy_count??(ov.live?accepted.length:null)):null),scanLabel,ov.live&&accepted.length?'good':''),tile('WATCH',num(archivedCounts?archivedCounts.watch:completeStats?(metrics.watch_count??(ov.ready?list(ov.snap.watches).length:null)):null),archivedCounts?scanLabel:ov.ready?'Near breakout':scanLabel,'wait'),tile('Rejected',num(archivedCounts?archivedCounts.rejected:completeStats?(metrics.rejected_count??metrics.rejected):null),archivedCounts?scanLabel:completeStats&&metrics.rejected_count!=null?'Eligible but no setup':'No exact count','bad')]);
  const status=norm(ov.decision);set('scanOverview',[b(ov.decision,colorFor(status)),el('span',(isDelivery()?'Delivery':'Intraday')+' · '+ov.reason)]);set('decision',[b(ov.decision,colorFor(status)),el('span',' '+ov.reason,'reason')]);$('decision').title=ov.reason;
  plain('dashboardHealth',isDelivery()||!ov.ready?ov.reason:'Feed '+(String(ov.snap.candle_end).match(/[T ](\d{2}:\d{2})/)?.[1]||'—')+' IST · '+(Number.isFinite(ov.candles)?num(Math.max(0,ov.candles),0)+' min old · ':'')+ov.reason);
  set('liveState',[decisionBadge(c.decision),el('span',c.reason+(m.reason&&!c.ready?' '+m.reason:''),'decision-note')]);
@@ -1256,9 +1265,10 @@ function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
 }
 function drawEntryHitRate(){
  const incoming=obj(model.entry_hit_rate),stats=incoming.threshold_pct===2?incoming:{},latest=obj(stats.latest);
+ const overallRate=isNum(stats.rate)?Number(stats.rate):Number.isInteger(stats.hits)&&Number.isInteger(stats.measured)&&stats.measured>0&&stats.hits>=0&&stats.hits<=stats.measured?100*stats.hits/stats.measured:null;
  const ratio=(hits,total)=>num(hits)+'/'+num(total);
  const formatRate=value=>isNum(value)?num(value,1)+'%':'—';
- plain('entryHitValue',formatRate(stats.rate));
+ plain('entryHitValue',formatRate(overallRate));
  const count=Number(stats.sessions)||0, unknown=Number(stats.unmeasured)||0;
  plain('entryHitSample',isNum(stats.measured)&&Number(stats.measured)>0?ratio(stats.hits,stats.measured)+' measured · '+count+(count===1?' session':' sessions')+(unknown?' · '+unknown+' unmeasured':''):unknown?unknown+' unmeasured · no verified rate':'Waiting for completed results');
  const day=String(latest.session??'');
