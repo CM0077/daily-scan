@@ -63,8 +63,12 @@ jobs:
           umask 077
           case "$SCAN_MODE" in intraday|delivery|close) ;; *) exit 1 ;; esac
           hhmm="$(TZ=Asia/Kolkata date +%H%M)"
-          if (( 10#$hhmm >= 1700 )); then
-            echo "::notice::No new scan at or after 17:00 IST."
+          if [[ "$SCAN_MODE" != close ]] && (( 10#$hhmm >= 1700 )); then
+            echo "::notice::No new stock scans at or after 17:00 IST."
+            exit 0
+          fi
+          if [[ "$SCAN_MODE" == close ]] && (( 10#$hhmm >= 1700 )); then
+            echo "::notice::The Dec 16 engine cannot reconstruct close from receipts alone; no late provider reads."
             exit 0
           fi
           if [[ -n "$REPORT_BACKUP" && ( "$SCAN_MODE" == intraday || "$REPORT_BACKUP" != "$(TZ=Asia/Kolkata date +%F)" ) ]]; then exit 0; fi
