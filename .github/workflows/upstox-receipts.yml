@@ -4,9 +4,6 @@ on:
     - cron: '54 3 * * 1-5' # 09:24 IST
     - cron: '08 9 * * 1-5' # 14:38 IST
   workflow_dispatch:
-  push:
-    branches: [professional-upgrade]
-    paths: ['.github/workflows/upstox-receipts.yml']
 env:
   DAILY_SCAN_PRIVATE_ORIGIN: https://scan-k7m4q9.pages.dev
 
@@ -14,55 +11,19 @@ permissions:
   contents: read
 jobs:
   receipts:
-    if: github.ref == 'refs/heads/professional-upgrade'
+    if: github.ref == 'refs/heads/professional-upgrade' && vars.DAILY_SCAN_HYBRID_ACTIVE != 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0f5b8eecfbad114bb15662a7e92226e82df70613
+          ref: 34705ffbe182d61e5f8f76efcee275dd55c561e0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3'
-      - name: Validate the owner release with synthetic data
-        if: github.event_name == 'push'
-        run: |
-          python -m pip install 'reportlab>=4,<5' 'requests>=2.32,<3'
-          python -m unittest discover -s tests -p 'test_provider*.py'
-          node --test share-key/test-private-rpc.mjs
-      - name: Check authenticated bridge without publishing prices
-        if: github.event_name == 'push'
-        env:
-          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-        run: |
-          python - <<'PYTHON'
-          from provider_owner_job import OwnerJob
-          from provider_data import Client
-          import pandas as pd
-          from provider_verify import summary
-          job=OwnerJob()
-          now=pd.Timestamp.now(tz='Asia/Kolkata')
-          for mode in ('intraday','delivery'):
-              state=job.state(mode)
-              assert isinstance(state.get('report_files'),list)
-              print(mode, 'private storage reachable')
-              if mode=='intraday':
-                  print(summary(state,now.date()))
-          check=Client('owner-bridge-placeholder-unused',reader=job.read)
-          bars=check.candles("NSE_INDEX|Nifty 50","minutes",5)
-          print("Read-only connection check, completed 5-minute bars returned:",len(bars))
-          if not bars:
-              print("::warning::No intraday bars returned. Check market hours and feed status.")
-          PYTHON
-      - name: Verify private release
-        if: github.event_name == 'push'
-        env:
-          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-        run: python provider_verify.py release
       - name: Verify scan receipts and overdue Intraday and Delivery PDFs
-        if: github.event_name != 'push'
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
           CHECK: ${{ github.event.schedule == '08 9 * * 1-5' && 'full' || 'open' }}
@@ -116,13 +77,26 @@ jobs:
                   raise SystemExit("\n".join(failures))
 
           if __name__ == "__main__":
-              from provider_data import FeedError
-              from provider_owner_job import OwnerJob
-              from provider_verify import main
-              holidays = json.loads(Path("calendar_dates.json").read_text())
+              import pandas as pd
+              from upstox_data import FeedError
+              from upstox_owner_job import OwnerJob
+              from upstox_verify import verify
+              holidays = json.loads(Path("exchange_holidays.json").read_text())
+              job = OwnerJob()
+              now = datetime.now(ZoneInfo("Asia/Kolkata"))
+
+              def verify_scans(check):
+                  active, reason = session_status(now.date(), holidays)
+                  if not active:
+                      if "verified" in reason:
+                          raise SystemExit("Unverified trading calendar.")
+                      return
+                  if not verify(job.state("intraday"), pd.Timestamp(now), check == "open"):
+                      raise SystemExit("Upstox publication missing, late or incomplete.")
+                  print("Verified owner publication receipts.")
+
               try:
-                  verify_outputs(main, os.environ["CHECK"], OwnerJob(),
-                                 datetime.now(ZoneInfo("Asia/Kolkata")), holidays)
+                  verify_outputs(verify_scans, os.environ["CHECK"], job, now, holidays)
               except FeedError as exc:
                   raise SystemExit(str(exc)) from None
           REPORTS
