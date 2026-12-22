@@ -787,6 +787,7 @@ function drawSavedOwnerScan(){
  let panel=$('savedOwnerScan');
  if(!ownerView()){
   savedOwnerScans.clear();
+  $('ownerReceipt')?.remove();
   if(panel)panel.remove();
   return;
  }
@@ -1228,14 +1229,25 @@ function ownerHealth(){
   line.style.cssText='padding:6px 10px;border-left:3px solid currentColor;background:var(--panel-2);font-size:.82rem';
   $('dashboardHealth').after(line);
  }
+ if(isDelivery()){
+  const d=scans(currentModel(),'delivery'),saved=savedOwnerScans.get('delivery');
+  const label=failed?'Delivery refresh failed':d.ready?'Delivery close verified':'Waiting for a verified Delivery close';
+  const schedule='First scheduled check at 16:10 IST on trading days';
+  const note=[label,saved?'Last completed candle '+saved.when+' · '+saved.coverage+' stocks':'',schedule].filter(Boolean).join(' · ');
+  if(line.textContent!==note)line.textContent=note;
+  line.style.color=failed?'var(--red)':'var(--muted)';
+  return;
+ }
  const attempt=v.entries&&s.status==='WAIT'&&String(s.time_ist||'').slice(0,10)===v.day?String(s.time_ist).slice(11,16):'';
  const late=Boolean(attempt)||(due!==null&&(missing||failed||pastOwnerDeadline(s,v)||s.status==='WAIT'));
  const opening=slots['560']||(v.holiday||['Saturday','Sunday'].includes(v.p.weekday)?'market closed':v.m<563?'pending':'unverified');
  const minutes=Number.isFinite(age(s.candle_end))?Math.floor(age(s.candle_end)):null;
- const counts=Object.values(slots).filter(x=>x==='ok').length;
+ const receipts=Object.values(slots);
+ const counts=receipts.filter(x=>x==='ok').length;
+ const waits=receipts.filter(x=>x==='WAIT').length;
  const hhmm=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0');
  const alert=failed?'WAIT · Refresh failed. Last scan may be out of date.':attempt?'WAIT · '+attempt+' IST · '+(s.metrics?.reason||'Incomplete scan'):late?'WAIT · '+hhmm(due)+(missing?' receipt '+(slots[String(due)]||'unverified'):' overdue or incomplete')+' · '+(minutes===null?'No verified candle':minutes+' min since candle'):'';
- const note=[alert,'09:20 IST '+opening,a.days?counts+'/63 acknowledged on time':'Receipt tracking starts with the upgraded scanner',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
+ const note=[alert,'Intraday · 09:20 IST '+opening,a.days?counts+'/63 on time':'No scan receipts yet',waits?waits+' WAIT':'',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
  if(line.textContent!==note)line.textContent=note;
  line.style.color=(failed||late)?'var(--red)':'var(--muted)';
  const warningId='owner-late-'+v.day+'-'+(attempt||due);
@@ -1509,7 +1521,9 @@ function drawRefresh(now=Date.now()){
  bar.hidden=!v.show;
  bar.value=v.value;
  const d=currentModel(), h=obj(d.system??d.system_health);
- const latestScan=h.last_successful_scan_ist||(isDelivery()?obj(d.snapshot).time_ist:null);
+ const shot=obj(d.snapshot);
+ const completed=ownerView()?Boolean(shot.candle_end)&&shot.status!=='WAIT':isDelivery();
+ const latestScan=h.last_successful_scan_ist||(completed?shot.time_ist:null);
  const hb=h.heartbeat_ist??h.time_ist;
  const stamp=latestScan||hb;
  const ts=timestamp(stamp);
