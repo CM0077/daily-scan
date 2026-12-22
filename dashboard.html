@@ -473,14 +473,15 @@ function overviewDate(local){
 }
 function clock(){const v=session(),s=$('session');
  if(isDelivery()){
-  const last=sessionOf(obj(currentModel().snapshot));
+  const daily=obj(currentModel().snapshot);
+  const last=ownerView()?(daily.status!=='WAIT'&&daily.candle_end?dateKey(daily.candle_end):null):sessionOf(daily);
   const expected=expectedDailySession(v);
   s.textContent=last&&last===expected?'Daily close loaded':'After-close scanner';s.className='badge '+(last&&last===expected?'good':'neutral');
   plain('clock',last?'NSE '+last:'Completed daily candles');
   plain('countdown','Delivery · Daily close only. Positions can span multiple sessions.');
   return;
  }
- s.textContent=v.label;s.className='badge '+(v.open?'good':'neutral');plain('clock',v.p.day+'/'+v.p.month+'/'+v.p.year+' · '+v.p.hour+':'+v.p.minute+' IST');const next=300-(v.m%5)*60-Number(v.p.second);plain('countdown',v.entries?'Next 5-minute candle boundary: '+Math.floor(next/60)+':'+String(next%60).padStart(2,'0')+' · Actual scan can run later.':'Intraday · Entry window 09:20–14:30 IST.')}
+ s.textContent=v.label;s.className='badge '+(v.open?'good':'neutral');plain('clock',v.p.day+'/'+v.p.month+'/'+v.p.year+' · '+v.p.hour+':'+v.p.minute+' IST');const next=300-(v.m%5)*60-Number(v.p.second);plain('countdown',v.entries&&v.m===870?'Final entry candle · Tracking follows.':v.entries?'Next 5-minute candle boundary: '+Math.floor(next/60)+':'+String(next%60).padStart(2,'0')+' · Actual scan can run later.':'Intraday · Entry window 09:20–14:30 IST.')}
 const colorFor=status=>['BUY','TARGET1','TARGET2','REPORT_READY','START'].includes(status)?'good':['SELL','STOP','ERROR','DO_NOT_BUY'].includes(status)?'bad':['WAIT','WATCH','DATA_WARNING'].includes(status)?'wait':'neutral';
 const norm=x=>String(x||'').trim().toUpperCase().replace(/[\s-]+/g,'_');
 function decisionBadge(status){
@@ -663,6 +664,17 @@ const eventAliases={SYSTEM_ONLINE:'START',TARGET_1:'TARGET1',TARGET_2:'TARGET2'}
 const eventTitles={START:'System online',BUY:'BUY signal',WATCH:'Watchlist candidate',DO_NOT_BUY:'No qualifying BUY',TARGET1:'Target 1 reached',TARGET2:'Target 2 reached',STOP:'Stop loss reached',DATA_WARNING:'Data warning',ERROR:'Scanner error',REPORT_READY:'Report ready'};
 function events(d,strategy=mode){return list(d.events??d.alert_events).map(e=>({...e,strategy,key:eventAliases[norm(e.type??e.kind)]??norm(e.type??e.kind),at:e.time_ist??e.time,message:e.message??e.body})).filter(e=>e.id&&e.at).sort((a,b)=>timestamp(b.at)-timestamp(a.at))}
 function eventRows(data){return data.length?data.map(e=>{const n=el('div',null,'rowline');n.append(b(eventTitles[e.key]||e.key||'Event',colorFor(e.key)),el('span',(e.title||e.symbol||'')+(e.message?' · '+e.message:'')),el('small',' · '+timestr(e.at)));return n}):[empty('No events have been published.')]}
+function notificationEvents(strategy){
+ const d=currentModel(strategy),c=scans(d,strategy);
+ return events(d,strategy).filter(e=>{
+  if(!['BUY','DO_NOT_BUY','WATCH'].includes(e.key))return true;
+  const at=timestamp(e.at),bar=timestamp(c.snap.candle_end);
+  if(!c.live||!Number.isFinite(at)||!Number.isFinite(bar)||at<bar)return false;
+  if(e.key==='WATCH')return list(c.snap.watches).some(w=>!e.symbol||e.symbol===(w.symbol??w.sym));
+  if(e.key==='DO_NOT_BUY')return c.decision==='DO NOT BUY';
+  return c.decision==='BUY'&&list(c.snap.signals).some(s=>s.side==='BUY'&&(!e.symbol||e.symbol===s.sym));
+ });
+}
 const seen=new Set((()=>{try{return list(JSON.parse(cache.get('nse-alert-seen')||'[]'))}catch{return []}})());
 const canNotify=()=>('Notification' in window)&&window.isSecureContext;
 function notice(){const supported=canNotify();$('notify').disabled=!supported||Notification.permission==='denied';const active=supported&&Notification.permission==='granted'&&cache.get('nse-browser-alerts')==='on';$('notify').textContent=(active?'Turn off':'Enable')+' browser alerts';plain('notificationState',!supported?'This browser or page does not support secure desktop notifications. Scanner events are still visible in the dashboard.':Notification.permission==='denied'?'Browser permission is blocked. Update the site permission in your browser to enable alerts.':active?'Browser alerts are enabled on this device.':'Browser alerts are off on this device.')}
@@ -819,7 +831,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  const scanLabel=ov.live?'Latest complete scan':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
  plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
  plain('watchIntro',isDelivery()?'Daily-chart setups near 20-session resistance. A watch is not a BUY. Updates use completed daily candles.':'Watchlist candidates are not BUY signals. Early momentum checks start at 9:20 AM IST; confirmed opening-range checks start at 9:35 AM IST. Both require completed candles.');
- plain('marketModeNote','Shared NSE index feed · '+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
+ plain('marketModeNote',(ownerView()?'Upstox NSE index feed · ':'Shared NSE index feed · ')+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
  set('indexTiles',compactQuotes(d,idx,overviewDate(c.local),c.local.day));
  set('marketTiles',q);
  set('signalTiles',[tile('BUY',num(completeStats?(metrics.buy_count??(ov.live?accepted.length:null)):null),scanLabel,ov.live&&accepted.length?'good':''),tile('WATCH',num(completeStats?(metrics.watch_count??(ov.ready?list(ov.snap.watches).length:null)):null),ov.ready?'Near breakout':scanLabel,'wait'),tile('Rejected',num(completeStats?(metrics.rejected_count??metrics.rejected):null),completeStats&&metrics.rejected_count!=null?'Eligible but no setup':'No exact count','bad')]);
@@ -1036,10 +1048,11 @@ function drawHistory(d){const filter=$('historyFilter').value.trim().toUpperCase
 function drawPerformance(d){const rows=Object.entries(obj(d.performance));set('performanceRows',[table(['Period','Report days','Signals','Target hits / measured','Target-hit rate','Average close move','False breakouts','Unresolved','Best recorded setups','Outcomes'],rows.map(([k,stat])=>{const s=obj(stat),f=obj(s.false_breakouts),setups=list(s.setups).map(x=>typeof x==='string'?x:(x.label??x.name??x.setup??'Setup')+(isNum(x.target_hit_rate)?' ('+num(x.target_hit_rate,1)+'%)':'')).slice(0,3).join(', ');return [k,num(s.report_days),num(s.signals),num(s.target_hits)+' / '+num(s.measured),isNum(s.target_hit_rate)?num(s.target_hit_rate,1)+'%':'—',pct(s.average_close_change),num(f.count??f.hits??s.false_breakouts)+' / '+num(f.samples??s.false_breakout_samples),num(s.unresolved??s.missing),setups||'—',Object.entries(obj(s.outcomes)).map(([name,count])=>name+': '+num(count)).join(' · ')||'—']}),'No measured performance report is available.')]);
  const rep=obj(d.backtest);set('replaySummary',Object.keys(rep).length?[el('p','Replay '+(rep.date||rep.day||rep.session||'')+' · '+(rep.status||'Published')),el('p','Signals: '+num(rep.total_signals??rep.signal_count??(Array.isArray(rep.signals)?rep.signals.length:rep.signals))+' · Measured outcomes: '+num(rep.measured??rep.summary?.measured)),el('p',list(rep.warnings).join(' ')||rep.note||rep.warning||'')]:[empty('No machine-readable replay summary has been published.')]);}
 function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
+ if(ownerView())drawOwnerReliability(c.local);else $('ownerReliability')?.remove();
  const isUpstox=model.market_data_source==='Upstox';
  $('scannerRunHistory').href='https://github.com/CM0077/daily-scan/actions/workflows/'+(isUpstox?'upstox-owner.yml':'screener.yml');
  plain('alertChannelNote',isUpstox?'Browser alerts require permission and an open tab. Telegram and email alerts are not connected to the owner-only Upstox scanner.':'Browser alerts require permission and an open tab. Telegram and email are configured separately.');
- set('systemTiles',[tile('Snapshot',timestr(d.now),failed?'Refresh failed':'Export timestamp'),tile('Scanner heartbeat',timestr(h.heartbeat_ist||h.time_ist),h.status||'Heartbeat not published'),tile('Last successful scan',timestr(h.last_successful_scan_ist),s.status||'No scan status'),tile(isDelivery()?'Completed daily session':'Latest Yahoo candle',isDelivery()?(c.lastBar||'Unavailable'):timestr(s.candle_end),isDelivery()?(c.expected?'Expected session '+c.expected:'Calendar not verified'):c.local.open&&Number.isFinite(c.candles)?num(Math.max(0,c.candles),1)+' min old':isNum(m.delay_minutes)?num(m.delay_minutes,1)+' min behind at scan time':'Data delay unavailable'),tile('Missing or stale candles',num(m.missing??m.missing_count??h.missing),'No inference from a failed data request'),tile('Scan coverage',isNum(m.completion_pct)?num(m.completion_pct,1)+'%':'—',isNum(m.universe)?num(m.received??m.downloaded)+' / '+num(m.universe)+' shortlist':'No coverage data')]);plain('systemError',h.last_error?'Last scanner error: '+h.last_error:ownerView()&&s.status==='WAIT'&&m.reason?'Scanner status · '+m.reason:'No scanner error reported in this snapshot.');
+ set('systemTiles',[tile('Snapshot',timestr(d.now),failed?'Refresh failed':'Export timestamp'),tile('Scanner heartbeat',timestr(h.heartbeat_ist||h.time_ist),h.status||'Heartbeat not published'),tile('Last successful scan',timestr(h.last_successful_scan_ist),s.status||'No scan status'),tile(isDelivery()?'Completed daily session':isUpstox?'Latest Upstox candle':'Latest Yahoo candle',isDelivery()?(c.lastBar||'Unavailable'):timestr(s.candle_end),isDelivery()?(c.expected?'Expected session '+c.expected:'Calendar not verified'):c.local.open&&Number.isFinite(c.candles)?num(Math.max(0,c.candles),1)+' min old':isNum(m.delay_minutes)?num(m.delay_minutes,1)+' min behind at scan time':'Data delay unavailable'),tile('Missing or stale candles',num(m.missing??m.missing_count??h.missing),'No inference from a failed data request'),tile('Scan coverage',isNum(m.completion_pct)?num(m.completion_pct,1)+'%':'—',isNum(m.universe)?num(m.received??m.downloaded)+' / '+num(m.universe)+' shortlist':'No coverage data')]);plain('systemError',h.last_error?'Last scanner error: '+h.last_error:ownerView()&&s.status==='WAIT'&&m.reason?'Scanner status · '+m.reason:'No scanner error reported in this snapshot.');
  plain('systemScope',isDelivery()?'Universe: '+(s.universe_source||'Nifty 100')+(isNum(m.eligibility_universe)?' · Daily data: '+num(m.liquidity_received)+' / '+num(m.eligibility_universe)+' · Deep checks: '+num(m.received)+' / '+num(m.universe):''):'Universe: '+(m.scope||'NSE intraday liquidity shortlist')+'.');
  const years=list(d.calendar_years);plain('calendarInfo',years.length?'Loaded scheduled holiday calendar: '+years.join(', ')+'. Special sessions or later exchange amendments may not be reflected.':'No official-year holiday dates loaded in this snapshot.');
  set('calendarRows',[table(['Date (IST)','Scheduled market holiday'],Object.entries(obj(d.holidays)).sort((a,b)=>a[0].localeCompare(b[0])),'No holiday records are available.')]);
@@ -1220,6 +1233,61 @@ function pastOwnerDeadline(s,v){
  const mark=timestamp(v.day+'T00:00:00+05:30')+due*60000;
  return !(timestamp(s.candle_end)>=mark && timestamp(s.time_ist)>=mark);
 }
+function ownerCounts(slots){
+ const counts={ok:0,late:0,wait:0,missing:0};
+ for(let minute=560;minute<=870;minute+=5){
+  const state=slots[String(minute)];
+  counts[state==='ok'?'ok':state==='late'?'late':state==='WAIT'?'wait':'missing']++;
+ }
+ return counts;
+}
+function ownerReadiness(v){
+ const days=obj(ownerSlot(v).a.days),holidays=obj(model.holidays),years=list(model.calendar_years);
+ const intra=new Set(list(model.report_files)),delivery=new Set(list(obj(model.delivery).report_files));
+ const date=new Date(v.day+'T00:00:00Z'),rows=[];
+ let pending=null,unknown=false;
+ for(let n=0;n<90&&rows.length<20;n++,date.setUTCDate(date.getUTCDate()-1)){
+  const day=date.toISOString().slice(0,10);
+  if(!years.includes(day.slice(0,4))){unknown=true;break}
+  if([0,6].includes(date.getUTCDay())||holidays[day])continue;
+  const slots=obj(days[day]),count=ownerCounts(slots);
+  const i=intra.has('upstox_intraday_'+day+'.pdf'),d=delivery.has('upstox_delivery_'+day+'.pdf');
+  const row={day,...count,intraday:i,delivery:d,verified:count.ok===63&&i&&d,
+   recorded:count.missing<63||i||d,opening:slots['560']||'Unverified'};
+  // Leave today's jobs time for their scheduled report retries. Never skip a
+  // missing past weekday, even if the scanner recorded no event for it.
+  if(day===v.day&&(v.m<950||!i||!d)){pending=row;continue}
+  rows.push(row);
+ }
+ let streak=0;
+ for(const row of rows){if(!row.verified)break;streak++}
+ return {rows,pending,streak,unknown};
+}
+function drawOwnerReliability(v){
+ let box=$('ownerReliability');
+ if(!box){box=el('div');box.id='ownerReliability';$('systemTiles').before(box)}
+ const {rows,pending,streak,unknown}=ownerReadiness(v),last=rows[0];
+ const title=el('h3','Upstox reliability · '+(last?streak+'/20 consecutive sessions':'Unverified'));
+ const note=empty('Each session needs all 63 scans on time and both private PDF receipts. A missing session breaks the streak.');
+ const grid=el('div',null,'grid');
+ if(last)grid.append(tile('Last completed session',last.day,last.verified?'Verified':last.recorded?'Incomplete':'Unverified'),
+  tile('Scans on time',last.recorded?last.ok+'/63':'—',last.recorded?last.late+' late · '+last.wait+' WAIT · '+last.missing+' unconfirmed':'No receipts'),
+  tile('Intraday PDF',last.intraday?'Recorded':'Unverified'),tile('Delivery PDF',last.delivery?'Recorded':'Unverified'));
+ const parts=[title,note,grid];
+ if(pending)parts.push(empty('Current session · '+pending.day+' · '+(v.m<560?'Opening pending':v.m<875?'Scans in progress':'Reports pending')+
+  ' · '+pending.ok+'/63 on time · '+(Number(pending.intraday)+Number(pending.delivery))+'/2 PDF receipts'));
+ if(unknown)parts.push(empty('History stops at the first year without a verified NSE calendar.'));
+ if(rows.length){
+  const details=el('details'),scroll=el('div',null,'scroll');
+  details.open=Boolean(box.querySelector('details')?.open);
+  scroll.append(table(['Session','09:20','On time','Late','WAIT','Unconfirmed','Intraday PDF','Delivery PDF'],
+   rows.map(r=>[r.day,r.opening,r.recorded?r.ok+'/63':'—',r.recorded?r.late:'—',r.recorded?r.wait:'—',r.recorded?r.missing:'—',
+    r.intraday?'Yes':'—',r.delivery?'Yes':'—']),''));
+  details.append(el('summary','View session history'),scroll);
+  parts.push(details);
+ }
+ box.replaceChildren(...parts);
+}
 function ownerHealth(){
  if(!ownerView())return;
  const v=session(),s=obj(model.snapshot),{a,slots,due,missing}=ownerSlot(v);
@@ -1239,15 +1307,14 @@ function ownerHealth(){
   return;
  }
  const attempt=v.entries&&s.status==='WAIT'&&String(s.time_ist||'').slice(0,10)===v.day?String(s.time_ist).slice(11,16):'';
- const late=Boolean(attempt)||(due!==null&&(missing||failed||pastOwnerDeadline(s,v)||s.status==='WAIT'));
+ const priorMissing=missing&&due<Math.floor(v.m/5)*5;
+ const late=Boolean(attempt)||(due!==null&&((missing&&!priorMissing)||failed||pastOwnerDeadline(s,v)||s.status==='WAIT'));
  const opening=slots['560']||(v.holiday||['Saturday','Sunday'].includes(v.p.weekday)?'market closed':v.m<563?'pending':'unverified');
  const minutes=Number.isFinite(age(s.candle_end))?Math.floor(age(s.candle_end)):null;
- const receipts=Object.values(slots);
- const counts=receipts.filter(x=>x==='ok').length;
- const waits=receipts.filter(x=>x==='WAIT').length;
+ const totals=ownerCounts(slots),counts=totals.ok,waits=totals.wait;
  const hhmm=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0');
  const alert=failed?'WAIT · Refresh failed. Last scan may be out of date.':attempt?'WAIT · '+attempt+' IST · '+(s.metrics?.reason||'Incomplete scan'):late?'WAIT · '+hhmm(due)+(missing?' receipt '+(slots[String(due)]||'unverified'):' overdue or incomplete')+' · '+(minutes===null?'No verified candle':minutes+' min since candle'):'';
- const note=[alert,'Intraday · 09:20 IST '+opening,a.days?counts+'/63 on time':'No scan receipts yet',waits?waits+' WAIT':'',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
+ const note=[alert,priorMissing?'Earlier '+hhmm(due)+' receipt '+(slots[String(due)]||'unverified'):'','Intraday · 09:20 IST '+opening,a.days?counts+'/63 on time':'No scan receipts yet',waits?waits+' WAIT':'',a.days?ownerReadiness(v).streak+'/20 complete sessions':'Reliability unverified'].filter(Boolean).join(' · ');
  if(line.textContent!==note)line.textContent=note;
  line.style.color=(failed||late)?'var(--red)':'var(--muted)';
  const warningId='owner-late-'+v.day+'-'+(attempt||due);
@@ -1351,13 +1418,20 @@ function ownerTopics(){
 function ownerModelLines(p,c){
  const info=obj(p.learning),rows=list(c.snap.signals).filter(x=>x.side==='BUY'&&isNum(x.paper_probability));
  const out=[el('h3','Walk-forward model · net-positive paper trades'),empty(info.stage||'Waiting for closed paper trades.'),
-  empty(num(info.closed??0)+' settled · '+num(info.tested??0)+' later observations · '+num(info.folds??0)+' test blocks · '+num(info.prospective??0)+' prospective outcomes')];
+  empty(num(info.closed)+' settled · '+num(info.tested)+' later observations · '+num(info.folds)+' test blocks · '+num(info.prospective)+' prospective outcomes')];
  if(info.risk){
   const g=el('div',null,'grid'),r=info.risk;
   g.append(tile('Positive after costs',pct(r.win_pct),r.n+' simulated exits'),tile('Median return',pct(r.median)),tile('Worst trade',pct(r.worst)),tile('Downside deviation',pct(r.downside),'Relative to zero'));
   out.push(g);
  }
  if(list(info.by_regime).length)out.push(table(['Trend at signal','Closed trades','Mean net return'],info.by_regime.map(x=>[x.name,x.n,pct(x.avg)]),''));
+ const k=obj(info.costs);
+ out.push(el('h3','Trading costs'));
+ if(isNum(k.mean)&&isNum(k.doubled)&&isNum(k.n)&&Number(k.n)>0&&isNum(k.days)&&isNum(k.positive)){
+  const g=el('div',null,'grid');
+  g.append(tile('Mean simulated return',pct(k.mean),num(k.n)+' matched trades across '+num(k.days)+' entry dates'),tile('Double fees and slippage',pct(k.doubled),num(k.positive)+' of '+num(k.n)+' remained positive'));
+  out.push(empty('Both averages use the same simulated entries and exits. Trades without fill or exit prices are excluded.'),g);
+ }else out.push(empty('Cost sensitivity has not been supplied by this scan. No rate can be inferred.'));
  if(isNum(info.brier))out.push(empty('Brier error '+num(info.brier,4)+' vs baseline '+num(info.baseline,4)+'. Lower is better.'));
  if(isNum(info.paper_probability_error))out.push(empty('Forward error '+num(info.paper_probability_error,4)+' vs baseline '+num(info.base_probability_error,4)));
  out.push(empty('Score-based logistic regression. Estimates require at least 60 later observations across three blocks and lower error than the historical base rate. No automatic trading or rule changes.'));
@@ -1486,18 +1560,14 @@ function ownerResearch(d,c){
 
   lines.push(el('h3','Paper candidates only'),empty('Neutral requires ≥1 pp vs Nifty and ≥2× volume. Bearish requires ≥2 pp, ≥2.5× volume and ADX ≥25. All normal stock checks still apply.'),
    table(['Stock','Trend','First seen','Result','Net %'],candidates.map(r=>[r.sym,r.bias,timestr(r.time_ist),r.paper?.first||r.paper?.state||'Pending',pct(r.paper?.pct)]),'No paper candidates recorded.'),
-   el('h3','Automated publication history'),table(['Session','09:20','On time','Late / WAIT','No receipt'],Object.entries(obj(a.days)).reverse().map(([day,slots])=>{
-   const vals=Object.values(slots),ok=vals.filter(x=>x==='ok').length;
-   const due=day===c.local.day?Math.min(63,Math.max(0,Math.floor((c.local.m-563)/5)+1)):63;
-   return [day,slots['560']||'Unverified',ok,vals.length-ok,Math.max(0,due-vals.length)];
-   }),'No publication receipts yet.'));
+   Object.assign(el('a','View scan and report history in System Status'),{href:'#system'}));
  }
  $('ownerPaper').replaceChildren(...lines,...ownerModelLines(p,c),...ownerResearchTables(s));
 }
 
 function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);ownerResearch(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
- const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
+ const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed&&!signInRequired)notifyEvents([...notificationEvents('intraday'),...notificationEvents('delivery')]);}
 const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';
 const local=['127.0.0.1','localhost','::1','[::1]'].includes(location.hostname);
 const DASHBOARD_REFRESH_MS=15000;
@@ -1506,6 +1576,7 @@ const refreshClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour
 const INTRADAY_CYCLE_SECONDS=300;
 function scanCycle(local,delivery){
  if(delivery)return {show:false,label:'Delivery scans after market close',value:0};
+ if(local.entries&&local.m===870)return {show:false,label:'Final entry candle',value:0};
  if(!local.open||local.m>=870)return {show:false,label:local.m>=870&&local.open?'Intraday entry window ended':'Intraday scan countdown paused',value:0};
  const elapsed=(local.m%5)*60+Number(local.p.second);
  const left=INTRADAY_CYCLE_SECONDS-elapsed;
