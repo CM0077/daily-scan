@@ -726,6 +726,11 @@ $('pdfPrev').onclick=()=>{const p=pdfPreview;if(p?.document&&p.number>1)drawPdfP
 $('pdfNext').onclick=()=>{const p=pdfPreview;if(p?.document&&p.number<p.document.numPages)drawPdfPage(p,p.number+1)};
 function assets(d){
  const files=list(d.report_files).filter(n=>typeof n==='string'&&/^[-A-Za-z0-9_.]+\.pdf$/.test(n));
+ // The weekly report is published separately from the dated scan inventory.
+ if(location.hostname==='scan-k7m4q9.pages.dev'&&['/','/index.html'].includes(location.pathname)&&
+    !failed&&model.now&&model.market_data_source!=='Upstox'&&!files.includes('learning_latest.pdf')){
+  files.unshift('learning_latest.pdf');
+ }
  const previews=names=>names.map(name=>{
   const row=el('div',null,'pdf-list-row'),button=el('button','Preview','pdf-open');
   button.type='button';button.dataset.report=name;button.setAttribute('aria-label','Preview '+name);

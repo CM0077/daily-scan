@@ -148,15 +148,22 @@ def private_pdf_inventory():
     return {x for x in inventory if isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}\.pdf", x)}
 
 
+def event_list(name, fallback):
+    data = read_json(ROOT / name, [])
+    if not data:
+        data = read_json(ROOT / name, {}).get("events")
+    if not isinstance(data, list) or not data:
+        data = fallback.get("events")
+    return data if isinstance(data, list) else []
+
+
 def delivery_snapshot(reports):
     latest = read_json(ROOT / "delivery_snapshot.json", {})
     rows = signal_rows(ROOT / "delivery_signal_history.csv")
     session = latest.get("session")
     pdfs = sorted({p.name for p in reports.glob("delivery_*.pdf") if p.is_file()} | {p for p in private_pdf_inventory() if p.startswith("delivery_")}, reverse=True)
     replay_paths = sorted(reports.glob("delivery_backtest*.json"), reverse=True)
-    events = read_json(ROOT / "delivery_events.json", [])
-    if not events:
-        events = read_json(ROOT / "delivery_events.json", {}).get("events", []) or latest.get("events", [])
+    events = event_list("delivery_events.json", latest)
     outcomes = read_json(ROOT / "delivery_outcomes.json", [])
     hits = delivery_entry_hit_rate(rows, outcomes, datetime.now(IST).date().isoformat())
     return {"snapshot": latest, "entry_hit_rate": hits, "rows": [r for r in rows if session and (r.get("session") or r["time_ist"][:10]) == session],
@@ -196,9 +203,7 @@ def snapshot():
     outcome_paths = sorted(reports.glob("outcomes_*.json"), reverse=True)
     outcome_date = outcome_paths[0].stem.removeprefix("outcomes_") if outcome_paths else None
     outcomes = read_json(outcome_paths[0], []) if outcome_paths else []
-    events = read_json(ROOT / "events.json", [])
-    if not events:
-        events = read_json(ROOT / "events.json", {}).get("events", []) or latest.get("events", [])
+    events = event_list("events.json", latest)
     return {"performance": performance, "entry_hit_rate": intraday_entry_hit_rate(reports, all_rows, now), "indices": indices, "history_counts": counts, "snapshot": latest,
             "day": day, "now": now.isoformat(timespec="seconds"), "market": market, "rows": rows,
             "history": all_rows[:1000], "history_total": len(all_rows), "holidays": holidays,

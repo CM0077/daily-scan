@@ -40,3 +40,16 @@ class DashboardPayloadTests(unittest.TestCase):
             result = dashboard.snapshot()
         self.assertEqual(result["indices"], {})
         self.assertEqual(result["events"], [{"id": "one"}])
+
+    def test_empty_event_lists_and_legacy_envelopes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(dashboard, "ROOT", Path(tmp)):
+            Path(tmp, "events.json").write_text("[]")
+            Path(tmp, "market_snapshot.json").write_text('{"events":[{"id":"fallback"}]}')
+            Path(tmp, "delivery_events.json").write_text('{"events":[{"id":"delivery"}]}')
+            result = dashboard.snapshot()
+            self.assertEqual(result["events"], [{"id":"fallback"}])
+            self.assertEqual(result["delivery"]["events"], [{"id":"delivery"}])
+            Path(tmp, "delivery_events.json").write_text("[]")
+            self.assertEqual(dashboard.snapshot()["delivery"]["events"], [])
+            Path(tmp, "delivery_events.json").write_text('{"events":"corrupt"}')
+            self.assertEqual(dashboard.snapshot()["delivery"]["events"], [])

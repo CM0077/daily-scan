@@ -46,16 +46,18 @@ jobs:
         run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
       - name: Verify research context and time cutoffs
         run: python -m unittest discover -s tests -p 'test_external_market_learning.py' -v
-      - name: Load current verified public rate ledger
-        continue-on-error: true
-        run: |
-          url='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/research/rate_events.json'
-          curl --proto '=https' -fsS --max-time 16 --max-filesize 32768 "$url" -o "$RUNNER_TEMP/daily-scan-rates.tmp"
-          mv "$RUNNER_TEMP/daily-scan-rates.tmp" "$RUNNER_TEMP/daily-scan-rates.json"
+      - name: Read the private rate ledger from the active release
+        uses: actions/checkout@v4
+        with:
+          ref: professional-upgrade
+          persist-credentials: false
+          path: rate-context
+          sparse-checkout: research/rate_events.json
+          sparse-checkout-cone-mode: false
       - name: Private Upstox research only
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
-          DAILY_SCAN_EXTERNAL_RATE_EVENTS: ${{ runner.temp }}/daily-scan-rates.json
+          DAILY_SCAN_EXTERNAL_RATE_EVENTS: ${{ github.workspace }}/rate-context/research/rate_events.json
           INPUT_KIND: ${{ inputs.kind }}
           INPUT_DATE: ${{ inputs.replay_date }}
           INPUT_SYMBOLS: ${{ inputs.symbols }}
