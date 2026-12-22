@@ -487,8 +487,7 @@ function overviewDate(local){
 }
 function clock(){const v=session(),s=$('session');
  if(isDelivery()){
-  const daily=obj(currentModel().snapshot);
-  const last=ownerView()?(daily.status!=='WAIT'&&daily.candle_end?dateKey(daily.candle_end):null):sessionOf(daily);
+  const last=sessionOf(obj(currentModel().snapshot));
   const expected=expectedDailySession(v);
   s.textContent=last&&last===expected?'Daily close loaded':'After-close scanner';s.className='badge '+(last&&last===expected?'good':'neutral');
   plain('clock',last?'NSE '+last:'Completed daily candles');
