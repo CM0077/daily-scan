@@ -102,6 +102,9 @@ main>section{background:var(--panel);border:1px solid var(--border);border-radiu
 .badge{display:inline-block;border-radius:5px;font-size:.7rem;line-height:1.25;font-weight:700;padding:3px 6px;vertical-align:baseline}
 .badge.good{background:var(--green-fill)}.badge.bad{background:var(--red-fill)}.badge.wait{background:var(--yellow-fill)}.badge.neutral{background:var(--accent-fill)}
 .good{color:var(--green)}.bad{color:var(--red)}.wait{color:var(--yellow)}.neutral{color:var(--accent)}
+#savedOwnerScan{margin:0 0 8px;padding:.5rem .7rem;background:var(--panel);border:1px solid var(--border);border-radius:8px}
+#savedOwnerScan summary{font-size:.83rem;font-weight:600;cursor:pointer}
+#savedOwnerScan p{font-size:.82rem;line-height:1.5;overflow-wrap:anywhere}
 #scanDetails{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:0;padding:.5rem .7rem}
 .statusbar{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:.45rem}
 .statusbar h3{font-size:.9rem}
@@ -766,6 +769,20 @@ function compactQuotes(d,keys,day,actualDay=day){return keys.map(([k,n])=>{
 })}
 // Read-only history. Never substitute saved rows into scans(), alerts or live signals.
 const savedOwnerScans=new Map();
+function rememberOwnerScan(strategy,s,archived){
+ const m=archived?s:obj(s.metrics);
+ const end=timestamp(s.candle_end),recorded=timestamp(s.time_ist);
+ if(s.mode!==strategy||s.data_source!=='Upstox V3 OHLCV'||historicalScan(s)||
+    !['BUY','WATCH','DO_NOT_BUY'].includes(norm(s.status))||
+    !Number.isInteger(m.received)||!Number.isInteger(m.universe)||
+    !(m.received>0&&m.universe>=m.received)||!(end<=recorded&&recorded<=Date.now()+60000))return;
+ const prior=savedOwnerScans.get(strategy);
+ if(prior&&(end<prior.end||(end===prior.end&&recorded<prior.recorded)))return;
+ const names=rows=>list(rows).map(r=>archived?r:r?.sym||r?.symbol)
+   .filter(v=>typeof v==='string'&&v.length>0).join(', ')||'None';
+ savedOwnerScans.set(strategy,{recorded,end,when:timestr(s.candle_end),coverage:m.received+'/'+m.universe,
+   status:String(s.status).replaceAll('_',' '),buys:names(archived?s.buys:s.signals),watch:names(archived?s.watch:s.watches)});
+}
 function drawSavedOwnerScan(){
  let panel=$('savedOwnerScan');
  if(!ownerView()){
@@ -774,15 +791,11 @@ function drawSavedOwnerScan(){
   return;
  }
  for(const strategy of ['intraday','delivery']){
-  const s=obj(currentModel(strategy).snapshot),m=obj(s.metrics);
-  const t=timestamp(s.candle_end),recorded=timestamp(s.time_ist);
-  if(s.mode!==strategy||s.data_source!=='Upstox V3 OHLCV'||historicalScan(s)||
-     !['BUY','WATCH','DO_NOT_BUY'].includes(norm(s.status))||
-     !(m.received>0&&m.universe>=m.received)||!(t<=recorded&&recorded<=Date.now()+60000))continue;
-  if(recorded<(savedOwnerScans.get(strategy)?.recorded??0))continue;
-  const names=rows=>list(rows).map(r=>r?.sym||r?.symbol).filter(Boolean).join(', ')||'None';
-  savedOwnerScans.set(strategy,{recorded,when:timestr(s.candle_end),coverage:m.received+'/'+m.universe,
-    status:String(s.status).replaceAll('_',' '),buys:names(s.signals),watch:names(s.watches)});
+  const data=currentModel(strategy),s=obj(data.snapshot);
+  for(const event of list(s.events??data.events)){
+   if(event?.saved_scan)rememberOwnerScan(strategy,event.saved_scan,true);
+  }
+  rememberOwnerScan(strategy,s,false);
  }
  const saved=savedOwnerScans.get(mode);
  if(!saved){if(panel)panel.remove();return}
@@ -1510,7 +1523,14 @@ function armRefresh(){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ownerTimeChanged())render();clearExpiredBuyMarks();drawRefresh();armRefresh()});
 async function refresh(){if(loading)return;clearTimeout(refreshTimeout);loading=true;nextRefreshAt=Date.now()+DASHBOARD_REFRESH_MS;drawRefresh();
  const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];
- let result=null;try{for(const endpoint of endpoints){try{const sep=endpoint.includes('?')?'&':'?';const response=await fetch(endpoint+sep+'_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(8000):undefined});if(!response.ok)continue;const data=obj(await response.json());if(Object.keys(data).length){result=data;break}}catch{/* Try the next source */}}
+ let result=null;try{for(const endpoint of endpoints){try{const sep=endpoint.includes('?')?'&':'?';const response=await fetch(endpoint+sep+'_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(8000):undefined});if(!response.ok){
+   if(ownerView()&&[401,403].includes(response.status)){
+    savedOwnerScans.clear();
+    model={};
+   }
+   continue;
+  }
+  const data=obj(await response.json());if(Object.keys(data).length){result=data;break}}catch{/* Try the next source */}}
  if(result){model=result;lastDashboardCheck=Date.now();failed=false;plain('loadState','Snapshot loaded · '+timestr(result.now));}else{failed=true;plain('loadState','Refresh failed. Previously shown prices are not current.');}
  render();}finally{loading=false;drawRefresh();armRefresh()}}
 $('refresh').onclick=refresh;
