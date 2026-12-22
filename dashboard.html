@@ -911,7 +911,11 @@ function drawSavedOwnerScan(){
   rememberOwnerScan(strategy,s,false);
  }
  const saved=savedOwnerScans.get(mode);
- if(!saved){if(panel)panel.remove();return}
+ // Omit this Delivery recap only. Keep the scan for the last-completed receipt.
+ if(!saved||(mode==='delivery'&&saved.day==='2026-12-22')){
+  panel?.remove();
+  return;
+ }
  if(!panel){
   panel=el('details',null,'events-details');
   panel.id='savedOwnerScan';

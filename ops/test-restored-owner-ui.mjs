@@ -86,3 +86,18 @@ test('cost panel displays actual simulation inputs or explicitly unavailable',()
  const b=render({learning:{costs:{mean:1,doubled:0.5,n:4,days:2,positive:3}}},{snap:{}});
  assert.ok(b.some(x=>x.children?.some(y=>y.text?.includes('Double fees and slippage'))));
 });
+test('Dec 22 Delivery recap is removed without losing the saved receipt or other recaps',()=>{
+ const render=new Function('$','ownerView','currentModel','obj','list','rememberOwnerScan',
+  'savedOwnerScans','mode','savedStockLine','scans','el',
+  section('function drawSavedOwnerScan(){','function legacyIntradayCounts(')+'drawSavedOwnerScan();');
+ for(const [mode,date,hidden] of [['delivery',day,true],['intraday',day,false],
+    ...['17','18','21'].map(d=>['delivery','2026-12-'+d,false])]){
+  let removed=false;
+  const panel={remove(){removed=true},firstElementChild:{},lastElementChild:{replaceChildren(){}}};
+  const saved={day:date,when:date,watch:[]},cache=new Map([[mode,saved]]);
+  render(()=>panel,()=>true,()=>({}),obj,list,()=>{},cache,mode,()=>{},()=>({}),()=>{});
+  assert.equal(removed,hidden);
+  assert.equal(cache.get(mode),saved);
+  if(!hidden)assert.ok(panel.firstElementChild.textContent.includes(date));
+ }
+});
