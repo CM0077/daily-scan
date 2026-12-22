@@ -923,11 +923,31 @@ function drawSavedOwnerScan(){
   const setup=el('a','Open WATCH setups →');setup.href=strategySectionUrl(mode,'watchlist');panel.lastElementChild.append(setup);
  }else if(saved.watch.length)panel.lastElementChild.append(empty('Saved names only. Current setup details require a verified WATCH snapshot.'));
 }
+// Legacy Yahoo view: remember only exact count totals for this browser session.
+// Do not store names, prices or owner data, and never present an archive as live.
+function legacyIntradayCounts(d,c){
+ if(!['/','/index.html'].includes(location.pathname)||location.hostname!=='scan-k7m4q9.pages.dev'||d.market_data_source==='Upstox'||isDelivery())return null;
+ const key='daily-scan-legacy-intraday-counts-v1';
+ let prior=null;
+ try{prior=JSON.parse(sessionStorage.getItem(key)||'null')}catch{}
+ const validCounts=x=>x&&['buy','watch','rejected'].every(k=>Number.isInteger(x[k])&&x[k]>=0);
+ const day=overviewDate(c.local),snap=c.snap,m=c.m,candle=timestamp(snap.candle_end),recorded=timestamp(snap.time_ist);
+ const counts={buy:m.buy_count,watch:m.watch_count,rejected:m.rejected_count};
+ if(prior?.day!==day||!Number.isFinite(prior?.end)||!validCounts(prior?.counts))prior=null;
+ if(!failed&&!snap.replay&&dateKey(snap.candle_end)===day&&['BUY','DO_NOT_BUY'].includes(norm(snap.status))&&
+    Number.isFinite(candle)&&Number.isFinite(recorded)&&candle<=recorded&&recorded<=Date.now()+60000&&
+    validCounts(counts)&&(!prior||candle>=prior.end)){
+  prior={day,end:candle,when:timestr(snap.candle_end),counts};
+  try{sessionStorage.setItem(key,JSON.stringify(prior))}catch{}
+ }
+ return prior;
+}
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
  drawSavedOwnerScan();
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
  const completeStats=shown&&(!isDelivery()||ov.ready||ov.archivedReady);
- const saved=ownerView()&&!isDelivery()&&!ov.live?savedOwnerScans.get('intraday'):null;
+ const legacySaved=legacyIntradayCounts(d,c);
+ const saved=!isDelivery()&&!ov.live?(ownerView()?savedOwnerScans.get('intraday'):legacySaved):null;
  const archivedCounts=saved?.day===overviewDate(c.local)?saved.counts:null;
  const scanLabel=ov.live?'Latest complete scan':archivedCounts?'Saved '+saved.when+' · Not live':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
  plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
