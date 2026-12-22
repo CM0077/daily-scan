@@ -312,7 +312,7 @@ main{padding-top:8px;padding-bottom:14px}
 <body data-dashboard-section="dashboard">
 <header>
   <div class="headerline">
-    <a class="brand" href="#dashboard" aria-label="NSE Pro Screener overview">
+    <a class="brand" href="#dashboard" aria-label="Daily Scan overview">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="m3 18 6-6 4 3 7-8m-6 0h6v6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <h1>NSE PRO SCREENER</h1>
     </a>
@@ -410,6 +410,9 @@ main{padding-top:8px;padding-bottom:14px}
  </div>
 </dialog>
 <script>
+// Keep the legacy HTML markers for the Dec 16 owner worker; brand the rendered page.
+document.title='Daily Scan';
+document.querySelector('.brand h1').textContent='Daily Scan';
 "use strict";
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n};
@@ -753,7 +756,7 @@ const seen=new Set((()=>{try{return list(JSON.parse(cache.get('nse-alert-seen')|
 const canNotify=()=>('Notification' in window)&&window.isSecureContext;
 function notice(){const supported=canNotify();$('notify').disabled=!supported||Notification.permission==='denied';const active=supported&&Notification.permission==='granted'&&cache.get('nse-browser-alerts')==='on';$('notify').textContent=(active?'Turn off':'Enable')+' browser alerts';plain('notificationState',!supported?'This browser or page does not support secure desktop notifications. Scanner events are still visible in the dashboard.':Notification.permission==='denied'?'Browser permission is blocked. Update the site permission in your browser to enable alerts.':active?'Browser alerts are enabled on this device.':'Browser alerts are off on this device.')}
 $('notify').onclick=async()=>{if(!canNotify())return;if(Notification.permission==='granted'&&cache.get('nse-browser-alerts')==='on')cache.put('nse-browser-alerts','off');else if(await Notification.requestPermission()==='granted')cache.put('nse-browser-alerts','on');notice()};notice();
-function notifyEvents(es){if(!canNotify()||Notification.permission!=='granted'||cache.get('nse-browser-alerts')!=='on')return;for(const e of es.slice().reverse()){if(!eventTitles[e.key]||(seen.has(e.strategy+':'+e.id)||(e.strategy==='intraday'&&seen.has(e.id)))||!validAge(age(e.at),10))continue;seen.add(e.strategy+':'+e.id);try{new Notification((e.strategy==='delivery'?'Delivery':'Intraday')+' · '+(e.title||eventTitles[e.key]),{body:e.message||e.symbol||'NSE PRO SCREENER',tag:e.strategy+':'+e.id})}catch{}}cache.put('nse-alert-seen',JSON.stringify([...seen].slice(-500)))}
+function notifyEvents(es){if(!canNotify()||Notification.permission!=='granted'||cache.get('nse-browser-alerts')!=='on')return;for(const e of es.slice().reverse()){if(!eventTitles[e.key]||(seen.has(e.strategy+':'+e.id)||(e.strategy==='intraday'&&seen.has(e.id)))||!validAge(age(e.at),10))continue;seen.add(e.strategy+':'+e.id);try{new Notification((e.strategy==='delivery'?'Delivery':'Intraday')+' · '+(e.title||eventTitles[e.key]),{body:e.message||e.symbol||'Daily Scan',tag:e.strategy+':'+e.id})}catch{}}cache.put('nse-alert-seen',JSON.stringify([...seen].slice(-500)))}
 const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h=obj(x.system??x.system_health),local=session(),candles=age(snap.candle_end),snapshotAge=age(snap.time_ist??x.now), status=norm(snap.status);
  if(strategy==="delivery"){
   const expected=expectedDailySession(local),evaluated=sessionOf(snap),lastBar=String(snap.candle_end??snap.last_completed_session??'').slice(0,10);
