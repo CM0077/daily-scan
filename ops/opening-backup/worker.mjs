@@ -1,4 +1,5 @@
 // Cloudflare Cron-only fallback for the NSE PRO Screener. No public HTTP handler.
+import localHolidays from "../../exchange_holidays.json" with { type: "json" };
 const REPO_ID = 1495913792;
 const REPO_NAMES = new Set(["CM0077/nse-screener", "CM0077/daily-scan"]);
 const REF = "professional-upgrade";
@@ -49,9 +50,20 @@ async function decideFor(event, env, fetcher, clock, upstox) {
   const repo = await (await request(fetcher, "https://api.github.com/repositories/" + REPO_ID, "Resolve scanner repository", { headers, cache: "no-store" })).json();
   if (repo.id !== REPO_ID || !REPO_NAMES.has(repo.full_name)) throw new Error("Unexpected scanner repository identity");
   const API = "https://api.github.com/repos/" + repo.full_name + "/actions";
-  const HOLIDAYS = "https://raw.githubusercontent.com/" + repo.full_name + "/refs/heads/" + REF + "/exchange_holidays.json";
+  const HOLIDAYS = "https://api.github.com/repos/" + repo.full_name + "/contents/exchange_holidays.json?ref=" + REF;
   if (upstox && !goodWindow()) return { result: "outside_opening_window", day };
-  const holidays = await (await request(fetcher, HOLIDAYS, "NSE calendar", { cache: "no-store" })).json();
+  // A private repo requires the Contents API. The dispatch token may only
+  // have Actions access. The scanner also checks the calendar on checkout.
+  let holidays;
+  try {
+    const res = await request(fetcher, HOLIDAYS, "NSE calendar", {
+      headers: { ...headers, Accept: "application/vnd.github.raw+json" }, cache: "no-store",
+    });
+    holidays = await res.json();
+  } catch (err) {
+    if (!["NSE calendar returned HTTP 403", "NSE calendar returned HTTP 404"].includes(err.message)) throw err;
+    holidays = localHolidays;
+  }
   if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
       !Object.keys(holidays).some(k => k.startsWith(day.slice(0, 4) + "-"))) return { result: "unverified_calendar", day };
   if (Object.hasOwn(holidays, day)) return { result: "market_holiday", day };

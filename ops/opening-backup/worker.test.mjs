@@ -18,7 +18,7 @@ function fixtures({ runs = [], holidays = {"2026-12-25":"Christmas"}, post = 204
     async fetcher(url, opts) {
       calls.push([url, opts]);
       if (url === "https://api.github.com/repositories/1495913792") return Response.json({ id: repoId, full_name: repoName });
-      if (url.endsWith("exchange_holidays.json")) return Response.json(holidays);
+      if (url.includes("/contents/exchange_holidays.json?ref=")) return Response.json(holidays);
       if (url.includes("/jobs?")) return Response.json({total_count:jobsTotal, jobs});
       if (url.includes("/runs?")) return Response.json({total_count:total, workflow_runs:runs});
       if (url.endsWith("/dispatches")) return post === 200
@@ -37,8 +37,10 @@ test("dispatches once with the intended branch if there is no run", async () => 
   assert.match(url, /CM0077\/daily-scan\/actions\/workflows\/screener\.yml\/dispatches$/);
   assert.deepEqual(JSON.parse(options.body), {ref:"professional-upgrade",inputs:{delivery_only:false}});
   assert.equal(f.calls[0][1].headers.Authorization, "Bearer not-a-real-token");
-  assert.match(f.calls[1][0], /CM0077\/daily-scan\/.*exchange_holidays\.json$/);
-  assert.equal(f.calls[1][1].headers, undefined);
+  assert.equal(f.calls[1][0],"https://api.github.com/repos/CM0077/daily-scan/contents/exchange_holidays.json?ref=professional-upgrade");
+  assert.equal(f.calls[1][1].redirect, "manual");
+  assert.equal(f.calls[1][1].headers.Accept, "application/vnd.github.raw+json");
+  assert.equal(f.calls[1][1].headers.Authorization, f.calls[0][1].headers.Authorization);
 });
 test("does not start a second workflow while scheduled or manual run is active", async () => {
   for (const event of ["schedule", "workflow_dispatch"]) {
@@ -166,7 +168,7 @@ test("owner fallback never calls out for early, late, mismatched, or weekend cro
 test("an owner request that runs past 09:20 stops before lookup or dispatch",async()=>{
   const f=fixtures();
   const fetcher=async (url,opts)=>{
-    if(url.endsWith("exchange_holidays.json")) late=true;
+    if(url.includes("/contents/exchange_holidays.json?ref=")) late=true;
     return f.fetcher(url,opts);
   };
   let late=false;
@@ -247,4 +249,26 @@ test("after-close backups dispatch only dated owner checks, never shared workflo
       }
     }
   } finally { globalThis.Date=RealDate;globalThis.fetch=prev; }
+});
+
+test("a private calendar permission gap uses the packaged year for both scans",async()=>{
+  for(const status of [403,404]){
+    for(const [day,expected] of [["2026-12-23","backup_dispatched"],["2026-12-25","market_holiday"],["2027-01-05","unverified_calendar"]]){
+      const t=Date.parse(day+"T09:12:00+05:30");
+      const f=fixtures();
+      const fetcher=(url,opts)=>url.includes("/contents/")?new Response(null,{status}):f.fetcher(url,opts);
+      const rows=await openingChecks({...event,scheduledTime:t},env,fetcher,()=>new Date(t));
+      assert.deepEqual(rows.map(x=>x.result),[expected,expected]);
+      assert.equal(posts(f).length,expected==="backup_dispatched"?2:0);
+    }
+  }
+});
+test("auth errors, outages and redirects never trigger a backup",async()=>{
+ for(const status of [401,500,302]){
+   const f=fixtures();
+   const fetcher=(url,opts)=>url.includes("/contents/")?new Response(null,{status}):f.fetcher(url,opts);
+   const rows=await openingChecks(event,env,fetcher,()=>new Date(time));
+   assert.deepEqual(rows.map(x=>x.result),["check_failed","check_failed"]);
+   assert.equal(posts(f).length,0);
+ }
 });
