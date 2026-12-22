@@ -73,54 +73,10 @@ jobs:
       - name: Restore private scanner state
         id: restore_private_state
         run: python share-key/publish_private.py restore
-      - name: Scan and publish during market hours
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_FROM: ${{ secrets.SMTP_FROM }}
-          SMTP_TO: ${{ secrets.SMTP_TO }}
-          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          SMTP_PORT: ${{ vars.SMTP_PORT }}
+      - name: Refresh shared snapshot after entry cutoff
         run: |
-          (
-            for attempt in 1 2 3; do
-              env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u SMTP_HOST -u SMTP_FROM -u SMTP_TO -u SMTP_USERNAME -u SMTP_PASSWORD python nse_live_screener.py --cloud --end 14:35 >/tmp/daily-scan-entry.log 2>&1 && exit 0
-              python -c 'from datetime import datetime; from zoneinfo import ZoneInfo; from screener_status import event,heartbeat; n=datetime.now(ZoneInfo("Asia/Kolkata")); heartbeat("ERROR",n,last_error="Scanner process exited."); event("ERROR",n,"Scanner error","Scanner process exited; automatic retry scheduled.")'
-              sleep 30
-            done
-            exit 1
-          ) &
-          scanner=$!
-          trap 'kill "$scanner" 2>/dev/null || true' EXIT
-          published=""
-          while kill -0 "$scanner" 2>/dev/null; do
-            minute=$(date +%H%M)
-            if [[ "$minute" < "0943" ]]; then
-              # Do not wait for the five-minute publisher cycle at the open.
-              # Skip extra index downloads on this latency-sensitive path.
-              if [[ -s market_snapshot.json ]]; then
-                fresh=$(sha256sum market_snapshot.json | cut -d' ' -f1)
-                if [[ "$fresh" != "$published" ]]; then
-                  if bash publish_dashboard.sh intraday-opening; then published="$fresh"; fi
-                  python dispatch_alerts.py >/tmp/daily-scan-alerts.log 2>&1
-                fi
-              fi
-              sleep 3
-            else
-              python dispatch_alerts.py >/tmp/daily-scan-alerts.log 2>&1
-              bash publish_dashboard.sh intraday || echo "::warning::Snapshot publication failed; retrying next cycle"
-              for i in $(seq 1 30); do
-                if ! kill -0 "$scanner" 2>/dev/null; then break; fi
-                sleep 10
-              done
-            fi
-          done
-          wait "$scanner"
-      - name: Publish final entry snapshot
-        if: always() && steps.restore_private_state.outcome == 'success'
-        run: bash publish_dashboard.sh entry
+          python nse_live_screener.py >/tmp/daily-scan-refresh.log 2>&1
+          bash publish_dashboard.sh tracking
 
   closing:
     needs: [calendar, screener]
@@ -146,22 +102,12 @@ jobs:
       - name: Restore private scanner state
         id: restore_private_state
         run: python share-key/publish_private.py restore
-      - name: Track open signals and send optional alerts
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_FROM: ${{ secrets.SMTP_FROM }}
-          SMTP_TO: ${{ secrets.SMTP_TO }}
-          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          SMTP_PORT: ${{ vars.SMTP_PORT }}
+      - name: Track open signals without notifications
         run: |
           env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u SMTP_HOST -u SMTP_FROM -u SMTP_TO -u SMTP_USERNAME -u SMTP_PASSWORD python nse_live_screener.py --cloud --end 15:30 >/tmp/daily-scan-tracking.log 2>&1 &
           scanner=$!
           trap 'kill "$scanner" 2>/dev/null || true' EXIT
           while kill -0 "$scanner" 2>/dev/null; do
-            python dispatch_alerts.py >/tmp/daily-scan-alerts.log 2>&1
             bash publish_dashboard.sh tracking || echo "::warning::Tracking snapshot publication failed"
             for i in $(seq 1 30); do
               if ! kill -0 "$scanner" 2>/dev/null; then break; fi
@@ -196,18 +142,6 @@ jobs:
           REPLAY_SYMBOLS: ${{ vars.REPLAY_SYMBOLS }}
           REPLAY_AS_OF: ${{ vars.REPLAY_UNIVERSE_AS_OF }}
         run: python backtest.py --date "$(date +%F)" --symbols "$REPLAY_SYMBOLS" --universe-as-of "$REPLAY_AS_OF" --csv "reports/backtest_$(date +%F).csv" >/tmp/daily-scan-replay.log 2>&1
-      - name: Deliver closing alerts
-        if: always() && !cancelled() && steps.restore_private_state.outcome == 'success'
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_FROM: ${{ secrets.SMTP_FROM }}
-          SMTP_TO: ${{ secrets.SMTP_TO }}
-          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          SMTP_PORT: ${{ vars.SMTP_PORT }}
-        run: python dispatch_alerts.py >/tmp/daily-scan-alerts.log 2>&1
       - name: Publish daily report promptly
         if: always() && !cancelled() && steps.restore_private_state.outcome == 'success'
         run: bash publish_dashboard.sh report
@@ -217,18 +151,6 @@ jobs:
         run: |
           python -c "import time; from datetime import datetime; from zoneinfo import ZoneInfo; n=datetime.now(ZoneInfo('Asia/Kolkata')); time.sleep(max(0,(n.replace(hour=15,minute=58,second=0,microsecond=0)-n).total_seconds()))"
           python delivery_screener.py --refresh-universe >/tmp/daily-scan-delivery.log 2>&1
-      - name: Send optional Delivery alerts
-        if: always() && !cancelled() && steps.restore_private_state.outcome == 'success'
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_FROM: ${{ secrets.SMTP_FROM }}
-          SMTP_TO: ${{ secrets.SMTP_TO }}
-          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          SMTP_PORT: ${{ vars.SMTP_PORT }}
-        run: python dispatch_alerts.py --delivery >/tmp/daily-scan-alerts.log 2>&1
       - name: Publish Delivery view and report promptly
         if: always() && !cancelled() && steps.restore_private_state.outcome == 'success'
         run: bash publish_dashboard.sh delivery
