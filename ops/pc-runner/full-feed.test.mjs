@@ -114,3 +114,15 @@ test('private socket authorization rejects redirects off Upstox', async t => {
   assert.equal((await coordinatorRequest(req,env)).status,502);
   assert.equal(get.mock.callCount(),1);
 });
+
+test('legacy PC can recover prior trading day roster over a holiday weekend', async () => {
+  const {previousRoster} = await import('./coordinator.mjs');
+  const snapshot = {opening_liquidity_session:'2026-12-24',
+    opening_liquidity_symbols:['ABC','ABC','UNMAPPED']};
+  const directory = {ABC:'INE123456789'};
+  const keys = previousRoster(snapshot, '2026-12-28', {'2026-12-25':'holiday'}, directory);
+  assert.equal(keys.length, 11);
+  assert.ok(keys.includes(nifty));
+  assert.ok(keys.includes(equity));
+  assert.deepEqual(previousRoster(snapshot, '2026-12-29', {}, directory), []);
+});

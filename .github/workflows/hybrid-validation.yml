@@ -28,6 +28,7 @@ jobs:
       - run: pip install 'cryptography>=44,<47'
       - run: python -B -m unittest -v test_hybrid_runner test_nightly_sync test_windows_host
       - run: npm ci --ignore-scripts
+      - run: node build-coordinator.mjs "$RUNNER_TEMP/coordinator.mjs"
       - run: node --test full-feed.test.mjs coordinator.test.mjs integration.test.mjs pages-gateway/gateway.test.mjs
   windows:
     runs-on: windows-latest

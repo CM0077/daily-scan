@@ -73,6 +73,20 @@ async function connections(env, requireExclusive=true) {
   return check.bridge===true&&(!requireExclusive||check.exclusive===true);
  }catch{return false}
 }
+const benchmarkKeys=['Nifty 50','Nifty Bank','India VIX','Nifty IT','Nifty Auto','Nifty Pharma',
+ 'Nifty FMCG','Nifty Metal','Nifty Realty','Nifty Energy'].map(name=>'NSE_INDEX|'+name);
+
+export function previousRoster(snapshot,day,holidays,directory){
+ const date=new Date(day+'T00:00:00Z');
+ do{date.setUTCDate(date.getUTCDate()-1)}
+ while([0,6].includes(date.getUTCDay())||Object.hasOwn(holidays,date.toISOString().slice(0,10)));
+ const symbols=snapshot?.opening_liquidity_symbols;
+ if(snapshot?.opening_liquidity_session!==date.toISOString().slice(0,10)||!Array.isArray(symbols))return [];
+ const equities=symbols.slice(0,270).filter(symbol=>typeof symbol==='string'&&Object.hasOwn(directory,symbol))
+  .map(symbol=>'NSE_EQ|'+directory[symbol]);
+ return [...new Set([...benchmarkKeys,...equities])];
+}
+
 export class Coordinator {
  constructor(state,env,clock=Date.now){this.state=state;this.env=env;this.clock=clock;this.tail=Promise.resolve()}
  maintainFeed(lease,keys=[]){
@@ -85,6 +99,22 @@ export class Coordinator {
   }
   const pending=this.feed.maintain(lease);
   if(pending)this.state.waitUntil(pending);
+ }
+ // Older desktop installations only send a lease renewal. Bootstrap from
+ // the prior session even when the first REST history request was throttled.
+ async bootstrapFeed(feed,holidays){
+  try{
+   const body=JSON.stringify({mode:'delivery'});
+   const response=await this.env.BACKEND.fetch(new Request(this.env.BRIDGE_ORIGIN+'/_publish/upstox/state',{
+    method:'POST',headers:{'Content-Type':'application/json','Content-Length':String(body.length)},body
+   }));
+   if(!response.ok)return;
+   const keys=previousRoster(await response.json(),feed.day,holidays,NSE_EQUITIES);
+   if(feed!==this.feed||feed.stopped||!keys.length)return;
+   for(const key of keys)if(feed.keys.size<280)feed.keys.add(key);
+   feed.bootstrapped=true;
+   if(feed.socket)feed.subscribe();
+  }catch{/* The existing candle reads remain available during a bridge outage. */}
  }
  // Serialize acquisition, preference and publication; reads can run concurrently.
  /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
@@ -106,7 +136,7 @@ export class Coordinator {
   }
   if(body.op==='status')return json({enabled:this.env.HYBRID_ACTIVE==='yes',ready:this.env.HYBRID_ACTIVE==='yes'&&await connections(this.env),preference,
    feed:this.feed&&!this.feed.stopped?{connected:!!this.feed.socket,subscribed:this.feed.sent.size,
-    hits:this.feed.hits,rest:this.feed.misses}:null,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
+    received:this.feed.bars.minutes.size,hits:this.feed.hits,rest:this.feed.misses}:null,active:alive?lease.actor:null,mode:alive?lease.mode:null,until:alive?lease.until:null});
   if(body.op==='preference'){
    if(actor!=='pc'||!preferences.has(body.preference))return json({error:'invalid preference'},403);
    // Do not interrupt a scan already underway. Preference is applied on the next acquisition.
@@ -163,7 +193,13 @@ export class Coordinator {
     const keys=body.instruments;
     const validKeys=Array.isArray(keys)&&keys.length<=280&&keys.every(key=>typeof key==='string'&&
      /^(?:NSE_EQ\|[A-Z0-9]{12}|NSE_INDEX\|(?:Nifty (?:50|Bank|IT|Auto|Pharma|FMCG|Metal|Realty|Energy)|India VIX))$/.test(key));
-    if(this.feed||validKeys)this.maintainFeed(lease,validKeys?keys:[]);
+    if(this.feed||validKeys||this.state.waitUntil)this.maintainFeed(lease,validKeys?keys:[]);
+    const feed=this.feed;
+    if(feed&&!validKeys&&this.state.waitUntil&&typeof NSE_EQUITIES!=='undefined'&&
+       !feed.bootstrapped&&now>=(feed.retryRosterAt||0)){
+     feed.retryRosterAt=now+300000;
+     this.state.waitUntil(this.bootstrapFeed(feed,h));
+    }
    }
    return json(lease);
   }
