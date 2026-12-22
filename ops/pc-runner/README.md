@@ -56,6 +56,10 @@ resume. The PC sync runs weekdays at 22:00 IST and retries any unverified files
 on its next run. The calendar deliberately stops at the end of 2026 pending
 a verified replacement. New scans cannot start at or after 17:00 IST.
 
+## Coordinator build
+
+Run `npm ci --ignore-scripts` and `node build-coordinator.mjs dist/coordinator.js` here before uploading the coordinator module. The build includes the NSE equity directory for older PC runners. On renewal the coordinator uses the previous trading session’s Delivery roster when a runner omits instrument keys. The stream status counts requested instruments in `subscribed` and instruments with session minute data in `received`.
+
 ## Local verification
 
 Run `npm ci --ignore-scripts` to install the V3 protobuf reader, then `python -B -m unittest -v test_hybrid_runner test_nightly_sync test_windows_host` and
