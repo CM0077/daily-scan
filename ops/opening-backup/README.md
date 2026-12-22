@@ -1,12 +1,12 @@
-# Scheduled backup
+# NSE opening backup (Cloudflare Workers)
+The primary 09:05 IST GitHub schedule stays unchanged. Cloudflare checks independently at 09:12 IST on weekdays, consults the branch's NSE holiday file, and dispatches only during 09:12–09:19 IST if no current qualifying run is found. GitHub's existing concurrency group serializes runs; a very late primary start can still queue separately. For Yahoo, an overlapping scheduled or manual run causes the backup to skip. The backup fails closed if it cannot verify the run list or calendar, and has no public HTTP endpoint or trading access.
 
-The private Cron Worker checks for an active owner job before requesting a full Intraday session. After the close it requests date-specific checks for missing PDFs. Configure `SCAN_REPOSITORY`, `SCAN_REPOSITORY_ID` and the Worker secret `NSE_GITHUB_TOKEN`. Never put the token value in a repository.
+Both GitHub primary schedules start at 09:05 IST. The one 09:12 IST Worker trigger checks Yahoo and owner-only Upstox Intraday independently and in parallel, with separate results in the Worker log. The Upstox check disregards Delivery, Close and ordinary manual Intraday runs, and submits at most one observed Upstox opening backup inside the 09:12–09:19 IST window. No backup is submitted when GitHub's run listing or mode is ambiguous. A backup submission is not proof of fresh candles or a live scan. A narrowly simultaneous GitHub schedule and dispatch is still possible; the workflow concurrency group prevents simultaneous execution, but a later run can be queued separately.
 
-Keep both weekday triggers from [the example configuration](wrangler.example.toml). Cloudflare uses UTC.
+## First deployment
+1. Use your own Cloudflare Workers Free account. From this directory, run `npx wrangler login` and then `npx wrangler deploy`. Alternatively set up a Workers Git build from `CM0077/daily-scan`, branch `professional-upgrade`, root directory `ops/opening-backup`, deploy command `npx wrangler deploy`.
+2. Create an expiring [GitHub fine-grained token](https://github.com/settings/personal-access-tokens/new) scoped to **only** `CM0077/daily-scan` and repository **Actions: Read and write** (GitHub adds Metadata: Read automatically). No Contents write or broker permissions. Run `npx wrangler secret put NSE_GITHUB_TOKEN` and paste the token only into that prompt, or set it in Cloudflare under **Settings → Variables and Secrets** as a **Secret**. Never paste it into chat, commit it, or put it in `wrangler.toml`.
+3. Confirm only one UTC cron trigger: `42 3 * * MON-FRI` (09:12 IST for both scanners). Confirm no public URL and that the scoped secret is present. Cloudflare cron changes can take up to 15 minutes to propagate.
+4. At the next NSE session, check each Worker log's `scanner` field against [Yahoo Actions](https://github.com/CM0077/daily-scan/actions/workflows/screener.yml) or [owner Upstox Actions](https://github.com/CM0077/daily-scan/actions/workflows/upstox-owner.yml). `run_already_active` means the scan was already started; `backup_dispatched` means GitHub accepted a fallback start. Confirm a real opening scan separately on the dashboard. Do not test by cancelling the primary at market open. Revoke the token and remove the trigger to disable the backup. Rotate the token before its expiry.
 
-| Cron expression | Check in IST |
-| --- | --- |
-| `42 3 * * MON-FRI` | Opening at 09:12 |
-| `12,48 10 * * MON-FRI` | Intraday PDF at 15:42 and Delivery at 16:18 |
-
-The Worker targets `upstox-owner.yml` on `professional-upgrade`. Verify the workflow and run names against the active installation. A successful dispatch only confirms submission. Verify completion with the private scan receipts and dated report inventory.
+Run local decision tests: `node --test worker.test.mjs`. The scheduler cannot compensate for a GitHub Actions outage or unavailable market data.

@@ -27,104 +27,6 @@ class Example:
     target_first: bool
     symbol: str = ''
 
-    def return_bp(self, cost):
-        return self.gross_bp - cost
-
-
-@dataclass(frozen=True)
-class PaperExample:
-    day: date
-    known: date
-    score: float
-    symbol: str
-    target_first: bool
-    net_bp: float
-    stress_bp: float
-
-    def return_bp(self, cost):
-        # Owner fills already include slippage and the net result includes fees.
-        return {BASE_COST: self.net_bp, STRESS_COST: self.stress_bp}[cost]
-
-
-def _consistent_owner_amounts(paper):
-    """Check owner-v1's one-share cash flows without replacing any saved values."""
-    from provider_quality import FEE, finite
-
-    buy, sell, fees, net, pct = (paper.get(k) for k in ("fill", "exit", "fees", "net", "pct"))
-    if not all(finite(x) for x in (buy, sell, fees, net, pct)) or min(buy, sell) <= 0 or fees < 0:
-        return False
-    # provider_audit.paper rounds each field independently to four decimals.
-    # The two fill errors propagate into fees and net. Compare pct in cash
-    # units so low-priced shares get the same rounding allowance.
-    half = .00005
-    expected_fees = (buy + sell) * FEE
-    expected_net = sell - buy - expected_fees
-    pct_cash = buy * pct / 100
-    return (math.isclose(fees, expected_fees, rel_tol=1e-12, abs_tol=half * (1 + 2 * FEE))
-            and math.isclose(net, expected_net, rel_tol=1e-12, abs_tol=3 * half)
-            and math.isclose(net, pct_cash, rel_tol=1e-12,
-                             abs_tol=half * (1 + (buy + abs(pct) + half) / 100)))
-
-
-def owner_history(state, mode, asof):
-    """Read only owner outcomes. Never infer a fill from a price-hit label."""
-    from provider_quality import owner_identity, owner_source, stress
-
-    if mode == "intraday":
-        rows = [(key, row) for key, batch in state.get("outcome_sessions", {}).items()
-                for row in batch]
-    elif mode == "delivery":
-        rows = [(None, row) for row in state.get("outcomes", [])]
-    else:
-        raise ValueError("Unknown owner mode")
-
-    if not owner_source(state):
-        return [], len(rows)
-
-    # Keep the original coverage denominator, even for rejected records.
-    # As before, weekly validation requires a single unambiguous owner row.
-    identified = [(owner_identity(row), key, row) for key, row in rows]
-    counts = Counter(ident for ident, _, _ in identified if ident is not None)
-    valid = []
-    for ident, key, row in identified:
-        if not ident or counts[ident] != 1:
-            continue
-        session, symbol = ident
-        if not symbol or (mode == "intraday" and key != session):
-            continue
-        paper = row.get("paper")
-        if not isinstance(paper, dict) or paper.get("version") != "owner-v1" or paper.get("state") != "closed":
-            continue
-        if paper.get("first") not in ("target", "target gap", "stop", "stop gap", "time exit"):
-            continue
-        try:
-            day = date.fromisoformat(session)
-            score = number(row["score"])
-            opened, ended = (datetime.fromisoformat(paper[k]) for k in ("opened", "ended"))
-            if not opened.tzinfo or not ended.tzinfo or ended < opened or not 0 <= score <= 1000:
-                continue
-            start, end = (dt.astimezone(IST).date() for dt in (opened, ended))
-            if mode == "intraday":
-                signal = datetime.fromisoformat(session + "T" + row["time"])
-                if signal.tzinfo or opened < signal.replace(tzinfo=IST) or not day == start == end <= asof:
-                    continue
-                known = day
-            else:
-                known = date.fromisoformat(row["price_hit"]["maturity_session"])
-                if row["price_hit"].get("horizon") != 20 or not day < start <= end <= known <= asof:
-                    continue
-            if not _consistent_owner_amounts(paper):
-                continue
-            doubled = stress(paper)
-            if doubled is None or not math.isfinite(paper["pct"] * 100.):
-                continue
-            valid.append(PaperExample(day, known, score, symbol, paper["first"].startswith("target"),
-                                      paper["pct"] * 100., doubled * 100.))
-        except (KeyError, ValueError, TypeError, OverflowError):
-            continue
-    return valid, len(rows)
-
-
 def number(v):
     if isinstance(v, bool):
         raise ValueError("Invalid numeric value")
@@ -220,7 +122,7 @@ def summarize(pairs, cost):
     days = defaultdict(list)
     filled, hits = [], 0
     for x, take in pairs:
-        net = x.return_bp(cost) if take else 0.
+        net = (x.gross_bp - cost) if take else 0.
         days[x.day].append(net)
         if take:
             filled.append(net)
@@ -285,20 +187,20 @@ def evaluate(rows, total, asof, cost):
     return {"status":status,"eligible":len(rows),"total":total,"coverage":eligible,**result}
 
 def external_context(histories, asof, cost, loader=None):
-    from context_review import context_bundle, study
-    days, events = context_bundle(asof, histories, loader, Path(__file__).resolve().parent/"calendar_dates.json")
+    from market_context_research import context_bundle, study
+    days, events = context_bundle(asof, histories, loader, Path(__file__).resolve().parent/"exchange_holidays.json")
     result={mode:study(rows,days,events,asof,cost,choose,summarize)
             for mode,(rows,_total) in histories.items()}
     return {"modes":result,"rates":events,"days":len(days)}
 
-def pdf(path, reports, asof, cost, context=None, *, owner=False):
+def pdf(path, reports, asof, cost, context=None):
     from reportlab.lib.colors import HexColor
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
     styles=getSampleStyleSheet()
     styles.add(ParagraphStyle("Note", parent=styles["BodyText"], textColor=HexColor("#35475a"),fontSize=9))
     def p(x,style="BodyText"): return Paragraph(x,styles[style])
-    story=[p("Project Workspace | Learning report","Title"),p(f"Through {asof:%d %b %Y} IST · Research only. Live rules are unchanged.","Note")]
+    story=[p("Daily Scan | Learning report","Title"),p(f"Through {asof:%d %b %Y} IST · Research only. Live rules are unchanged.","Note")]
     def val(x): return "—" if x is None else f"{x:.1f}"
     for name,result in reports.items():
         total=result["rows"]
@@ -314,8 +216,7 @@ def pdf(path, reports, asof, cost, context=None, *, owner=False):
                 a,b=(val(x[key]*100) if x[key] is not None else "—" for x in (base,cand))
             else: a,b=(val(x[key]) for x in (base,cand))
             table.append([label,a,b])
-        stress_label = "Net bp/day at double fees and slippage" if owner else f"Net bp/day at {cost*2:g} bp costs"
-        table.append([stress_label,val(result["stress_base"]["day_bp"]),val(result["stress_filtered"]["day_bp"])])
+        table.append([f"Net bp/day at {cost*2:g} bp costs",val(result["stress_base"]["day_bp"]),val(result["stress_filtered"]["day_bp"])])
         t=Table(table,colWidths=[250,105,115],hAlign="LEFT")
         t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),HexColor("#142848")),("TEXTCOLOR",(0,0),(-1,0),HexColor("#ffffff")),("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),[HexColor("#eef4fa"),HexColor("#ffffff")])]))
         story.append(t)
@@ -354,15 +255,11 @@ def pdf(path, reports, asof, cost, context=None, *, owner=False):
         if rates["end"]:
             story.append(p(f"Verified rate log through {rates['end'].astimezone(IST):%d %b %Y %H:%M} IST. Unknown periods are not treated as a hold.","Note"))
         story.append(p("Only information available before 09:15 IST can affect a simulated entry. Same-day gainers are review-only. The added filters compete against the same score-only baseline on later sessions; they never change live BUY rules.","Note"))
-    method = ("Owner paper results include next-bar fills, 5 bp slippage and 10 bp fees per side. "
-              "Stress doubles both on the same exits. Only unique, settled owner-v1 trades qualify."
-              if owner else f"Assumed round-trip costs are {cost:g} bp, with a {2*cost:g} bp stress test. "
-              "The simulation assumes fills at research levels.")
-    story.extend([Spacer(1,12),p("Each five-cohort block uses only earlier outcomes already known. Delivery waits for its full 20-session window. " + method + " One basis point is 0.01%.","Note"),
-       p("The simulation exits at first target, stop, or final marked close. Skipped signals count as zero in the per-day comparison. This is not a portfolio backtest.","Note"),
+    story.extend([Spacer(1,12),p(f"Method: each five-cohort block uses only earlier outcomes that were already known. Delivery waits for its full 20-session window. Assumed round-trip costs: {cost:g} bp, with a {2*cost:g} bp stress test. One basis point is 0.01%.","Note"),
+       p("The simulation exits at first target, stop, or final marked close. It assumes fills at research levels; gaps, real fills, taxes, capital overlap and position sizing can change results. Skipped signals count as zero in the per-day comparison. This is not a portfolio backtest.","Note"),
        p("This learner compares filters on already logged BUYs. It cannot discover stocks the scanner never logged. The original +2% and +5% price-hit benchmarks are separate and unchanged. Nothing is promoted automatically.","Note")])
     path.parent.mkdir(parents=True,exist_ok=True)
-    SimpleDocTemplate(str(path),title="Project Workspace learning report",author="Project Workspace").build(story)
+    SimpleDocTemplate(str(path),title="Daily Scan learning report",author="Daily Scan").build(story)
 
 def main():
     ap=argparse.ArgumentParser()

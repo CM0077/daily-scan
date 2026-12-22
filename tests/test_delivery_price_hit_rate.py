@@ -4,7 +4,7 @@ from datetime import date
 import pandas as pd
 
 import dashboard
-import extended_review as delivery
+import delivery_screener as delivery
 
 
 class DeliveryPriceHitTests(unittest.TestCase):

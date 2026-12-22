@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Project Workspace</title>
+<title>NSE PRO SCREENER</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2230%22%20height%3D%2230%22%20rx%3D%227%22%20fill%3D%22%23172230%22%20stroke%3D%22%23426078%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22m7%2023%206-7%205%203%207-10m-6%200h6v6%22%20fill%3D%22none%22%20stroke%3D%22%2365e6a4%22%20stroke-width%3D%222.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
 <style>
 :root {
@@ -295,12 +295,12 @@ main{padding-top:8px;padding-bottom:14px}
 <body data-dashboard-section="dashboard">
 <header>
   <div class="headerline">
-    <a class="brand" href="#dashboard" aria-label="Project Workspace overview">
+    <a class="brand" href="#dashboard" aria-label="NSE Pro Screener overview">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="m3 18 6-6 4 3 7-8m-6 0h6v6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <h1>Project Workspace</h1><span class="badge neutral">Upstox · Owner only</span>
+      <h1>NSE PRO SCREENER</h1>
     </a>
     <div class="modewrap"><span class="modecaption">Strategy view</span><div class="modebar" role="group" aria-label="Trading strategy"><button type="button" id="modeIntraday" aria-pressed="true">Intraday</button><button type="button" id="modeDelivery" aria-pressed="false">Delivery</button></div></div>
-    <div class="marketstatus"><span id="session" class="badge neutral">Checking session</span><p id="clock"></p><form action="/logout" method="post"><button type="submit">Sign out everywhere</button></form></div>
+    <div class="marketstatus"><span id="session" class="badge neutral">Checking session</span><p id="clock"></p></div>
   </div>
 </header>
 <div class="navwrap"><nav id="nav" aria-label="Dashboard sections"><details id="moreNav"><summary>More</summary><div class="navmenu" id="navMore"></div></details></nav></div>
@@ -322,10 +322,10 @@ main{padding-top:8px;padding-bottom:14px}
     <span class="hit-caption" id="deliveryHitSample">Waiting for tracked results</span>
     <span class="hit-caption" id="deliveryHitDay"></span>
     <span id="deliveryHitDelta" class="badge neutral" hidden></span>
-    <span class="hit-caption hit-note" id="deliveryHitNote" title="Looks at daily highs over the next 20 regular sessions, starting after the signal day. Exactly 5% does not count. Early hits are shown separately until the full window ends.">More than 5% above entry within 20 sessions · Not a profit rate</span>
+    <span class="hit-caption hit-note" id="deliveryHitNote" title="Looks at daily highs over the next 20 NSE sessions, starting after the signal day. Exactly 5% does not count. Early hits are shown separately until the full window ends.">More than 5% above entry within 20 sessions · Not a profit rate</span>
   </aside>
   </div>
-  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a class="impact-jump" href="#news">Market news</a><a href="?data=upstox-scan&mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
+  <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a class="impact-jump" href="#news">Market news</a><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
   <div class="grid" id="indexTiles" aria-label="Market overview"></div>
   <div id="scanDetails" role="region" aria-labelledby="scanDetailsLabel">
     <div class="scan-heading"><span id="scanDetailsLabel">Scan status and details</span><span id="scanOverview"></span></div>
@@ -376,9 +376,9 @@ main{padding-top:8px;padding-bottom:14px}
 <section id="history"><h2>Signal History</h2><div class="entrybar"><label>Symbol <input id="historyFilter" placeholder="Search stock" autocomplete="off"></label><label>Side <select id="historySide"><option value="">All</option><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label><label>Session <input id="historyDate" type="date"></label></div><p id="historySummary" class="muted"></p><div id="historyRows" class="scroll"></div><h3 id="outcomeTitle">Latest checkpoint outcomes</h3><div class="pager" id="outcomePager" hidden><button type="button" id="outcomePrev">Previous</button><p id="outcomePage" class="countbar"></p><button type="button" id="outcomeNext">Next</button></div><div id="outcomeRows" class="scroll"></div></section>
 <section id="performance"><h2>Performance</h2><p class="muted">Recorded signal outcomes, not executed trades. Target rates exclude missing observations.</p><div id="performanceRows" class="scroll"></div></section>
 <section id="backtesting"><h2>Backtesting</h2><p class="muted">Historical research, separate from live signals. Results depend on available candles.</p><div id="replaySummary"></div><div id="replayFiles"></div></section>
-<section id="reports"><h2>PDF Reports</h2><p class="muted">Preview a report here. Download it only if you want a copy.</p><div id="pdfFiles"></div></section>
+<section id="reports"><h2>PDF Reports</h2><p class="muted">Preview a report here. Download it only if you want a copy.</p><div id="pdfFiles"></div><p><a id="reportDirectory" href="https://github.com/CM0077/daily-scan/tree/professional-upgrade/reports">View report archive on GitHub</a></p></section>
 <section id="calendar"><h2>Market Calendar</h2><p id="calendarInfo"></p><p><a href="https://www.nseindia.com/resources/exchange-communication-holidays">Official NSE trading holidays and updates</a></p><div id="calendarRows" class="scroll"></div></section>
-<section id="system"><h2>System Status</h2><div class="grid" id="systemTiles"></div><p id="systemError"></p><p id="systemScope" class="muted"></p><p id="loadState" role="status"></p><h3>Scanner event log</h3><div id="allEvents"></div></section>
+<section id="system"><h2>System Status</h2><div class="grid" id="systemTiles"></div><p id="systemError"></p><p id="systemScope" class="muted"></p><p id="loadState" role="status"></p><p><a id="scannerRunHistory" href="https://github.com/CM0077/daily-scan/actions/workflows/screener.yml">Scanner run history on GitHub Actions</a></p><h3>Scanner event log</h3><div id="allEvents"></div></section>
 <section id="settings"><h2>Settings</h2><div class="entrybar"><button id="theme" type="button">Switch theme</button><button id="notify" type="button">Enable browser alerts</button><button id="refresh" type="button">Refresh now</button></div><p id="notificationState" role="status"></p><p id="alertChannelNote" class="muted">Browser alerts require permission and an open tab. Telegram and email are configured separately.</p></section>
 <footer>Research only. Data may be delayed. All times are IST.</footer>
 </main>
@@ -416,7 +416,7 @@ const empty=message=>el('p',message,'muted');
 function table(headers,values,fallback){if(!values.length)return empty(fallback);const t=el('table'),head=el('thead'),tr=el('tr'),body=el('tbody');for(const name of headers){const th=el('th',name);th.scope='col';tr.append(th)}head.append(tr);for(const row of values){const r=el('tr');for(const v of row){const d=el('td');d.append(v instanceof Node?v:document.createTextNode(v==null?'—':String(v)));r.append(d)}body.append(r)}t.append(head,body);return t}
 const sections={dashboard:'Overview',live:'All BUY',watchlist:'Watchlist',stocks:'Stock Analysis',market:'Market Overview',sectors:'Sector Analysis',news:'Market News',history:'Signal History',performance:'Performance',backtesting:'Backtesting',reports:'PDF Reports',calendar:'Market Calendar',system:'System Status',settings:'Settings'};
 const cache={get:(k)=>{try{return localStorage.getItem(k)}catch{return null}},put:(k,v)=>{try{localStorage.setItem(k,v)}catch{/* Private browser mode */}}};
-const readMode=()=>{const v=new URLSearchParams(location.search).get('mode');return v==='delivery'||v==='intraday'?v:(cache.get('owner-upstox-mode')==='delivery'?'delivery':'intraday')};
+const readMode=()=>{const v=new URLSearchParams(location.search).get('mode');return v==='delivery'||v==='intraday'?v:(cache.get('nse-mode')==='delivery'?'delivery':'intraday')};
 let mode=readMode(),livePage=0,outcomePage=0,stockLimit=20;
 const isDelivery=()=>mode==='delivery';
 const primary=['dashboard','live','watchlist'];
@@ -435,14 +435,14 @@ function showRoute(){
  $('moreNav').open=false;
 }
 function modeButtons(){for(const key of ['intraday','delivery'])$(key==='intraday'?'modeIntraday':'modeDelivery').setAttribute('aria-pressed',String(key===mode));document.documentElement.dataset.mode=mode;const lookupNav=document.querySelector('#nav [data-key="stocks"]');if(lookupNav)lookupNav.textContent=isDelivery()?'Stock Lookup':'Stock Analysis'}
-function switchMode(next,{persist=false,replace=false}={}){if(next!==mode){mode=next;livePage=0;outcomePage=0;stockLimit=20;for(const id of ['liveFilter','stockFilter','historyFilter','historyDate','historySide'])$(id).value='';$('stockCards').replaceChildren()}if(persist){cache.put('owner-upstox-mode',next);const url=new URL(location.href);url.searchParams.set('mode',next);history[replace?'replaceState':'pushState'](null,'',url)}modeButtons();showRoute();render()}
+function switchMode(next,{persist=false,replace=false}={}){if(next!==mode){mode=next;livePage=0;outcomePage=0;stockLimit=20;for(const id of ['liveFilter','stockFilter','historyFilter','historyDate','historySide'])$(id).value='';$('stockCards').replaceChildren()}if(persist){cache.put('nse-mode',next);const url=new URL(location.href);url.searchParams.set('mode',next);history[replace?'replaceState':'pushState'](null,'',url)}modeButtons();showRoute();render()}
 $('modeIntraday').onclick=()=>switchMode('intraday',{persist:true});$('modeDelivery').onclick=()=>switchMode('delivery',{persist:true});
 window.addEventListener('hashchange',showRoute);window.addEventListener('popstate',()=>switchMode(readMode()));
 $('navMore').addEventListener('click',e=>{if(e.target.closest('a'))$('moreNav').open=false});
 document.addEventListener('click',e=>{if(!$('moreNav').contains(e.target))$('moreNav').open=false});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('moreNav').open){$('moreNav').open=false;$('moreNav').querySelector('summary').focus()}});modeButtons();showRoute();
-function theme(name){document.documentElement.dataset.theme=name;$('theme').textContent='Switch to '+(name==='dark'?'light':'dark')+' mode';cache.put('owner-upstox-theme',name)}
-theme(cache.get('owner-upstox-theme')==='light'?'light':'dark');$('theme').onclick=()=>theme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+function theme(name){document.documentElement.dataset.theme=name;$('theme').textContent='Switch to '+(name==='dark'?'light':'dark')+' mode';cache.put('nse-theme',name)}
+theme(cache.get('nse-theme')==='light'?'light':'dark');$('theme').onclick=()=>theme(document.documentElement.dataset.theme==='dark'?'light':'dark');
 let model={}, failed=false, loading=false;
 function currentModel(which=mode){
  if(which==="intraday")return model;
@@ -470,14 +470,14 @@ function overviewDate(local){
 }
 function clock(){const v=session(),s=$('session');
  if(isDelivery()){
-  const ownerDaily=obj(currentModel().snapshot),last=ownerDaily.status!=='WAIT'&&ownerDaily.candle_end?dateKey(ownerDaily.candle_end):null;
+  const last=sessionOf(obj(currentModel().snapshot));
   const expected=expectedDailySession(v);
   s.textContent=last&&last===expected?'Daily close loaded':'After-close scanner';s.className='badge '+(last&&last===expected?'good':'neutral');
   plain('clock',last?'NSE '+last:'Completed daily candles');
   plain('countdown','Delivery · Daily close only. Positions can span multiple sessions.');
   return;
  }
- s.textContent=v.label;s.className='badge '+(v.open?'good':'neutral');plain('clock',v.p.day+'/'+v.p.month+'/'+v.p.year+' · '+v.p.hour+':'+v.p.minute+' IST');const next=300-(v.m%5)*60-Number(v.p.second);plain('countdown',v.entries&&v.m===870?'Final entry candle · Tracking follows.':v.entries?'Next 5-minute candle boundary: '+Math.floor(next/60)+':'+String(next%60).padStart(2,'0')+' · Actual scan can run later.':'Intraday · Entry window 09:20–14:30 IST.')}
+ s.textContent=v.label;s.className='badge '+(v.open?'good':'neutral');plain('clock',v.p.day+'/'+v.p.month+'/'+v.p.year+' · '+v.p.hour+':'+v.p.minute+' IST');const next=300-(v.m%5)*60-Number(v.p.second);plain('countdown',v.entries?'Next 5-minute candle boundary: '+Math.floor(next/60)+':'+String(next%60).padStart(2,'0')+' · Actual scan can run later.':'Intraday · Entry window 09:20–14:30 IST.')}
 const colorFor=status=>['BUY','TARGET1','TARGET2','REPORT_READY','START'].includes(status)?'good':['SELL','STOP','ERROR','DO_NOT_BUY'].includes(status)?'bad':['WAIT','WATCH','DATA_WARNING'].includes(status)?'wait':'neutral';
 const norm=x=>String(x||'').trim().toUpperCase().replace(/[\s-]+/g,'_');
 function decisionBadge(status){
@@ -548,7 +548,7 @@ function quoteTiles(d,keys){return keys.map(([k,name])=>{const q=obj(obj(d.indic
 const PDF_JS_ROOT='https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
 let pdfModule, pdfPreview=null;
 function reportUrl(name){
- const base=location.origin+'/owner?data=upstox-report&name=';
+ const base=local?location.origin+'/reports/':'https://raw.githubusercontent.com/CM0077/daily-scan/professional-upgrade/reports/';
  return base+encodeURIComponent(name);
 }
 function disposePdfPreview(){
@@ -620,7 +620,7 @@ async function openPdfPreview(name,trigger){
  const timer=setTimeout(()=>controller.abort(),18000);
  try{
   const requestUrl=new URL(url);requestUrl.searchParams.set('preview',String(Date.now()));
-  const response=await fetch(requestUrl,{signal:controller.signal,credentials:'same-origin',cache:'no-store'});
+  const response=await fetch(requestUrl,{signal:controller.signal,credentials:'omit',cache:'no-store'});
   if(!response.ok)throw Error('PDF unavailable');
   const maxBytes=24*1024*1024;
   if(Number(response.headers.get('content-length'))>maxBytes)throw Error('PDF too large');
@@ -660,44 +660,28 @@ const eventAliases={SYSTEM_ONLINE:'START',TARGET_1:'TARGET1',TARGET_2:'TARGET2'}
 const eventTitles={START:'System online',BUY:'BUY signal',WATCH:'Watchlist candidate',DO_NOT_BUY:'No qualifying BUY',TARGET1:'Target 1 reached',TARGET2:'Target 2 reached',STOP:'Stop loss reached',DATA_WARNING:'Data warning',ERROR:'Scanner error',REPORT_READY:'Report ready'};
 function events(d,strategy=mode){return list(d.events??d.alert_events).map(e=>({...e,strategy,key:eventAliases[norm(e.type??e.kind)]??norm(e.type??e.kind),at:e.time_ist??e.time,message:e.message??e.body})).filter(e=>e.id&&e.at).sort((a,b)=>timestamp(b.at)-timestamp(a.at))}
 function eventRows(data){return data.length?data.map(e=>{const n=el('div',null,'rowline');n.append(b(eventTitles[e.key]||e.key||'Event',colorFor(e.key)),el('span',(e.title||e.symbol||'')+(e.message?' · '+e.message:'')),el('small',' · '+timestr(e.at)));return n}):[empty('No events have been published.')]}
-function notificationEvents(strategy){
- const d=currentModel(strategy),c=scans(d,strategy);
- return events(d,strategy).filter(e=>{
-  if(!['BUY','DO_NOT_BUY','WATCH'].includes(e.key))return true;
-  if(!c.live||timestamp(e.at)<timestamp(c.snap.candle_end))return false;
-  if(e.key==='WATCH')return list(c.snap.watches).some(w=>!e.symbol||e.symbol===(w.symbol??w.sym));
-  if(e.key==='DO_NOT_BUY')return c.decision==='DO NOT BUY';
-  return c.decision==='BUY'&&list(c.snap.signals).some(s=>s.side==='BUY'&&(!e.symbol||e.symbol===s.sym));
- });
-}
-const seen=new Set((()=>{try{return list(JSON.parse(cache.get('owner-upstox-alert-seen')||'[]'))}catch{return []}})());
+const seen=new Set((()=>{try{return list(JSON.parse(cache.get('nse-alert-seen')||'[]'))}catch{return []}})());
 const canNotify=()=>('Notification' in window)&&window.isSecureContext;
-function notice(){const supported=canNotify();$('notify').disabled=!supported||Notification.permission==='denied';const active=supported&&Notification.permission==='granted'&&cache.get('owner-upstox-browser-alerts')==='on';$('notify').textContent=(active?'Turn off':'Enable')+' browser alerts';plain('notificationState',!supported?'This browser or page does not support secure desktop notifications. Scanner events are still visible in the dashboard.':Notification.permission==='denied'?'Browser permission is blocked. Update the site permission in your browser to enable alerts.':active?'Browser alerts are enabled on this device.':'Browser alerts are off on this device.')}
-$('notify').onclick=async()=>{if(!canNotify())return;if(Notification.permission==='granted'&&cache.get('owner-upstox-browser-alerts')==='on')cache.put('owner-upstox-browser-alerts','off');else if(await Notification.requestPermission()==='granted')cache.put('owner-upstox-browser-alerts','on');notice()};notice();
-function notifyEvents(es){if(!canNotify()||Notification.permission!=='granted'||cache.get('owner-upstox-browser-alerts')!=='on')return;for(const e of es.slice().reverse()){if(!eventTitles[e.key]||(seen.has(e.strategy+':'+e.id)||(e.strategy==='intraday'&&seen.has(e.id)))||!validAge(age(e.at),10))continue;seen.add(e.strategy+':'+e.id);try{new Notification('Project Workspace',{body:e.message||e.symbol||'Project Workspace',tag:e.strategy+':'+e.id})}catch{}}cache.put('owner-upstox-alert-seen',JSON.stringify([...seen].slice(-500)))}
+function notice(){const supported=canNotify();$('notify').disabled=!supported||Notification.permission==='denied';const active=supported&&Notification.permission==='granted'&&cache.get('nse-browser-alerts')==='on';$('notify').textContent=(active?'Turn off':'Enable')+' browser alerts';plain('notificationState',!supported?'This browser or page does not support secure desktop notifications. Scanner events are still visible in the dashboard.':Notification.permission==='denied'?'Browser permission is blocked. Update the site permission in your browser to enable alerts.':active?'Browser alerts are enabled on this device.':'Browser alerts are off on this device.')}
+$('notify').onclick=async()=>{if(!canNotify())return;if(Notification.permission==='granted'&&cache.get('nse-browser-alerts')==='on')cache.put('nse-browser-alerts','off');else if(await Notification.requestPermission()==='granted')cache.put('nse-browser-alerts','on');notice()};notice();
+function notifyEvents(es){if(!canNotify()||Notification.permission!=='granted'||cache.get('nse-browser-alerts')!=='on')return;for(const e of es.slice().reverse()){if(!eventTitles[e.key]||(seen.has(e.strategy+':'+e.id)||(e.strategy==='intraday'&&seen.has(e.id)))||!validAge(age(e.at),10))continue;seen.add(e.strategy+':'+e.id);try{new Notification((e.strategy==='delivery'?'Delivery':'Intraday')+' · '+(e.title||eventTitles[e.key]),{body:e.message||e.symbol||'NSE PRO SCREENER',tag:e.strategy+':'+e.id})}catch{}}cache.put('nse-alert-seen',JSON.stringify([...seen].slice(-500)))}
 const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h=obj(x.system??x.system_health),local=session(),candles=age(snap.candle_end),snapshotAge=age(snap.time_ist??x.now), status=norm(snap.status);
  if(strategy==="delivery"){
   const expected=expectedDailySession(local),evaluated=sessionOf(snap),lastBar=String(snap.candle_end??snap.last_completed_session??'').slice(0,10);
   const ready=!failed&&!historicalScan(snap)&&ownerDailyValid(snap,status)&&Boolean(expected)&&evaluated===expected&&lastBar===expected&&['BUY','WATCH','DO_NOT_BUY'].includes(status);
   const decision=ready?(status==='DO_NOT_BUY'?'DO NOT BUY':status):'WAIT';
-  const reason=failed?'Refresh failed.':!expected?'Calendar not verified.':!ready?(m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.'):status==='WATCH'?'Near breakout. No confirmed BUY.':'Completed daily scan.';
+  const reason=failed?'Refresh failed.':!expected?'Calendar not verified.':!ready?(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.'):status==='WATCH'?'Near breakout. No confirmed BUY.':'Completed daily scan.';
   return {snap,m,h,local,ready,live:ready,decision,candles,expected,evaluated,lastBar,reason};
  }
- const owner=ownerView(),opening=local.m<575;
- const bar=timestamp(snap.candle_end),published=timestamp(snap.time_ist);
- const latest=bar===Math.floor(Date.now()/300000)*300000&&published>=bar&&snapshotAge>=0;
- const receipt=owner?ownerSlot(local):null;
- const overdue=receipt?.missing&&receipt.due===Math.floor(local.m/5)*5;
- const sourceOk=!owner||(snap.mode==='intraday'&&snap.data_source==='Upstox V3 OHLCV');
- const phaseOk=m.phase===(opening?'EARLY':'OPENING_RANGE');
- const validResult=status==='DO_NOT_BUY'||(status==='BUY'&&list(snap.signals).some(x=>x.side==='BUY'&&x.sym));
- const ready=!failed&&local.entries&&latest&&!overdue&&sourceOk&&!historicalScan(snap)&&
-  phaseOk&&m.received>0&&validResult&&dateKey(snap.time_ist)===local.day;
- const live=ready,decision=live?(status==='BUY'?'BUY':'DO NOT BUY'):'WAIT';
- const reason=failed?'Refresh failed.':!local.entries?'Outside the 09:20–14:30 entry window.':
-  overdue?'No on-time confirmation for this candle. Waiting for the next scan.':
-  !live?(status==='WAIT'&&m.reason?m.reason:'Waiting for a verified scan of the latest completed candle.'):
-  (opening?'Early momentum':'Confirmed phase')+(owner?' · Completed 5-minute candle.':' · Upstox data may be delayed.');
+ const ownerFresh=!ownerView()||(!snap.replay&&!pastOwnerDeadline(snap,local)&&status!=='WAIT'&&
+  snap.mode==='intraday'&&snap.data_source==='Upstox V3 OHLCV'&&candles>=0&&candles<5&&
+  timestamp(snap.time_ist)>=timestamp(snap.candle_end)&&snapshotAge>=0&&m.received>0&&
+  (status!=='BUY'||list(snap.signals).some(x=>x.side==='BUY'&&x.sym)));
+ const ready=!failed&&local.entries&&ownerFresh&&validAge(snapshotAge,15)&&validAge(candles,25)&&String(snap.time_ist||'').startsWith(local.day);
+ const opening=local.m<575;
+ const phaseOk=opening?(m.phase==='EARLY'&&validAge(candles,5)):m.phase!=='EARLY';
+ const live=ready&&phaseOk&&['BUY','DO_NOT_BUY'].includes(status), decision=live?(status==='BUY'?'BUY':'DO NOT BUY'):'WAIT';
+ const reason=failed?'Refresh failed.':!local.entries?'Outside the 09:20–14:30 entry window.':ownerView()&&!ownerFresh&&status!=='WAIT'?'Waiting for a verified scan of the latest completed candle.':!live?(m.reason||(opening?'Waiting for a fresh 09:20 or later candle.':'Waiting for a confirmed opening-range scan.')):opening?'Early momentum · completed 5-minute candle.':'Confirmed-phase scan · completed 5-minute candle.';
  return {snap,m,h,local,ready,live,decision,candles,reason};
 };
 const ranked=c=>list(c.snap.signals).filter(x=>x.side==='BUY').map(x=>signalRow(x,x.time_ist??c.snap.time_ist,c.evaluated)).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
@@ -760,10 +744,10 @@ function drawFrontBuys(){
   }
   const canViewHistory=v.kind!=='current';
   const more=el('a',canViewHistory?(moreRows?'View all in history →':'Signal history →'):'All BUYs →','buy-front-more');
-  more.href='?data=upstox-scan&mode='+strategy+(canViewHistory?'#history':'#live');
+  more.href='?mode='+strategy+(canViewHistory?'#history':'#live');
   more.setAttribute('aria-label',(canViewHistory?'Open ':'See all ')+title+(canViewHistory?' history':' signals'));
   const actions=el('div',null,'buy-front-actions');actions.append(more);
-  if(strategy==='delivery'){const lookup=el('a','Stock lookup →','buy-front-more');lookup.href='?data=upstox-scan&mode=delivery#stocks';actions.append(lookup)}
+  if(strategy==='delivery'){const lookup=el('a','Stock lookup →','buy-front-more');lookup.href='?mode=delivery#stocks';actions.append(lookup)}
   card.append(actions);
   return card;
  });
@@ -786,7 +770,7 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  const scanLabel=ov.live?'Latest complete scan':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
  plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
  plain('watchIntro',isDelivery()?'Daily-chart setups near 20-session resistance. A watch is not a BUY. Updates use completed daily candles.':'Watchlist candidates are not BUY signals. Early momentum checks start at 9:20 AM IST; confirmed opening-range checks start at 9:35 AM IST. Both require completed candles.');
- plain('marketModeNote','Upstox NSE index feed · '+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
+ plain('marketModeNote','Shared NSE index feed · '+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
  set('indexTiles',compactQuotes(d,idx,overviewDate(c.local),c.local.day));
  set('marketTiles',q);
  set('signalTiles',[tile('BUY',num(completeStats?(metrics.buy_count??(ov.live?accepted.length:null)):null),scanLabel,ov.live&&accepted.length?'good':''),tile('WATCH',num(completeStats?(metrics.watch_count??(ov.ready?list(ov.snap.watches).length:null)):null),ov.ready?'Near breakout':scanLabel,'wait'),tile('Rejected',num(completeStats?(metrics.rejected_count??metrics.rejected):null),completeStats&&metrics.rejected_count!=null?'Eligible but no setup':'No exact count','bad')]);
@@ -871,7 +855,7 @@ function deliveryLookupRecords(scan,directory){
 function loadDeliveryDirectory(){
  if(deliveryDirectory||Date.now()<deliveryDirectoryRetry)return;
  deliveryDirectoryRetry=Date.now()+60000;
- fetch('/owner?data=upstox-directory',{credentials:'same-origin',signal:AbortSignal.timeout(8000)})
+ fetch('delivery-directory.json',{credentials:'omit',signal:AbortSignal.timeout(8000)})
  .then(res=>{if(!res.ok)throw Error('Directory unavailable');return res.json()})
  .then(data=>{
   if(!validDeliveryDirectory(data))return;
@@ -1003,10 +987,10 @@ function drawHistory(d){const filter=$('historyFilter').value.trim().toUpperCase
 function drawPerformance(d){const rows=Object.entries(obj(d.performance));set('performanceRows',[table(['Period','Report days','Signals','Target hits / measured','Target-hit rate','Average close move','False breakouts','Unresolved','Best recorded setups','Outcomes'],rows.map(([k,stat])=>{const s=obj(stat),f=obj(s.false_breakouts),setups=list(s.setups).map(x=>typeof x==='string'?x:(x.label??x.name??x.setup??'Setup')+(isNum(x.target_hit_rate)?' ('+num(x.target_hit_rate,1)+'%)':'')).slice(0,3).join(', ');return [k,num(s.report_days),num(s.signals),num(s.target_hits)+' / '+num(s.measured),isNum(s.target_hit_rate)?num(s.target_hit_rate,1)+'%':'—',pct(s.average_close_change),num(f.count??f.hits??s.false_breakouts)+' / '+num(f.samples??s.false_breakout_samples),num(s.unresolved??s.missing),setups||'—',Object.entries(obj(s.outcomes)).map(([name,count])=>name+': '+num(count)).join(' · ')||'—']}),'No measured performance report is available.')]);
  const rep=obj(d.backtest);set('replaySummary',Object.keys(rep).length?[el('p','Replay '+(rep.date||rep.day||rep.session||'')+' · '+(rep.status||'Published')),el('p','Signals: '+num(rep.total_signals??rep.signal_count??(Array.isArray(rep.signals)?rep.signals.length:rep.signals))+' · Measured outcomes: '+num(rep.measured??rep.summary?.measured)),el('p',list(rep.warnings).join(' ')||rep.note||rep.warning||'')]:[empty('No machine-readable replay summary has been published.')]);}
 function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
- if(ownerView())drawOwnerReliability(c.local);
  const isUpstox=model.market_data_source==='Upstox';
+ $('scannerRunHistory').href='https://github.com/CM0077/daily-scan/actions/workflows/'+(isUpstox?'upstox-owner.yml':'screener.yml');
  plain('alertChannelNote',isUpstox?'Browser alerts require permission and an open tab. Telegram and email alerts are not connected to the owner-only Upstox scanner.':'Browser alerts require permission and an open tab. Telegram and email are configured separately.');
- set('systemTiles',[tile('Snapshot',timestr(d.now),failed?'Refresh failed':'Export timestamp'),tile('Scanner heartbeat',timestr(h.heartbeat_ist||h.time_ist),h.status||'Heartbeat not published'),tile('Last successful scan',timestr(h.last_successful_scan_ist),s.status||'No scan status'),tile(isDelivery()?'Completed daily session':'Latest Upstox candle',isDelivery()?(c.lastBar||'Unavailable'):timestr(s.candle_end),isDelivery()?(c.expected?'Expected session '+c.expected:'Calendar not verified'):c.local.open&&Number.isFinite(c.candles)?num(Math.max(0,c.candles),1)+' min old':isNum(m.delay_minutes)?num(m.delay_minutes,1)+' min behind at scan time':'Data delay unavailable'),tile('Missing or stale candles',num(m.missing??m.missing_count??h.missing),'No inference from a failed data request'),tile('Scan coverage',isNum(m.completion_pct)?num(m.completion_pct,1)+'%':'—',isNum(m.universe)?num(m.received??m.downloaded)+' / '+num(m.universe)+' shortlist':'No coverage data')]);plain('systemError',h.last_error?'Last scanner error: '+h.last_error:ownerView()&&s.status==='WAIT'&&m.reason?'Scanner status · '+m.reason:'No scanner error reported in this snapshot.');
+ set('systemTiles',[tile('Snapshot',timestr(d.now),failed?'Refresh failed':'Export timestamp'),tile('Scanner heartbeat',timestr(h.heartbeat_ist||h.time_ist),h.status||'Heartbeat not published'),tile('Last successful scan',timestr(h.last_successful_scan_ist),s.status||'No scan status'),tile(isDelivery()?'Completed daily session':'Latest Yahoo candle',isDelivery()?(c.lastBar||'Unavailable'):timestr(s.candle_end),isDelivery()?(c.expected?'Expected session '+c.expected:'Calendar not verified'):c.local.open&&Number.isFinite(c.candles)?num(Math.max(0,c.candles),1)+' min old':isNum(m.delay_minutes)?num(m.delay_minutes,1)+' min behind at scan time':'Data delay unavailable'),tile('Missing or stale candles',num(m.missing??m.missing_count??h.missing),'No inference from a failed data request'),tile('Scan coverage',isNum(m.completion_pct)?num(m.completion_pct,1)+'%':'—',isNum(m.universe)?num(m.received??m.downloaded)+' / '+num(m.universe)+' shortlist':'No coverage data')]);plain('systemError',h.last_error?'Last scanner error: '+h.last_error:ownerView()&&s.status==='WAIT'&&m.reason?'Scanner status · '+m.reason:'No scanner error reported in this snapshot.');
  plain('systemScope',isDelivery()?'Universe: '+(s.universe_source||'Nifty 100')+(isNum(m.eligibility_universe)?' · Daily data: '+num(m.liquidity_received)+' / '+num(m.eligibility_universe)+' · Deep checks: '+num(m.received)+' / '+num(m.universe):''):'Universe: '+(m.scope||'NSE intraday liquidity shortlist')+'.');
  const years=list(d.calendar_years);plain('calendarInfo',years.length?'Loaded scheduled holiday calendar: '+years.join(', ')+'. Special sessions or later exchange amendments may not be reflected.':'No official-year holiday dates loaded in this snapshot.');
  set('calendarRows',[table(['Date (IST)','Scheduled market holiday'],Object.entries(obj(d.holidays)).sort((a,b)=>a[0].localeCompare(b[0])),'No holiday records are available.')]);
@@ -1051,6 +1035,7 @@ function drawDeliveryHitRate(){
 }
 const impactCategories={CRUDE:'Crude oil',TRADE:'Trade & tariffs',INDIA_TAX:'India tax',RBI:'RBI rates',FED:'US Fed rates',INFLATION:'Inflation',FX:'Rupee & currencies',GLOBAL:'Global risks',INDIA_POLICY:'India policy & markets'};
 const impactStatuses={confirmed:'Confirmed',announced:'Announced',proposed:'Proposal',in_force:'In force',market_move:'Market move'};
+const impactFeed='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/market-impact-feed/docs/market-impact.json';
 const impactTime=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const impactText=(x,n)=>typeof x==='string'?x.trim().slice(0,n):'';
 let impactEdition=null,impactFailed=false,impactBusy=false;
@@ -1091,7 +1076,7 @@ async function refreshImpact(){
  if(impactBusy)return;
  impactBusy=true;
  try{
-  for(const endpoint of ['market-impact.json']){
+  for(const endpoint of [impactFeed,'market-impact.json']){
    try{
     const result=await fetch(endpoint+'?_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(5000):undefined});
     if(!result.ok)continue;
@@ -1142,11 +1127,12 @@ if(typeof ResizeObserver==='function'){
  for(const element of [$('dashboard'),$('marketImpact'),document.querySelector('body>header'),document.querySelector('.navwrap')])if(element)observer.observe(element);
 }
 
-let overviewDay='',dashboardMinute='';
-function dashboardTimeChanged(){
+let overviewDay='',ownerMinute='';
+function ownerTimeChanged(){
+ if(!ownerView())return false;
  const v=session(),key=v.day+'-'+v.m;
- if(dashboardMinute===key)return false;
- dashboardMinute=key;
+ if(ownerMinute===key)return false;
+ ownerMinute=key;
  return true;
 }
 // Used exclusively by the private Upstox owner rendering of this template.
@@ -1185,61 +1171,6 @@ function pastOwnerDeadline(s,v){
  const mark=timestamp(v.day+'T00:00:00+05:30')+due*60000;
  return !(timestamp(s.candle_end)>=mark && timestamp(s.time_ist)>=mark);
 }
-function ownerCounts(slots){
- const counts={ok:0,late:0,wait:0,missing:0};
- for(let minute=560;minute<=870;minute+=5){
-  const state=slots[String(minute)];
-  counts[state==='ok'?'ok':state==='late'?'late':state==='WAIT'?'wait':'missing']++;
- }
- return counts;
-}
-function ownerReadiness(v){
- const days=obj(ownerSlot(v).a.days),holidays=obj(model.holidays),years=list(model.calendar_years);
- const intra=new Set(list(model.report_files)),delivery=new Set(list(obj(model.delivery).report_files));
- const date=new Date(v.day+'T00:00:00Z'),rows=[];
- let pending=null,unknown=false;
- for(let n=0;n<90&&rows.length<20;n++,date.setUTCDate(date.getUTCDate()-1)){
-  const day=date.toISOString().slice(0,10);
-  if(!years.includes(day.slice(0,4))){unknown=true;break}
-  if([0,6].includes(date.getUTCDay())||holidays[day])continue;
-  const slots=obj(days[day]),count=ownerCounts(slots);
-  const i=intra.has('upstox_intraday_'+day+'.pdf'),d=delivery.has('upstox_delivery_'+day+'.pdf');
-  const row={day,...count,intraday:i,delivery:d,verified:count.ok===63&&i&&d,
-   recorded:count.missing<63||i||d,opening:slots['560']||'Unverified'};
-  // Leave today's jobs time for their scheduled report retries. Never skip a
-  // missing past weekday, even if the scanner recorded no event for it.
-  if(day===v.day&&(v.m<950||!i||!d)){pending=row;continue}
-  rows.push(row);
- }
- let streak=0;
- for(const row of rows){if(!row.verified)break;streak++}
- return {rows,pending,streak,unknown};
-}
-function drawOwnerReliability(v){
- let box=$('ownerReliability');
- if(!box){box=el('div');box.id='ownerReliability';$('systemTiles').before(box)}
- const {rows,pending,streak,unknown}=ownerReadiness(v),last=rows[0];
- const title=el('h3','Upstox reliability · '+(last?streak+'/20 consecutive sessions':'Unverified'));
- const note=empty('Each session needs all 63 scans on time and both private PDF receipts. A missing session breaks the streak.');
- const grid=el('div',null,'grid');
- if(last)grid.append(tile('Last completed session',last.day,last.verified?'Verified':last.recorded?'Incomplete':'Unverified'),
-  tile('Scans on time',last.recorded?last.ok+'/63':'—',last.recorded?last.late+' late · '+last.wait+' WAIT · '+last.missing+' unconfirmed':'No receipts'),
-  tile('Intraday PDF',last.intraday?'Recorded':'Unverified'),tile('Delivery PDF',last.delivery?'Recorded':'Unverified'));
- const parts=[title,note,grid];
- if(pending)parts.push(empty(pending.day+' · '+(v.m<560?'Opening pending':v.m<875?'Scans in progress':'Reports pending')+
-  ' · '+pending.ok+'/63 on time · '+(Number(pending.intraday)+Number(pending.delivery))+'/2 PDF receipts'));
- if(unknown)parts.push(empty('History stops at the first year without a verified NSE calendar.'));
- if(rows.length){
-  const details=el('details'),scroll=el('div',null,'scroll');
-  details.open=Boolean(box.querySelector('details')?.open);
-  scroll.append(table(['Session','09:20','On time','Late','WAIT','Unconfirmed','Intraday PDF','Delivery PDF'],
-   rows.map(r=>[r.day,r.opening,r.recorded?r.ok+'/63':'—',r.recorded?r.late:'—',r.recorded?r.wait:'—',r.recorded?r.missing:'—',
-    r.intraday?'Yes':'—',r.delivery?'Yes':'—']),''));
-  details.append(el('summary','View session history'),scroll);
-  parts.push(details);
- }
- box.replaceChildren(...parts);
-}
 function ownerHealth(){
  if(!ownerView())return;
  const v=session(),s=obj(model.snapshot),{a,slots,due,missing}=ownerSlot(v);
@@ -1250,14 +1181,13 @@ function ownerHealth(){
   $('dashboardHealth').after(line);
  }
  const attempt=v.entries&&s.status==='WAIT'&&String(s.time_ist||'').slice(0,10)===v.day?String(s.time_ist).slice(11,16):'';
- const priorMissing=missing&&due<Math.floor(v.m/5)*5;
- const late=Boolean(attempt)||(due!==null&&((missing&&!priorMissing)||failed||pastOwnerDeadline(s,v)||s.status==='WAIT'));
+ const late=Boolean(attempt)||(due!==null&&(missing||failed||pastOwnerDeadline(s,v)||s.status==='WAIT'));
  const opening=slots['560']||(v.holiday||['Saturday','Sunday'].includes(v.p.weekday)?'market closed':v.m<563?'pending':'unverified');
  const minutes=Number.isFinite(age(s.candle_end))?Math.floor(age(s.candle_end)):null;
- const counts=ownerCounts(slots).ok;
+ const counts=Object.values(slots).filter(x=>x==='ok').length;
  const hhmm=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0');
  const alert=failed?'WAIT · Refresh failed. Last scan may be out of date.':attempt?'WAIT · '+attempt+' IST · '+(s.metrics?.reason||'Incomplete scan'):late?'WAIT · '+hhmm(due)+(missing?' receipt '+(slots[String(due)]||'unverified'):' overdue or incomplete')+' · '+(minutes===null?'No verified candle':minutes+' min since candle'):'';
- const note=[alert,priorMissing?'Earlier '+hhmm(due)+' receipt '+(slots[String(due)]||'unverified'):'','09:20 IST '+opening,a.days?counts+'/63 acknowledged on time':'Receipt tracking starts with the upgraded scanner'].filter(Boolean).join(' · ');
+ const note=[alert,'09:20 IST '+opening,a.days?counts+'/63 acknowledged on time':'Receipt tracking starts with the upgraded scanner',(a.streak??0)+'/20 complete sessions'].filter(Boolean).join(' · ');
  if(line.textContent!==note)line.textContent=note;
  line.style.color=(failed||late)?'var(--red)':'var(--muted)';
  const warningId='owner-late-'+v.day+'-'+(attempt||due);
@@ -1366,12 +1296,6 @@ function ownerModelLines(p,c){
   const g=el('div',null,'grid'),r=info.risk;
   g.append(tile('Positive after costs',pct(r.win_pct),r.n+' simulated exits'),tile('Median return',pct(r.median)),tile('Worst trade',pct(r.worst)),tile('Downside deviation',pct(r.downside),'Relative to zero'));
   out.push(g);
- }
- if(info.costs){
-  const k=info.costs,g=el('div',null,'grid');
-  g.append(tile('Mean simulated return',pct(k.mean),k.n+' matched trades across '+k.days+' entry dates'),
-   tile('Double fees and slippage',pct(k.doubled),k.positive+' of '+k.n+' remained positive'));
-  out.push(el('h3','Trading costs'),empty('Both averages use the same simulated entries and exits. Trades without fill or exit prices are excluded.'),g);
  }
  if(list(info.by_regime).length)out.push(table(['Trend at signal','Closed trades','Mean net return'],info.by_regime.map(x=>[x.name,x.n,pct(x.avg)]),''));
  if(isNum(info.brier))out.push(empty('Brier error '+num(info.brier,4)+' vs baseline '+num(info.baseline,4)+'. Lower is better.'));
@@ -1502,22 +1426,26 @@ function ownerResearch(d,c){
 
   lines.push(el('h3','Paper candidates only'),empty('Neutral requires ≥1 pp vs Nifty and ≥2× volume. Bearish requires ≥2 pp, ≥2.5× volume and ADX ≥25. All normal stock checks still apply.'),
    table(['Stock','Trend','First seen','Result','Net %'],candidates.map(r=>[r.sym,r.bias,timestr(r.time_ist),r.paper?.first||r.paper?.state||'Pending',pct(r.paper?.pct)]),'No paper candidates recorded.'),
-   Object.assign(el('a','View scan and report history in System Status'),{href:'#system'}));
+   el('h3','Automated publication history'),table(['Session','09:20','On time','Late / WAIT','No receipt'],Object.entries(obj(a.days)).reverse().map(([day,slots])=>{
+   const vals=Object.values(slots),ok=vals.filter(x=>x==='ok').length;
+   const due=day===c.local.day?Math.min(63,Math.max(0,Math.floor((c.local.m-563)/5)+1)):63;
+   return [day,slots['560']||'Unverified',ok,vals.length-ok,Math.max(0,due-vals.length)];
+   }),'No publication receipts yet.'));
  }
  $('ownerPaper').replaceChildren(...lines,...ownerModelLines(p,c),...ownerResearchTables(s));
 }
 
 function render(){const d=currentModel(),c=scans(d);overviewDay=overviewDate(c.local);clock();drawEntryHitRate();drawDeliveryHitRate();drawImpact();drawSummary(d,c);drawFrontBuys();drawStock(d,c);drawHistory(d);drawPerformance(d);assets(d);drawSystem(d,c);ownerResearch(d,c);
  const news=[];const seenNews=new Set();for(const sig of list(c.snap.signals))for(const article of list(obj(sig.news).articles)){const key=article.link||article.title;if(!key||seenNews.has(key))continue;seenNews.add(key);news.push(articleNode(article,sig.sym??sig.symbol))}set('newsList',news.length?news:[empty('No scan-linked headlines in the latest snapshot.')]);
- const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...notificationEvents('intraday'),...notificationEvents('delivery')]);}
+ const es=events(d);set('dashboardEvents',eventRows(es.filter(e=>dateKey(e.at)===overviewDay).slice(0,5)));set('allEvents',eventRows(es.slice(0,100)));if(!failed)notifyEvents([...events(currentModel('intraday'),'intraday'),...events(currentModel('delivery'),'delivery')]);}
+const raw='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/professional-upgrade/docs/snapshot.json';
 const local=['127.0.0.1','localhost','::1','[::1]'].includes(location.hostname);
-const DASHBOARD_REFRESH_MS=60000;
+const DASHBOARD_REFRESH_MS=15000;
 let nextRefreshAt=0,refreshTimeout=0,lastDashboardCheck=0;
 const refreshClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 const INTRADAY_CYCLE_SECONDS=300;
 function scanCycle(local,delivery){
  if(delivery)return {show:false,label:'Delivery scans after market close',value:0};
- if(local.entries&&local.m===870)return {show:false,label:'Final entry candle',value:0};
  if(!local.open||local.m>=870)return {show:false,label:local.m>=870&&local.open?'Intraday entry window ended':'Intraday scan countdown paused',value:0};
  const elapsed=(local.m%5)*60+Number(local.p.second);
  const left=INTRADAY_CYCLE_SECONDS-elapsed;
@@ -1544,11 +1472,10 @@ function armRefresh(){
  clearTimeout(refreshTimeout);
  if(!document.hidden&&!loading)refreshTimeout=setTimeout(()=>{if(!document.hidden)refresh()},Math.max(0,nextRefreshAt-Date.now()));
 }
-window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&dashboardTimeChanged())render();clearExpiredBuyMarks();drawRefresh();armRefresh()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ownerTimeChanged())render();clearExpiredBuyMarks();drawRefresh();armRefresh()});
 async function refresh(){if(loading)return;clearTimeout(refreshTimeout);loading=true;nextRefreshAt=Date.now()+DASHBOARD_REFRESH_MS;drawRefresh();
- const endpoints=['/owner?data=upstox-data'];
- let result=null;try{for(const endpoint of endpoints){try{const sep=endpoint.includes('?')?'&':'?';const response=await fetch(endpoint+sep+'_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(8000):undefined});if(response.status===401||response.status===403){location.replace('/');return}if(!response.ok)continue;const data=obj(await response.json());if(data.market_data_source==='Upstox'){result=data;break}}catch{/* Try the next source */}}
+ const endpoints=local?['/api/signals','snapshot.json']:(location.protocol==='file:'||location.hostname==='cm0077.github.io')?[raw,'snapshot.json']:['snapshot.json'];
+ let result=null;try{for(const endpoint of endpoints){try{const sep=endpoint.includes('?')?'&':'?';const response=await fetch(endpoint+sep+'_='+Date.now(),{cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(8000):undefined});if(!response.ok)continue;const data=obj(await response.json());if(Object.keys(data).length){result=data;break}}catch{/* Try the next source */}}
  if(result){model=result;lastDashboardCheck=Date.now();failed=false;plain('loadState','Snapshot loaded · '+timestr(result.now));}else{failed=true;plain('loadState','Refresh failed. Previously shown prices are not current.');}
  render();}finally{loading=false;drawRefresh();armRefresh()}}
 $('refresh').onclick=refresh;
@@ -1563,7 +1490,7 @@ $('stockFilter').addEventListener('input',()=>{stockLimit=20;drawStock(currentMo
 $('stockMore').onclick=()=>{stockLimit+=20;drawStock(currentModel(),scans(currentModel()))};
 $('outcomePrev').onclick=()=>{outcomePage--;drawHistory(currentModel())};$('outcomeNext').onclick=()=>{outcomePage++;drawHistory(currentModel())};
 for(const id of ['historyFilter','historyDate','historySide'])$(id).addEventListener('input',()=>{outcomePage=0;drawHistory(currentModel())});
- render();setInterval(()=>{if(overviewDate(session())!==overviewDay||dashboardTimeChanged())render();else clock();ownerHealth();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
+ render();setInterval(()=>{if(overviewDate(session())!==overviewDay||ownerTimeChanged())render();else clock();ownerHealth();clearExpiredBuyMarks();drawRefresh();},1000);refresh();refreshImpact();setInterval(refreshImpact,300000);
 </script>
 </body>
 </html>

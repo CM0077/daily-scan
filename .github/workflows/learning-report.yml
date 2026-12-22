@@ -1,0 +1,67 @@
+name: Daily Scan learning report
+on:
+  schedule:
+    - cron: "41 4 * * 0" # Sunday, 10:11 IST
+  workflow_dispatch:
+  push:
+    branches: [professional-upgrade]
+    paths:
+      - learning_report.py
+      - tests/test_learning_report.py
+      - .github/workflows/learning-report.yml
+permissions:
+  contents: read
+concurrency:
+  group: daily-scan-private-learning-report
+  cancel-in-progress: false
+jobs:
+  learn:
+    if: github.ref == 'refs/heads/professional-upgrade'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install "reportlab>=4,<5"
+      - name: Verify research logic
+        run: python -m unittest discover -s tests -p 'test_learning_report.py' -v
+      - name: Train, validate and publish private report only
+        env:
+          DAILY_SCAN_PRIVATE_ORIGIN: https://scan-k7m4q9.pages.dev
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d)"
+          trap 'rm -rf "$private"' EXIT
+          if ! python share-key/publish_private.py restore --root "$private" >"$private/restore.log" 2>&1; then
+            echo "::error::Could not read private scanner history."
+            exit 1
+          fi
+          if ! python learning_report.py --root "$private" --pdf "$private/learning_latest.pdf" >"$private/report.log" 2>&1; then
+            echo "::error::Could not generate the private learning PDF."
+            exit 1
+          fi
+          if ! PRIVATE_REPORT="$private/learning_latest.pdf" python - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0,"share-key")
+          from publish_private import transfer
+          payload=Path(os.environ["PRIVATE_REPORT"]).read_bytes()
+          if not payload.startswith(b"%PDF-") or len(payload)>1024*1024:
+              raise SystemExit("PDF validation failed.")
+          try:
+              transfer(os.environ["DAILY_SCAN_PRIVATE_ORIGIN"],os.environ["DAILY_SCAN_PUBLISH_TOKEN"],
+                       "PUT","reports/learning_latest.pdf",payload)
+          except Exception:
+              raise SystemExit("Private learning report publisher rejected the request.") from None
+          PY
+          then
+            exit 1
+          fi
+          echo "Private learning PDF published. Scanner rules and schedules untouched."

@@ -1,7 +1,7 @@
 """Replay the unchanged screener using only completed candles at each signal time.
 
 Use a fixed symbol list chosen before the tested session. This is not a historical NSE
-membership reconstruction. Historical data is limited, may have gaps and is not a trade simulator.
+membership reconstruction. Free Yahoo data is limited, may have gaps and is not a trade simulator.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-import workspace_engine as scr
+import nse_live_screener as scr
 from performance import build_summary_pdf, summarise, write_json
 from report import FINAL_CHECK, build_rows, quality_frame, session_index
 
@@ -62,3 +62,50 @@ def run_session(data, symbols, day):
         "complete": True, "missing_sessions": [], "missing_warmup": []}
 
 
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--date", required=True, type=date.fromisoformat)
+    p.add_argument("--symbols", required=True, help="Comma-separated symbols chosen before the test")
+    p.add_argument("--universe-as-of", type=date.fromisoformat, help="Date fixed list was actually chosen")
+    p.add_argument("--out", type=Path, default=Path("reports"))
+    p.add_argument("--csv", type=Path, default=Path("backtest_results.csv"), help="Legacy CSV output")
+    a = p.parse_args()
+    day = a.date
+    now = pd.Timestamp.now(tz=scr.IST)
+    if day > now.date() or (day == now.date() and now.time() < FINAL_CHECK):
+        p.error("Choose a completed session")
+    if a.universe_as_of is not None and a.universe_as_of >= day:
+        p.error("Universe must have been fixed before the replay session")
+    symbols = list(dict.fromkeys(s.strip().upper() for s in a.symbols.split(",") if s.strip()))
+    if not symbols or any(not re.fullmatch(r"[A-Z0-9&-]{1,24}", s) or s == "NIFTY" for s in symbols):
+        p.error("Supply valid NSE ticker symbols, excluding the Nifty market index")
+    data, _ = scr.fetch_intraday_yahoo(symbols)
+    rows, quality = run_session({k: quality_frame(v, for_replay=True) for k, v in data.items()}, symbols, day)
+    counts = {"start": day.isoformat(), "end": day.isoformat(), **summarise(rows, int(quality["complete"]))}
+    warnings = [f"Universe: {len(symbols)} supplied symbols.",
+                ("Universe selection date supplied by operator: " + a.universe_as_of.isoformat() if a.universe_as_of else
+                 "Universe selection date unknown. Results may have hindsight or survivorship bias.")]
+    if not quality["complete"]:
+        warnings.append("No valid session replay: missing candles in " +
+                        str(len(quality["missing_sessions"])) + " series; no preceding data in " +
+                        str(len(quality["missing_warmup"])) + " series.")
+    a.out.mkdir(parents=True, exist_ok=True)
+    base = a.out / f"backtest_{day.isoformat()}"
+    build_summary_pdf(base.with_suffix(".pdf"), "NSE historical replay", counts, rows, replay=True, warnings=warnings)
+    write_json(base.with_suffix(".json"),
+               {"hypothetical": True, "session": day.isoformat(), "universe": symbols,
+                "universe_as_of": a.universe_as_of.isoformat() if a.universe_as_of else None,
+                "data_quality": quality, "summary": counts, "signals": rows, "warnings": warnings})
+    a.csv.parent.mkdir(parents=True, exist_ok=True)
+    with a.csv.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["time", "symbol", "entry", "stop", "target1", "target2", "outcome"])
+        for r in rows:
+            writer.writerow([f'{r["date"]} {r["time"]}', r["sym"], r["entry"], r["stop"], r["t1"], r["t2"], r["result"]])
+    print(f"Replay report saved: {base.with_suffix('.pdf')}; hypothetical, not realized returns.")
+    if not quality["complete"]:
+        print("Incomplete historical candles; no valid replay or target-hit rate was published.")
+
+
+if __name__ == "__main__":
+    main()

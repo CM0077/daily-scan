@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-import extended_review as delivery
+import delivery_screener as delivery
 
 DAY = date(2026, 12, 14)
 NOW = pd.Timestamp("2026-12-14 17:00", tz=delivery.scr.IST)
@@ -92,6 +92,21 @@ class DeliveryTests(unittest.TestCase):
             snap = delivery.scan(["A"], ["A"], {}, None, DAY, set(), NOW, liquidity_received=0, source="fixture")
             delivery.build_pdf(snap, [], {}, root / "daily.pdf")
             self.assertTrue((root / "daily.pdf").read_bytes().startswith(b"%PDF"))
+
+    def test_live_news_filters_future_and_never_changes_signal(self):
+        snap = {"replay": False, "status": "BUY", "signals": [{"sym": "AAA", "enter": 300}]}
+        stories = {"status": "available", "articles": [
+            {"title": "AAA report tomorrow", "published": "15 Dec 2026, 15:00 IST"},
+            {"title": "Unrelated today", "published": "14 Dec 2026, 14:00 IST"},
+            {"title": "AAA observed today", "published": "14 Dec 2026, 15:00 IST", "link": "http://example.com"},
+        ]}
+        with patch.object(delivery.scr, "get_stock_news", return_value=stories) as fetch:
+            delivery.add_news(snap, NOW)
+            delivery.add_news({**snap, "replay": True}, NOW)
+        fetch.assert_called_once_with("AAA")
+        self.assertEqual(snap["status"], "BUY")
+        self.assertEqual(snap["signals"][0]["news_headline"], "AAA observed today")
+        self.assertEqual(snap["signals"][0]["news"]["articles"][0]["link"], "")
 
     def test_event_milestones_are_deduplicated_across_report_days(self):
         snap = {"session":"2026-12-14", "status":"DO NOT BUY", "time_ist":NOW.isoformat(),

@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 import pandas as pd
-import workspace_engine as s
+import nse_live_screener as s
 
 
 class EarlyOpeningTests(unittest.TestCase):

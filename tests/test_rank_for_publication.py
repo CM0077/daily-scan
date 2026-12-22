@@ -1,5 +1,5 @@
 import unittest
-from workspace_engine import rank_for_publication
+from nse_live_screener import rank_for_publication
 
 
 class AllSignalsTests(unittest.TestCase):

@@ -31,6 +31,21 @@ class ReportTests(unittest.TestCase):
         return report.build_rows(self.buys, {"A&B": self.df if df is None else df}, DAY,
                                  available_at=available_at if available_at is not None else self.ts("16:00"))
 
+    def test_report_cli_preserves_recorded_opening_setup(self):
+        with TemporaryDirectory() as root:
+            out = Path(root)
+            (out / f"signal_context_{DAY}.json").write_text(json.dumps({
+                "A&B": {"entry_setup": report.scr.EARLY_SETUP, "news_headline": "At entry"}
+            }), encoding="utf-8")
+            with patch("sys.argv", ["report.py", "--date", str(DAY), "--out", root]), \
+                 patch.object(report.scr, "read_buys", return_value=self.buys), \
+                 patch.object(report, "fetch_5m", return_value={"A&B": self.df}):
+                report.main()
+            row, = json.loads((out / f"outcomes_{DAY}.json").read_text(encoding="utf-8"))
+            self.assertEqual(row["entry_setup"], report.scr.EARLY_SETUP)
+            self.assertIsNone(row["false_breakout"])
+            self.assertEqual(row["news_headline"], "At entry")
+
     def test_post_signal_and_ambiguous_stop_first(self):
         self.df.loc[self.ts("09:30"), "high"] = 108.
         self.df.loc[self.ts("09:40"), ["high", "low"]] = [106., 97.]
