@@ -58,8 +58,8 @@ a verified replacement. New scans cannot start at or after 17:00 IST.
 
 ## Local verification
 
-Run `python -B -m unittest -v test_hybrid_runner test_nightly_sync test_windows_host` and
-`node --test coordinator.test.mjs integration.test.mjs pages-gateway/gateway.test.mjs` from this folder. The Windows CI build
+Run `npm ci --ignore-scripts` to install the V3 protobuf reader, then `python -B -m unittest -v test_hybrid_runner test_nightly_sync test_windows_host` and
+`node --test full-feed.test.mjs coordinator.test.mjs integration.test.mjs pages-gateway/gateway.test.mjs` from this folder. The Windows CI build
 does not use owner secrets and the artifact is a private test build, not an
 installed or signed executable. The live dashboard will continue using its
 existing cloud runner until the above cutover is tested.

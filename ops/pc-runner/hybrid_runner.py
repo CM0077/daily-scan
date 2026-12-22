@@ -77,10 +77,43 @@ class Client:
         except (OSError,ValueError,urllib.error.URLError):
             raise Denied("Coordinator request failed") from None
 
+class StreamCache:
+    """Read each completed boundary once. Leave gaps to the pinned REST client."""
+    def __init__(self, lease, parse):
+        self.lease = lease
+        self.parse = parse
+        self.lock = threading.Lock()
+        self.boundary = None
+        self.rows = {}
+
+    def get(self, key):
+        if self.lease.lost.is_set():
+            raise LeaseLost("Lease lost")
+        if not self.lease.record.get("fullFeed"):
+            return None
+        with self.lock:
+            boundary = int(time.time() // 300) * 300_000
+            if self.boundary != boundary:
+                self.rows = {}
+                self.boundary = boundary
+                try:
+                    batch = self.lease.client.send("bars", mode="intraday", id=self.lease.record["id"])
+                except Denied:
+                    # Every fallback read is still fenced at the coordinator.
+                    return None
+                if batch.get("boundary") == boundary and isinstance(batch.get("candles"), dict):
+                    self.rows = batch["candles"]
+                    print("Full feed completed instruments:", len(self.rows), flush=True)
+            if key in self.rows:
+                return self.parse({"status": "success", "data": {"candles": self.rows[key]}})
+        return None
+
+
 class Lease:
     def __init__(self,client,mode):
         self.client,self.mode=client,mode
         self.record=None
+        self.instruments=()
         self.stop=threading.Event()
         self.lost=threading.Event()
     def __enter__(self):
@@ -90,7 +123,11 @@ class Lease:
         self.worker.start();return self
     def heartbeat(self):
         while not self.stop.wait(20):
-            try:self.client.send("renew",mode=self.mode,id=self.record["id"])
+            try:
+                # Re-send the small roster on renewal so a restarted coordinator
+                # can re-subscribe even during a historical API cooldown.
+                extra = {"instruments": self.instruments} if self.instruments else {}
+                self.client.send("renew",mode=self.mode,id=self.record["id"],**extra)
             except Denied:self.lost.set();return
     def bridge(self,path,payload):
         if self.lost.is_set():raise LeaseLost("Lease lost")
@@ -139,7 +176,38 @@ def run(mode,engine,state,client):
     import provider_schedule as schedule
     import pandas as pd
     with Lease(client,mode) as lease:
+        if mode == "intraday":
+            from provider_data import parse
+            cache = StreamCache(lease, parse)
+
+            class StreamClient(scanner.Client):
+                def candles(self, key, unit, interval, start=None, end=None):
+                    if (unit, interval, start, end) == ("minutes", 5, None, None):
+                        rows = cache.get(key)
+                        if rows:
+                            return rows
+                    return super().candles(key, unit, interval, start, end)
+
+                def instruments(self):
+                    keys = super().instruments()
+                    symbols = opening or scanner.intra.opening_fallback_symbols()
+                    selected = symbols[:scanner.REGULAR_SHORTLIST]
+                    lease.instruments = (scanner.NIFTY, *scanner.INDICES.values(),
+                                         *(keys[s] for s in selected if s in keys))
+                    return keys
+
+            opening = []
+            scanner.Client = StreamClient
+
         class CoordinatedJob(owner.OwnerJob):
+            def state(self, strategy):
+                prior = super().state(strategy)
+                if mode == "intraday" and strategy == "delivery":
+                    previous = scanner.delivery.latest_session(pd.Timestamp.now(tz=scanner.intra.IST), holidays)
+                    if prior.get("opening_liquidity_session") == previous.isoformat():
+                        opening[:] = prior.get("opening_liquidity_symbols") or []
+                return prior
+
             def __init__(self):
                 self._last_result=None
             def _post(self,path,payload,expect):

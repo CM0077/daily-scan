@@ -27,7 +27,8 @@ jobs:
           node-version: '22'
       - run: pip install 'cryptography>=44,<47'
       - run: python -B -m unittest -v test_hybrid_runner test_nightly_sync test_windows_host
-      - run: node --test coordinator.test.mjs integration.test.mjs pages-gateway/gateway.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: node --test full-feed.test.mjs coordinator.test.mjs integration.test.mjs pages-gateway/gateway.test.mjs
   windows:
     runs-on: windows-latest
     steps:

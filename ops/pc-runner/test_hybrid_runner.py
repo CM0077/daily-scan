@@ -110,3 +110,21 @@ class TransportTests(unittest.TestCase):
             c.opener.open.side_effect=urllib.error.HTTPError("https://fixture.pages.dev",429,"test",headers,None)
             with self.assertRaisesRegex(FeedResponse,"Upstox rate limit HTTP 429"):
                 c.send("bridge",path="read",payload={"path":"/v3/historical-candle/intraday/test"})
+
+class StreamCacheTests(unittest.TestCase):
+    def test_one_batch_per_boundary_and_rest_on_gap(self):
+        from unittest.mock import patch
+        lease = Mock()
+        lease.record = {"fullFeed": True, "id": "leased"}
+        lease.lost.is_set.return_value = False
+        lease.client.send.return_value = {"boundary": 300000, "candles": {"stock": [[1]]}}
+        cache = StreamCache(lease, lambda result: result["data"]["candles"])
+        with patch("hybrid_runner.time.time", return_value=301):
+            self.assertEqual(cache.get("stock"), [[1]])
+            self.assertIsNone(cache.get("missing"))
+            lease.client.send.assert_called_once()
+        with patch("hybrid_runner.time.time", return_value=601):
+            self.assertIsNone(cache.get("stock"))
+        lease.lost.is_set.return_value = True
+        with self.assertRaises(LeaseLost):
+            cache.get("stock")
