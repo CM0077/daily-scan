@@ -1535,9 +1535,12 @@ function ownerHealth(){
  }
  if(isDelivery()){
   const d=scans(currentModel(),'delivery'),saved=savedOwnerScans.get('delivery');
-  const label=failed?'Delivery refresh failed':d.ready?'Delivery close verified':'Waiting for a verified Delivery close';
+  const label=failed?'Delivery refresh failed':!d.ready?'Waiting for a verified Delivery close':
+   d.evaluated===v.day?'Delivery close verified · '+d.evaluated:'Previous Delivery close · '+d.evaluated;
   const schedule='First scheduled check at 16:10 IST on trading days';
-  const note=[label,saved?'Last completed candle '+saved.when+' · '+saved.coverage+' stocks':'',schedule].filter(Boolean).join(' · ');
+  const detail=saved&&d.ready&&saved.day===d.evaluated?saved.coverage+' stocks':
+   saved?'Last completed candle '+saved.when+' · '+saved.coverage+' stocks':'';
+  const note=[label,detail,schedule].filter(Boolean).join(' · ');
   if(line.textContent!==note)line.textContent=note;
   line.style.color=failed?'var(--red)':'var(--muted)';
   return;

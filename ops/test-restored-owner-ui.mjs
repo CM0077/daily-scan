@@ -101,3 +101,18 @@ test('Delivery keeps the saved receipt without a separate recap across sessions 
   if(!hidden)assert.ok(panel.firstElementChild.textContent.includes(date));
  }
 });
+test('Delivery receipt distinguishes a previous close from today and respects WAIT and failures',()=>{
+ const render=new Function('ownerView','session','model','obj','ownerSlot','$','isDelivery',
+  'scans','currentModel','savedOwnerScans','failed',
+  section('function ownerHealth(){','function ownerZone(')+'ownerHealth();');
+ const receipt=(evaluated,ready,failed=false)=>{
+  const line={style:{}};
+  render(()=>true,()=>({day}),{},obj,()=>({}),()=>line,()=>true,
+   ()=>({evaluated,ready}),()=>({}),new Map(),failed);
+  return line.textContent;
+ };
+ assert.match(receipt(previous,true),/^Previous Delivery close .*2026-12-21/);
+ assert.match(receipt(day,true),/^Delivery close verified .*2026-12-22/);
+ assert.match(receipt(previous,false),/^Waiting for a verified Delivery close/);
+ assert.match(receipt(day,true,true),/^Delivery refresh failed/);
+});
