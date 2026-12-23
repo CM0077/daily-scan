@@ -116,9 +116,6 @@ main>section{background:var(--panel);border:1px solid var(--border);border-radiu
 .badge{display:inline-block;border-radius:5px;font-size:.7rem;line-height:1.25;font-weight:700;padding:3px 6px;vertical-align:baseline}
 .badge.good{background:var(--green-fill)}.badge.bad{background:var(--red-fill)}.badge.wait{background:var(--yellow-fill)}.badge.neutral{background:var(--accent-fill)}
 .good{color:var(--green)}.bad{color:var(--red)}.wait{color:var(--yellow)}.neutral{color:var(--accent)}
-#savedOwnerScan{margin:0 0 8px;padding:.5rem .7rem;background:var(--panel);border:1px solid var(--border);border-radius:8px}
-#savedOwnerScan summary{font-size:.83rem;font-weight:600;cursor:pointer}
-#savedOwnerScan p{font-size:.82rem;line-height:1.5;overflow-wrap:anywhere}
 #scanDetails{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:0;padding:.5rem .7rem}
 .statusbar{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:.45rem}
 .statusbar h3{font-size:.9rem}
@@ -885,34 +882,21 @@ function rememberOwnerScan(strategy,s,archived){
     !(m.received>0&&m.universe>=m.received)||!(end<=recorded&&recorded<=Date.now()+60000))return;
  const prior=savedOwnerScans.get(strategy);
  if(prior&&(end<prior.end||(end===prior.end&&recorded<prior.recorded)))return;
- const names=rows=>list(rows).map(r=>archived?{symbol:r}:{symbol:r?.sym||r?.symbol,score:r?.score,groww_url:r?.groww_url})
-   .filter(v=>typeof v.symbol==='string'&&v.symbol.length>0);
- const buys=names(archived?s.buys:s.signals),watch=names(archived?s.watch:s.watches);
+ const recordedCount=rows=>list(rows).filter(symbol=>typeof symbol==='string'&&symbol.length>0).length;
  const count=v=>Number.isInteger(v)&&v>=0?v:null;
  // Dec 16 Intraday rejected_count is received minus featured BUY rows and WATCH rows.
  // Archived BUY rows may be a featured subset; never report their length as total BUY.
  const counts={buy:count(m.buy_count)??(archived&&norm(s.status)!=='BUY'?0:null),
-  watch:count(m.watch_count)??(archived?watch.length:null),
-  rejected:count(m.rejected_count)??(archived&&strategy==='intraday'?Math.max(0,m.received-buys.length-watch.length):null)};
- savedOwnerScans.set(strategy,{recorded,end,day:dateKey(s.candle_end),when:timestr(s.candle_end),coverage:m.received+'/'+m.universe,
-   status:String(s.status).replaceAll('_',' '),buys,watch,counts});
+  watch:count(m.watch_count)??(archived?recordedCount(s.watch):null),
+  rejected:count(m.rejected_count)??(archived&&strategy==='intraday'?Math.max(0,m.received-recordedCount(s.buys)-recordedCount(s.watch)):null)};
+ savedOwnerScans.set(strategy,{recorded,end,day:dateKey(s.candle_end),when:timestr(s.candle_end),
+   coverage:m.received+'/'+m.universe,counts});
 }
-function savedStockLine(label,rows,scoreAllowed){
- const node=el('p',label+': ');
- if(!rows.length){node.append(document.createTextNode('None'));return node;}
- rows.forEach((row,i)=>{
-  if(i)node.append(document.createTextNode(', '));
-  node.append(growwLink(row,true));
-  if(scoreAllowed&&isNum(row.score))node.append(document.createTextNode(' · '),scoreChip(row.score));
- });
- return node;
-}
-function drawSavedOwnerScan(){
- let panel=$('savedOwnerScan');
+// Retain the verified totals for the existing Overview tiles and Delivery status line.
+function updateOwnerScanHistory(){
  if(!ownerView()){
   savedOwnerScans.clear();
   $('ownerReceipt')?.remove();
-  if(panel)panel.remove();
   return;
  }
  for(const strategy of ['intraday','delivery']){
@@ -922,27 +906,6 @@ function drawSavedOwnerScan(){
   }
   rememberOwnerScan(strategy,s,false);
  }
- const saved=savedOwnerScans.get(mode);
- // Keep Delivery history for the status line without rendering a separate recap.
- if(!saved||mode==='delivery'){
-  panel?.remove();
-  return;
- }
- if(!panel){
-  panel=el('details',null,'events-details');
-  panel.id='savedOwnerScan';
-  panel.append(el('summary'),el('div'));
-  $('indexTiles').after(panel);
- }
- panel.firstElementChild.textContent='Saved Upstox '+(mode==='delivery'?'Delivery':'Intraday')+' · '+saved.when+' · '+saved.coverage+' stocks';
- panel.lastElementChild.replaceChildren(
-  el('p','Historical result only · '+saved.status+' · No live alerts from this record.','muted'),
-  savedStockLine('Recorded BUY signals',saved.buys,true),
-  savedStockLine('Recorded watchlist',saved.watch,mode==='delivery'));
- const active=scans(currentModel(),mode);
- if(saved.watch.length&&active.ready&&timestamp(active.snap.candle_end)===saved.end&&list(active.snap.watches).length){
-  const setup=el('a','Open WATCH setups →');setup.href=strategySectionUrl(mode,'watchlist');panel.lastElementChild.append(setup);
- }else if(saved.watch.length)panel.lastElementChild.append(empty('Saved names only. Current setup details require a verified WATCH snapshot.'));
 }
 // Legacy Yahoo view: remember only exact count totals for this browser session.
 // Do not store names, prices or owner data, and never present an archive as live.
@@ -964,7 +927,7 @@ function legacyIntradayCounts(d,c){
  return prior;
 }
 function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],['vix','India VIX']], q=quoteTiles(d,idx), m=c.m,s=c.snap, sentiment={LONG:'Bullish',SHORT:'Bearish',BULLISH:'Bullish',BEARISH:'Bearish',NEUTRAL:'Neutral'}[m.bias]||'Unavailable';
- drawSavedOwnerScan();
+ updateOwnerScanHistory();
  const ov=overviewScan(c,mode),metrics=ov.m,accepted=ranked(ov), shown=Boolean(ov.snap.candle_end)&&Boolean(ov.snap.time_ist);
  const completeStats=shown&&(!isDelivery()||ov.ready||ov.archivedReady);
  const legacySaved=legacyIntradayCounts(d,c);

@@ -228,14 +228,15 @@ test('stock styling remains distinct; live BUY expiry is not bypassed',()=>{
  assert.match(src,/if\(until>Date\.now\(\)\)/);
  assert.match(src,/clearExpiredBuyMarks/);
  assert.match(src,/v.kind==='current'\?greenUntil:0/);
- assert.match(src,/savedStockLine\('Recorded BUY signals',saved.buys,true\)/);
  assert.match(src,/\['Stock','Status','Last completed price'.*'Relative volume','Score'\]/);
 });
 
-test('saved stock links use neutral historical presentation; score only when recorded',()=>{
- const render=new Function('el','document','growwLink','isNum','scoreChip',section('function savedStockLine(','function drawSavedOwnerScan(){')+'return savedStockLine;');
- const fn=render((tag,text)=>({tag,text,children:[],append(...x){this.children.push(...x)}}),{createTextNode:x=>x},(r,compact,until=0)=>({symbol:r.symbol,until}),x=>x!=null&&Number.isFinite(Number(x)),v=>({score:v}));
- const row=fn('Recorded BUY signals',[{symbol:'BELRISE'},{symbol:'NAM-INDIA',score:74}],true);
- assert.deepEqual(row.children.filter(x=>x?.symbol),[{symbol:'BELRISE',until:0},{symbol:'NAM-INDIA',until:0}]);
- assert.deepEqual(row.children.filter(x=>x?.score),[{score:74}]);
+test('Signal History keeps stock links neutral and displays recorded scores',()=>{
+ const render=new Function('table','isDelivery','timestr','growwLink','b','colorFor','money','scoreChip',
+  section('const signalTable=','const signalRow=')+'return signalTable;');
+ const fn=render((headers,rows)=>rows,()=>false,v=>v,(r,compact,until)=>({symbol:r.symbol,until}),
+  v=>v,()=>'',v=>v,v=>v??'—');
+ const rows=fn([{symbol:'BELRISE',side:'BUY'},{symbol:'NAM-INDIA',side:'BUY',score:74}]);
+ assert.deepEqual(rows.map(row=>row[1]),[{symbol:'BELRISE',until:0},{symbol:'NAM-INDIA',until:0}]);
+ assert.deepEqual(rows.map(row=>row.at(-1)),['—',74]);
 });

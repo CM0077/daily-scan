@@ -47,7 +47,7 @@ test('old and mismatched BUY alerts cannot notify from a saved scan',()=>{
  assert.deepEqual(f('intraday').map(x=>x.id),['4']);
 });
 test('Delivery close date and saved scan paths retained; private reports stay protected by existing build',()=>{
- assert.match(src,/function drawSavedOwnerScan/);
+ assert.match(src,/updateOwnerScanHistory\(\);/);
  assert.match(src,/function pauseForSignIn/);
  assert.match(src,/if\(ownerView\(\)\)drawOwnerReliability/);
  assert.match(src,/Cost sensitivity has not been supplied/);
@@ -86,20 +86,33 @@ test('cost panel displays actual simulation inputs or explicitly unavailable',()
  const b=render({learning:{costs:{mean:1,doubled:0.5,n:4,days:2,positive:3}}},{snap:{}});
  assert.ok(b.some(x=>x.children?.some(y=>y.text?.includes('Double fees and slippage'))));
 });
-test('Delivery keeps the saved receipt without a separate recap across sessions and preserves Intraday',()=>{
- const render=new Function('$','ownerView','currentModel','obj','list','rememberOwnerScan',
-  'savedOwnerScans','mode','savedStockLine','scans','el',
-  section('function drawSavedOwnerScan(){','function legacyIntradayCounts(')+'drawSavedOwnerScan();');
- for(const [mode,date,hidden] of [['delivery',day,true],['intraday',day,false],
-    ...['17','18','21','23'].map(d=>['delivery','2026-12-'+d,true])]){
-  let removed=false;
-  const panel={remove(){removed=true},firstElementChild:{},lastElementChild:{replaceChildren(){}}};
-  const saved={day:date,when:date,watch:[]},cache=new Map([[mode,saved]]);
-  render(()=>panel,()=>true,()=>({}),obj,list,()=>{},cache,mode,()=>{},()=>({}),()=>{});
-  assert.equal(removed,hidden);
-  assert.equal(cache.get(mode),saved);
-  if(!hidden)assert.ok(panel.firstElementChild.textContent.includes(date));
- }
+test('both strategies retain counts and coverage without a saved scan panel',()=>{
+ assert.doesNotMatch(src,/Saved Upstox|savedOwnerScan\b|Recorded watchlist/);
+ const create=new Function('ownerView','currentModel','obj','list','timestamp','historicalScan','norm','dateKey','timestr','Date','$',
+  section('const savedOwnerScans=new Map();','// Legacy Yahoo view:')+
+  'return {update:updateOwnerScanHistory,cache:savedOwnerScans};');
+ let owner=true;
+ const date='2026-12-23',time=date+'T14:30:00+05:30';
+ const scan={mode:'intraday',data_source:'Upstox V3 OHLCV',time_ist:time,candle_end:time,status:'DO NOT BUY',
+  metrics:{received:270,universe:270,buy_count:0,watch_count:0,rejected_count:270}};
+ const delivery={...scan,mode:'delivery',status:'WATCH',metrics:{received:471,universe:480,watch_count:44}};
+ const model={intraday:{snapshot:scan},delivery:{snapshot:delivery}};
+ const {update,cache}=create(()=>owner,mode=>model[mode],obj,list,Date.parse,()=>false,
+  v=>v.replaceAll(' ','_'),v=>v.slice(0,10),v=>v,{now:()=>Date.parse(time)},()=>null);
+ update();
+ assert.deepEqual(cache.get('intraday').counts,{buy:0,watch:0,rejected:270});
+ assert.equal(cache.get('intraday').day,date);
+ assert.equal(cache.get('delivery').coverage,'471/480');
+ assert.equal(cache.get('delivery').counts.watch,44);
+ const saved_scan={...scan,status:'BUY',received:270,universe:270,buys:['ONE'],watch:['TWO']};
+ model.intraday={snapshot:{status:'WAIT',events:[{saved_scan}]}};
+ cache.clear();
+ update();
+ assert.deepEqual(cache.get('intraday').counts,{buy:null,watch:1,rejected:268});
+ assert.equal(cache.get('intraday').when,time);
+ owner=false;
+ update();
+ assert.equal(cache.size,0);
 });
 test('Delivery receipt distinguishes a previous close from today and respects WAIT and failures',()=>{
  const render=new Function('ownerView','session','model','obj','ownerSlot','$','isDelivery',
