@@ -492,7 +492,10 @@ function clock(){const v=session(),s=$('session');
  if(isDelivery()){
   const last=sessionOf(obj(currentModel().snapshot));
   const expected=expectedDailySession(v);
-  s.textContent=last&&last===expected?'Daily close loaded':'After-close scanner';s.className='badge '+(last&&last===expected?'good':'neutral');
+  const delivery=ownerView()?scans(currentModel(),'delivery'):null;
+  const current=delivery?delivery.live:last&&last===expected;
+  s.textContent=current?'Daily close loaded':delivery?.previousClose?'Previous close':'After-close scanner';
+  s.className='badge '+(current?'good':'neutral');
   plain('clock',last?'NSE '+last:'Completed daily candles');
   plain('countdown','Delivery · Daily close only. Positions can span multiple sessions.');
   return;
@@ -766,9 +769,18 @@ const scans=(x,strategy=mode)=>{const snap=obj(x.snapshot),m=obj(snap.metrics),h
  if(strategy==="delivery"){
   const expected=expectedDailySession(local),evaluated=sessionOf(snap),lastBar=String(snap.candle_end??snap.last_completed_session??'').slice(0,10);
   const ready=!failed&&!historicalScan(snap)&&ownerDailyValid(snap,status)&&Boolean(expected)&&evaluated===expected&&lastBar===expected&&['BUY','WATCH','DO_NOT_BUY'].includes(status);
-  const decision=ready?(status==='DO_NOT_BUY'?'DO NOT BUY':status):'WAIT';
-  const reason=failed?'Refresh failed.':!expected?'Calendar not verified.':!ready?(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.'):status==='WATCH'?'Near breakout. No confirmed BUY.':'Completed daily scan.';
-  return {snap,m,h,local,ready,live:ready,decision,candles,expected,evaluated,lastBar,reason};
+  // Before the next close, keep the prior session available for historical WATCH setups.
+  const previousClose=ready&&ownerView()&&evaluated!==local.day;
+  const live=ready&&!previousClose;
+  const decision=live?(status==='DO_NOT_BUY'?'DO NOT BUY':status):'WAIT';
+  let reason;
+  if(failed)reason='Refresh failed.';
+  else if(!expected)reason='Calendar not verified.';
+  else if(previousClose)reason='Previous close · '+evaluated+'. Waiting for the next completed Delivery scan.';
+  else if(ownerView()&&evaluated&&evaluated!==expected)reason='Waiting for verified '+expected+' daily close.';
+  else if(!ready)reason=(lastBar===expected&&m.reason?String(m.reason):'Waiting for verified '+expected+' daily close.');
+  else reason=status==='WATCH'?'Near breakout. No confirmed BUY.':'Completed daily scan.';
+  return {snap,m,h,local,ready,live,previousClose,decision,candles,expected,evaluated,lastBar,reason};
  }
  const ownerFresh=!ownerView()||(!snap.replay&&!pastOwnerDeadline(snap,local)&&status!=='WAIT'&&
   snap.mode==='intraday'&&snap.data_source==='Upstox V3 OHLCV'&&candles>=0&&candles<5&&
@@ -960,14 +972,15 @@ function drawSummary(d,c){const idx=[['nifty','Nifty 50'],['bank','Bank Nifty'],
  const archivedCounts=saved?.day===overviewDate(c.local)?saved.counts:null;
  const scanLabel=ov.live?'Latest complete scan':archivedCounts?'Saved '+saved.when+' · Not live':shown?'Logged · not current':ownerView()&&ov.snap.status==='WAIT'?'Scan incomplete':'No scan for this day';
  plain('dashboardTitle',isDelivery()?(s.scoped?'Delivery · scoped':s.metrics?.index_constituents===500?'Delivery · Nifty 500':s.metrics?.nifty500_fallback?'Delivery · Nifty 100 fallback':'Delivery · Nifty 100'):'Intraday scanner');plain('liveTitle',isDelivery()?'All Delivery BUY Signals':'All Intraday BUY Signals');
- plain('watchIntro',(isDelivery()?'Daily-chart setups near 20-session resistance. Updates use completed daily candles.':'Candidates use completed five-minute candles. Early checks begin at 9:20 AM IST, confirmed opening-range checks at 9:35 AM IST.')+' Tap a stock row to expand its setup. Groww opens separately. WATCH is not a BUY.');
+ const watchDate=c.previousClose?'Historical watchlist · '+c.evaluated+' · ':'';
+ plain('watchIntro',watchDate+(isDelivery()?'Daily-chart setups near 20-session resistance. Updates use completed daily candles.':'Candidates use completed five-minute candles. Early checks begin at 9:20 AM IST, confirmed opening-range checks at 9:35 AM IST.')+' Tap a stock row to expand its setup. Groww opens separately. WATCH is not a BUY.');
  plain('marketModeNote',(ownerView()?'Upstox NSE index feed · ':'Shared NSE index feed · ')+(isDelivery()?'Delivery uses daily benchmark trend and completed sessions.':'Intraday uses the 5-minute market trend.')+' Model bias: '+sentiment+'.');
  set('indexTiles',compactQuotes(d,idx,overviewDate(c.local),c.local.day));
  set('marketTiles',q);
  set('signalTiles',[tile('BUY',num(archivedCounts?archivedCounts.buy:completeStats?(metrics.buy_count??(ov.live?accepted.length:null)):null),scanLabel,ov.live&&accepted.length?'good':''),tile('WATCH',num(archivedCounts?archivedCounts.watch:completeStats?(metrics.watch_count??(ov.ready?list(ov.snap.watches).length:null)):null),archivedCounts?scanLabel:ov.ready?'Near breakout':scanLabel,'wait'),tile('Rejected',num(archivedCounts?archivedCounts.rejected:completeStats?(metrics.rejected_count??metrics.rejected):null),archivedCounts?scanLabel:completeStats&&metrics.rejected_count!=null?'Eligible but no setup':'No exact count','bad')]);
  const status=norm(ov.decision);set('scanOverview',[b(ov.decision,colorFor(status)),el('span',(isDelivery()?'Delivery':'Intraday')+' · '+ov.reason)]);set('decision',[b(ov.decision,colorFor(status)),el('span',' '+ov.reason,'reason')]);$('decision').title=ov.reason;
  plain('dashboardHealth',isDelivery()||!ov.ready?ov.reason:'Feed '+(String(ov.snap.candle_end).match(/[T ](\d{2}:\d{2})/)?.[1]||'—')+' IST · '+(Number.isFinite(ov.candles)?num(Math.max(0,ov.candles),0)+' min old · ':'')+ov.reason);
- set('liveState',[decisionBadge(c.decision),el('span',c.reason+(m.reason&&!c.ready?' '+m.reason:''),'decision-note')]);
+ set('liveState',[decisionBadge(c.decision),el('span',c.reason+(!isDelivery()&&m.reason&&!c.ready?' '+m.reason:''),'decision-note')]);
  showAll(c);
  const watch=c.ready?list(s.watches):[];
  drawWatchlist(watch,c,isDelivery());
@@ -1199,7 +1212,8 @@ function drawDeliveryLookup(d,c){
  header.append(heading,decisionBadge(decision));
  card.append(header,el('p',row.symbol+' · NSE'+(!row.directoryOnly&&c.evaluated?' · Session '+c.evaluated:''),'muted'));
  if(row.directoryOnly){card.append(el('p',row.reason,'muted'),growwLink(row));set('deliveryLookupResult',[card]);return}
- const summary=!available?'Latest session is not verified. Any score below is historical, not a current BUY.':row.reason;
+ const summary=c.previousClose?'Historical score from the previous close. Waiting for the next Delivery scan.':
+  !available?'Latest session is not verified. Any score below is historical, not a current BUY.':row.reason;
  card.append(el('p',summary,'muted'));
  const score=el('p',null,'lookup-score');
  score.append(el('strong',(available?'Setup score: ':'Last recorded score: ')+(isNum(row.score)?num(row.score)+' / 100':'Not scored')));
@@ -1600,7 +1614,7 @@ function ownerEnvironment(c){
   }
  }
  const stamped=s.candle_end?timestr(s.candle_end):'No completed scan';
- const caption=stamped+(c.ready?'':' · Historical or incomplete');
+ const caption=stamped+(c.live?'':' · Historical or incomplete');
  const sectors=el('div',null,'scroll');
  const intervals=list(x.sectors).some(r=>isNum(r.recent));
  sectors.append(table(intervals?['Sector','vs Nifty (pp)','Prior move','Latest move','Change (pp)']:['Sector','vs Nifty (pp)'],
