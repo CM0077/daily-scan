@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from datetime import timedelta
 from getpass import getpass
 import json
@@ -13,13 +14,14 @@ from time import sleep
 
 import pandas as pd
 import upstox_audit as qa
+import scan_archive
 import upstox_extra as extra
 import upstox_insights as insights
 import upstox_quality as quality
 import delivery_screener as delivery
 import nse_live_screener as intra
 from session_calendar import session_status
-from upstox_data import Client, FeedError
+from upstox_data import Client, FeedError, refusal_code
 
 COLUMNS = ["open", "high", "low", "close", "volume"]
 NIFTY = "NSE_INDEX|Nifty 50"
@@ -40,12 +42,15 @@ def frame(rows):
 
 
 def batch(names, fetch):
+    abort=Event()
     def read(sym):
+        if abort.is_set():
+            return sym,None
         try:
             return sym, fetch(sym)
         except FeedError as exc:
-            if ("token" in str(exc) or "rate limit" in str(exc)
-                    or "budget" in str(exc)):
+            if refusal_code(exc):
+                abort.set()
                 raise
             return sym, None
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -105,28 +110,37 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
     if len(allowed) < len(universe) * intra.MIN_DATA_COVERAGE or not allowed:
         return wait("intraday", now, "Upstox instrument coverage is too low.", universe=len(universe), received=0)
 
-    deadline = expected_end + intra.CANDLE
+    deadline = expected_end + pd.Timedelta(seconds=qa.GRACE)
 
+    cutoff_hit=Event()
     def near_boundary():
-        return clock is not None and (deadline - clock()).total_seconds() <= BRIDGE_RESERVE_SECONDS
+        if not cutoff_hit.is_set() and clock is not None and (deadline-clock()).total_seconds()<=BRIDGE_RESERVE_SECONDS:
+            cutoff_hit.set()
+        return cutoff_hit.is_set()
 
     def fetch(key):
-        today = frame(feed.candles(key, "minutes", 5))
+        if near_boundary():
+            return None
+        today = frame(read_candles(feed, key, "minutes", 5, can_start=lambda: not near_boundary()))
         completed = intra.completed_session(today, expected_end)
         if completed.empty or intra.has_session_gaps(completed) or completed.index[-1] + intra.CANDLE != expected_end:
             return None
-        history = frame(completed_history(feed, key, day))
+        history = frame(completed_history(feed, key, day, can_start=lambda: not near_boundary()))
         history = history.loc[history.index.date < day]
         if history.empty:
             return None
         return pd.concat([history, completed]).sort_index()
 
     benchmark = fetch(NIFTY)
+    if cutoff_hit.is_set():
+        return wait("intraday",now,"The scan missed its safe time window.",universe=len(universe),received=0)
     if benchmark is None:
         return wait("intraday", now, "No fresh, complete Nifty 50 candles for this 5-minute boundary.", universe=len(universe), received=0)
     if not early and expected_end.time() < intra.ORB_FIRST_SIGNAL:
         return wait("intraday", now, "Waiting for opening-range confirmation.")
     data = batch(allowed, lambda symbol: fetch(keys[symbol]))
+    if near_boundary():
+        return wait("intraday",clock(),"The scan missed its safe time window.",universe=len(universe),received=len(data))
     volumes={}
     missing={sym:("No EQ instrument" if sym not in keys else "Candle gap or missing history") for sym in universe if sym not in data}
     for sym, raw in list(data.items()):
@@ -213,7 +227,8 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
     if q:=index_quote(benchmark,day,candle=True):
         indices["nifty"]=q
     for label,key in INDICES.items():
-        if near_boundary():
+        if near_boundary() or (isinstance(feed,SessionHistory) and isinstance(feed.feed,Client)
+                               and feed.feed.budget()['recoveryScans']):
             break
         try:
             sector=fetch(key)
@@ -223,8 +238,10 @@ def intraday_pass(feed, universe, keys, now, holidays, *, clock=None, news=None)
         except FeedError:
             continue
     basket=extra.risk(featured,data,True)
+    if cutoff_hit.is_set():
+        return wait("intraday",now,"The scan missed its safe time window.",**metrics)
     finished = clock() if clock is not None else now
-    if finished.floor("5min") != expected_end:
+    if finished.floor("5min") != expected_end or finished>deadline:
         return wait("intraday", finished, "The scan missed its 5-minute window; no stale signal published.", **metrics)
     result = {"mode": "intraday", "time_ist": now.isoformat(), "status": "BUY" if results else "DO NOT BUY",
             "data_source": SOURCE, "candle_end": expected_end.isoformat(), "signals": featured,
@@ -520,41 +537,47 @@ def write_private(path, result):
             temp.unlink(missing_ok=True)
 
 
+def read_candles(feed, *args, can_start=None):
+    if isinstance(feed, (Client, SessionHistory)):
+        return feed.candles(*args, can_start=can_start)
+    return feed.candles(*args)
+
+
 class SessionHistory:
     """Only cache completed historical input during one unattended session."""
     def __init__(self, feed):
         self.feed, self.data = feed, {}
 
-    def candles(self, key, unit, interval, start=None, end=None):
+    def candles(self, key, unit, interval, start=None, end=None, *, can_start=None):
         if end is None:
-            return self.feed.candles(key, unit, interval)
+            return read_candles(self.feed, key, unit, interval, can_start=can_start)
         tag=(key,unit,interval,start,end)
         if tag not in self.data:
             # A valid empty result for this fixed, completed date range means
             # no baseline. Reuse it rather than repeatedly hitting the provider.
             # FeedError isn't cached, so transient failures can be rechecked.
-            self.data[tag] = self.feed.candles(key, unit, interval, start, end)
+            self.data[tag] = read_candles(self.feed, key, unit, interval, start, end, can_start=can_start)
         return self.data[tag]
 
 
-def completed_history(feed, key, day):
-    return feed.candles(key, "minutes", 5, day - timedelta(days=29), day - timedelta(days=1))
+def completed_history(feed, key, day, *, can_start=None):
+    return read_candles(feed, key, "minutes", 5, day - timedelta(days=29), day - timedelta(days=1),
+                        can_start=can_start)
 
 
 def warm_history(client, universe, keys, session, cutoff, clock):
     """Preload fixed previous-session bars only; never preload today's bars."""
     priority = [NIFTY, *INDICES.values(), *(keys[s] for s in universe[:REGULAR_SHORTLIST] if s in keys)]
-    stop = False
+    stop = Event()
 
     def warm(key):
-        nonlocal stop
-        if stop or clock() >= cutoff:
+        if stop.is_set() or clock() >= cutoff:
             return
         try:
-            completed_history(client, key, session)
+            completed_history(client, key, session, can_start=lambda: clock() < cutoff)
         except FeedError as exc:
-            if any(t in str(exc).lower() for t in ("token", "rate limit", "budget", "authorization")):
-                stop = True
+            if refusal_code(exc):
+                stop.set()
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(warm, dict.fromkeys(priority)))
@@ -571,6 +594,8 @@ def next_slot(now):
 
 
 def publish_result(job, mode, out, result):
+    if "events" not in result:
+        scan_archive.capture(result)
     write_private(out,result)
     if job is not None:
         job.publish(result)
@@ -578,7 +603,6 @@ def publish_result(job, mode, out, result):
 
 
 def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, delay=sleep):
-    system_clock=clock is None
     clock=clock or (lambda: pd.Timestamp.now(tz=intra.IST))
     session=clock().date()
     approved, reason=session_status(session,holidays)
@@ -602,6 +626,12 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             return None
 
     audit=load_audit()
+    if job is not None and clock().time() >= pd.Timestamp("14:35").time():
+        slots = audit["days"].get(str(session),{}) if audit else {}
+        summary = qa.coverage(slots, (audit or {}).get("partial",{}).get(str(session)))
+        if not summary["complete"]:
+            raise FeedError("Delayed runner outside the entry window with incomplete coverage.")
+        return summary
     # Opening and mid-session starts otherwise stack cold requests into the first
     # five-minute slot. Use idle time before the next boundary to load history.
     started = clock()
@@ -623,6 +653,7 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 pass
     extras_after=started
     last_options=None
+    unconfirmed=False
     attempted_open=False
     session_key=str(session)
     while clock().date()==session:
@@ -647,6 +678,8 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 except FeedError:
                     print("::warning::Could not publish the audit warning.",flush=True)
                 continue
+        before = client.feed.counts() if client and isinstance(client.feed, Client) else {}
+        retries = 0
         try:
             if client is None:
                 direct=client_factory()
@@ -657,7 +690,8 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 client.feed.completed_scan()
         except (FeedError,OSError,ValueError) as exc:
             reason=str(exc) if isinstance(exc,FeedError) else "Upstox instruments or candles were unavailable."
-            result=wait("intraday",clock(),reason)
+            result=wait("intraday",clock(),"Data unavailable.",failure_code=qa.wait_category(reason),
+                        universe=min(len(universe),intra.EARLY_SHORTLIST if target.time()<intra.ORB_FIRST_SIGNAL else REGULAR_SHORTLIST),received=0)
         try:
             if audit is None:
                 publish_result(job,"intraday",out,result)
@@ -666,11 +700,21 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             if (slot.hour==9 and slot.minute==20 and result["status"]=="WAIT"
                     and clock()<slot+pd.Timedelta(seconds=85)
                     and result["metrics"]["reason"].startswith(("No fresh","Too few"))):
+                retries += 1
                 delay(12)
                 try:
                     result=intraday_pass(client,universe,keys,clock(),holidays,clock=clock,news=job.news)
-                except (FeedError,OSError,ValueError):
-                    pass
+                except (FeedError,OSError,ValueError) as exc:
+                    result=wait("intraday",clock(),"Data unavailable.",failure_code=qa.wait_category(exc))
+            result["metrics"]["scan_retries"]=retries
+            if result["status"]=="WAIT":
+                result["metrics"].setdefault("failure_code",qa.wait_category(result["metrics"].get("reason")))
+            if client is not None and isinstance(client.feed,Client):
+                budget=client.feed.budget()
+                delta={k:v-before.get(k,0) for k,v in budget["counts"].items()}
+                result["metrics"].update(client_budget=budget,request_delta=delta)
+                if result["status"]=="WAIT" and delta.get("error_provider_limit"):
+                    result["metrics"]["failure_code"]="provider_limit"
             result["events"]=[audit]
             result["paper_summary"]=audit.get("summary",{})
             for signal in result["signals"]:
@@ -683,23 +727,45 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                         signal.pop(key, None)
                     signal.update(insights.forecast(audit["forecasts"][signal["sym"]]))
             finish=clock()
-            if finish.floor("5min")!=slot:
-                result=wait("intraday",finish,"Missed the scan window. Waiting for a fresh candle.")
+            if finish.floor("5min")!=slot or (finish-slot).total_seconds()>qa.GRACE:
+                prior_metrics = result["metrics"]
+                result=wait("intraday",finish,"Missed the scan window. Waiting for a fresh candle.",
+                            **{k:v for k,v in prior_metrics.items() if k in ("scan_retries","request_delta","client_budget")})
                 result["events"]=[audit]
             for r in result["signals"]:
                 r["time_ist"]=finish.isoformat()
             publish_result(job,"intraday",out,result)
             ack=clock()
             status=qa.acknowledge(audit,target,result,ack)
+            # The first publish carries earlier acknowledgements. A new
+            # receipt is durable only after the follow-up write succeeds.
+            unconfirmed=True
             audit["time_ist"]=ack.isoformat()
             days=audit["days"][str(session)]
-            audit["message"]=f'{audit["streak"]}/20 sessions · 09:20 {days.get("560","missed")} · {sum(x=="ok" for x in days.values())}/{qa.SLOTS} timely'
+            audit["coverage"]=qa.coverage(days,audit.get("partial",{}).get(session_key))
+            metrics=result["metrics"]
+            local=dict(slot=f"{slot:%H:%M}", status=status, received=metrics.get("received",0),
+                       elapsed=round((ack-slot).total_seconds(),3),requests=metrics.get("request_delta"),
+                       cooldown=metrics.get("client_budget",{}).get("cooldownSeconds"),
+                       retries=metrics.get("scan_retries",0),
+                       reason=metrics.get("failure_code") or (qa.wait_category(metrics.get("reason")) if status=="WAIT" else status))
+            local["expected"]=metrics.get("universe")
+            if isinstance(getattr(job,"_request_counts",None),dict):
+                local["bridge_totals"]=dict(job._request_counts)
+            print("Owner diagnostics",json.dumps(local,sort_keys=True),flush=True)
+            # Persist after diagnostics and the final receipt attempt.
+            audit["message"]=f'{audit["streak"]}/20 sessions · 09:20 {days.get("560","missed")} · {audit["coverage"]["timely"]}/{qa.SLOTS} timely'
+            if str(slot.hour*60+slot.minute) in audit.get("partial",{}).get(session_key,{}):
+                audit['message']+=f" · {audit['coverage'].get('partialTimely',0)} partial"
+                print(f"::warning::Partial stock coverage at {slot:%H:%M}",flush=True)
             if status!="ok":
-                print(f"::warning::Upstox owner {slot:%H:%M} IST publication {status}",flush=True)
+                reason=audit["reasons"][session_key].get(str(slot.hour*60+slot.minute),"prior_success")
+                print(f"::warning::Upstox owner {slot:%H:%M} IST publication {status} reason={reason}",flush=True)
             # Optional diagnostics follow the first successful publication only.
             # Never let them delay the opening receipt.
             if (ack>=extras_after and status=='ok' and slot.hour*60+slot.minute>=575 and hasattr(job,'_post')
-                    and (ack-slot).total_seconds()<140):
+                    and (ack-slot).total_seconds()<140 and not metrics.get("client_budget",{}).get("recoveryScans")
+                    and not metrics.get("client_budget",{}).get("cooldownSeconds")):
                 names=[x['sym'] for x in result['signals']]+[x['symbol'] for x in result.get('watches',[])]
                 names.extend(x['symbol'] for x in result['metrics'].get('active',[]))
                 try:
@@ -717,17 +783,30 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
                 result['extras']=dict(status='Optional feeds paused',asof=ack.isoformat())
             # Publish the acknowledgement separately, after the main snapshot succeeds.
             job.publish(result)
+            local['acknowledgement_saved']=True
+            if isinstance(getattr(job,'_request_counts',None),dict):
+                local['bridge_attempts']=dict(job._request_counts)
+                print("Owner bridge totals",json.dumps(local['bridge_attempts'],sort_keys=True),flush=True)
+            scan_archive.capture(dict(result,receipt=local))
+            unconfirmed=False
             print(f"Owner receipt {slot:%H:%M} IST {status} in {(ack-slot).total_seconds():.1f}s",flush=True)
         except FeedError as exc:
             if audit is not None:
                 audit["days"][str(session)].setdefault(str(target.hour*60+target.minute),"publish error")
-            print("::warning::Owner publication failed. Retrying at the next cycle.",str(exc),flush=True)
+            scan_archive.capture(dict(result,receipt=dict(status="publish error",slot=f"{target:%H:%M}",
+                                acknowledgement_saved=False,reason=qa.wait_category(exc))))
+            if isinstance(getattr(job,"_request_counts",None),dict):
+                print("Owner bridge totals",json.dumps(job._request_counts,sort_keys=True),flush=True)
+            print("::warning::Owner publication failed. Retrying at the next cycle.",qa.wait_category(exc),flush=True)
     if job is not None:
         slots=audit["days"][session_key] if audit is not None else {}
-        if not any(value=="ok" for value in slots.values()):
+        summary=qa.coverage(slots,(audit or {}).get("partial",{}).get(str(session)))
+        if unconfirmed:
+            summary.update(complete=False, receiptWriteFailed=True)
+        print("Owner session", json.dumps(summary,sort_keys=True),flush=True)
+        if not summary["timely"]:
             raise FeedError("No on-time publication was acknowledged during this session.")
-        if system_clock and any(slots.get(str(i))!="ok" for i in range(qa.OPEN,qa.LAST+1,5)):
-            print("::warning::Missing or late intraday receipts. Check the owner publication history.",flush=True)
+        return summary
 
 
 def main():
@@ -759,11 +838,14 @@ def main():
                 previous=delivery.latest_session(now,holidays).isoformat()
                 ranked=prior.get("opening_liquidity_symbols",[]) if prior.get("opening_liquidity_session")==previous else []
                 try:
-                    watch_intraday(job,a.out,lambda:Client("owner-bridge-placeholder-unused",reader=job.read),
+                    summary=watch_intraday(job,a.out,lambda:Client("owner-bridge-placeholder-unused",reader=job.read),
                                    requested or ranked or intra.opening_fallback_symbols(),holidays)
                 except FeedError as exc:
                     print("::error::",str(exc),flush=True)
                     return 3
+                if summary is not None and not summary["complete"]:
+                    print("::error::Incomplete intraday session. Review the slot receipts.", flush=True)
+                    return 4
                 return 0
             feed=Client("owner-bridge-placeholder-unused",reader=job.read)
         else:
@@ -787,6 +869,11 @@ def main():
     except (FeedError,OSError,ValueError) as exc:
         # Do not log raw prices or upstream response bodies from an authenticated request.
         result=wait("intraday" if a.mode=="close" else a.mode,now,str(exc) if isinstance(exc,FeedError) else "Upstox or the index roster is unavailable.")
+    if isinstance(locals().get("feed"),Client):
+        result["metrics"]["client_budget"]=feed.budget()
+    if isinstance(getattr(job,"_request_counts",None),dict):
+        result["metrics"]["bridge_attempts"]=dict(job._request_counts)
+    scan_archive.capture(result)
     write_private(a.out,result)
     if a.cloud_owner:
         if job is None:
@@ -797,7 +884,13 @@ def main():
         except FeedError as exc:
             print(exc)
             return 3
+    if isinstance(getattr(job,"_request_counts",None),dict):
+        print("Owner bridge totals",json.dumps(job._request_counts,sort_keys=True),flush=True)
     print("Owner-only",a.mode,result["status"],result["metrics"].get("received",0),"evaluated")
+    metrics=result.get("metrics",{})
+    if a.mode in ("intraday","delivery") and result["status"]!="WAIT" and metrics.get("universe") and metrics.get("received")!=metrics["universe"]:
+        print("::warning::Partial coverage. The original decision and coverage are preserved.")
+        return 4
     return 0 if result["status"]!="WAIT" or (a.mode=="close" and result.get("private_pdf")) else 2
 
 

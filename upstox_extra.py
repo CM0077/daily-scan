@@ -7,7 +7,7 @@ import pandas as pd
 import delivery_screener as daily
 import nse_live_screener as intra
 import upstox_audit as audit
-from upstox_data import FeedError
+from upstox_data import refusal_code, FeedError
 
 SAMPLE = ('RELIANCE','INFY','TCS','HDFCBANK','SBIN','ITC','LT','BHARTIARTL',
           'TATAPOWER','ICICIBANK','AXISBANK','SUNPHARMA','ONGC','NTPC','MARUTI','WIPRO')
@@ -249,7 +249,7 @@ def supplemental(job,keys,names,now,live):
             if isinstance(reply,dict) and reply.get('status')=='success':
                 return reply.get('data')
         except FeedError as exc:
-            if any(x in str(exc).lower() for x in ('rate limit','token','authorization','http 403')):
+            if refusal_code(exc):
                 out['paused']=True
         except errors:
             pass

@@ -1,5 +1,7 @@
 """Private job transport: the broker token never leaves Cloudflare."""
 import base64
+from collections import Counter
+from threading import Lock
 import hashlib
 import hmac
 import json
@@ -11,7 +13,7 @@ import subprocess
 from datetime import datetime
 from time import monotonic, sleep
 from tempfile import TemporaryDirectory
-from upstox_data import FeedError, ROOT, MASTER, download
+from upstox_data import refusal_code, FeedError, ROOT, MASTER, download
 
 ORIGIN = "https://scan-k7m4q9.pages.dev"
 
@@ -52,6 +54,8 @@ class OwnerJob:
         self._proof = base64.urlsafe_b64encode(signature).decode().rstrip("=")
         self._last_result = None
         self._saved = {}
+        self._request_counts = Counter()
+        self._count_lock = Lock()
 
     def _post(self, path, payload, expect):
         if path not in ("read","result","state"):
@@ -61,11 +65,22 @@ class OwnerJob:
             with TemporaryDirectory(prefix="daily-scan-owner-job-") as folder:
                 cfg, out=Path(folder)/"auth",Path(folder)/"reply"
                 cfg.write_text('header = "Authorization: Bearer '+self._proof+'"\n',encoding="ascii")
+                header_path=Path(folder)/"headers"
                 command=["curl","-q","-K",str(cfg),"--proto","=https","--silent","--max-time","30",
                     "--max-filesize","4000000","--output",str(out),"--write-out","%{http_code}",
-                    "--request","POST","--header","Content-Type: application/json",
+                    "--dump-header",str(header_path),"--request","POST","--header","Content-Type: application/json",
                     "--data-binary","@-",ORIGIN+"/_publish/upstox/"+path]
+                resource = payload.get("resource","candle") if path=="read" else path
+                if resource not in ("candle","quotes","news","state","result","chain","expiries",
+                                    "income-statement","balance-sheet","cash-flow","ratios","profile","ohlc"):
+                    resource="other"
+                with self._count_lock:
+                    self._request_counts[resource]+=1
                 response=subprocess.run(command,input=data,capture_output=True,check=False)
+                with self._count_lock:
+                    status_key=("http_"+response.stdout.decode("ascii") if not response.returncode
+                                and re.fullmatch(rb"[0-9]{3}",response.stdout) else "transport_failure")
+                    self._request_counts[status_key]+=1
                 if response.returncode or not re.fullmatch(rb"\d{3}",response.stdout):
                     raise FeedError(f"Owner-only transport failure on {path} (curl {response.returncode}).")
                 status=int(response.stdout)
@@ -73,7 +88,10 @@ class OwnerJob:
                 if status!=expect:
                     label="portal authorization" if buf==b"Forbidden." else "remote response"
                     if status==429:
-                        raise FeedError("Upstox rate limit reached; no Yahoo fallback.")
+                        headers=header_path.read_bytes() if header_path.exists() else b""
+                        hints=re.findall(rb"(?im)^retry-after:[ \t]*([0-9]{1,8})[ \t]*\r?$",headers)
+                        raise FeedError("Upstox rate limit reached; no Yahoo fallback.",
+                                        retry_after=int(hints[-1]) if hints else None)
                     if status==401:
                         raise FeedError(f"Feed bridge or Upstox rejected the token on {path} (HTTP 401).")
                     if status==403:
@@ -129,9 +147,11 @@ class OwnerJob:
                 remaining=(2.0 if attempt else 1.1)-(monotonic()-self._last_result)
                 if remaining>0:
                     sleep(remaining)
+            if attempt and hasattr(self,"_request_counts"):
+                self._request_counts["publish_retries"]+=1
             if attempt and kept.get("mode")=="intraday" and kept.get("candle_end"):
                 candle=datetime.fromisoformat(kept["candle_end"])
-                if (datetime.now(candle.tzinfo)-candle).total_seconds()>=270:
+                if (datetime.now(candle.tzinfo)-candle).total_seconds()>=180:
                     raise FeedError("Publication retry too close to the next candle.")
             try:
                 receipt = self._post("result",kept,204)
@@ -140,7 +160,9 @@ class OwnerJob:
                 return receipt
             except FeedError as exc:
                 transient=("transport failure","HTTP 500","HTTP 502","HTTP 503","HTTP 504","rate limit")
-                if attempt or not any(message in str(exc) for message in transient):
+                if getattr(exc,"retry_after",None) and exc.retry_after>2:
+                    raise
+                if attempt or refusal_code(exc) or not any(message in str(exc) for message in transient):
                     raise
             finally:
                 self._last_result=monotonic()

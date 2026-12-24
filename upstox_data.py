@@ -1,6 +1,7 @@
 """Read-only Upstox V3 candle reader for isolated, owner-only research."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from collections import defaultdict, deque
 from datetime import date, datetime, timezone
 import gzip
@@ -19,7 +20,25 @@ KEY = re.compile(r"(?:NSE_EQ\|[A-Z0-9]{12}|NSE_INDEX\|[A-Za-z0-9 &.-]{1,60})\Z")
 
 
 class FeedError(RuntimeError):
-    pass
+    def __init__(self, message="Feed unavailable", *, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def refusal_code(reason):
+    """Categories shared by the local client, scan batches and audit records."""
+    message = str(reason).lower()
+    if 'rolling request budget' in message or 'local request budget' in message:
+        return 'local_budget'
+    if 'cooldown' in message:
+        return 'cooldown'
+    if ('rate limit' in message or 'too many requests' in message or
+            re.search(r'(?<![0-9])429(?![0-9])', message)):
+        return 'provider_limit'
+    if (any(k in message for k in ('unauthorized', 'token', 'authorization', 'forbidden')) or
+            re.search(r'(?<![0-9])40[13](?![0-9])', message)):
+        return 'authorization'
+    return None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -38,7 +57,9 @@ def download(url, token=None):
         if exc.code in (401, 403):
             raise FeedError("Upstox refused the market-data token.") from None
         if exc.code == 429:
-            raise FeedError("Upstox rate limit reached; pause before retrying.") from None
+            hint=(exc.headers or {}).get('Retry-After','')
+            raise FeedError("Upstox rate limit reached; pause before retrying.",
+                            retry_after=int(hint) if re.fullmatch(r'[0-9]{1,8}',hint) else None) from None
         raise FeedError(f"Upstox request failed (HTTP {exc.code}).") from None
     except (TimeoutError, URLError, OSError):
         raise FeedError("Could not reach Upstox.") from None
@@ -122,11 +143,15 @@ def parse(payload):
     return [(stamp, *normalized[stamp]) for stamp in sorted(normalized.keys() - conflicts)]
 
 
-# Upstox's standing API ceiling is 2,000 requests per rolling 30 minutes.
+# Client budget only. No assumption about remaining shared quota.
 # Six 270-equity scans plus ten indices consume 1,680 requests at steady state.
 CANDLE_WINDOW_SECONDS = 1800
 CANDLE_WINDOW_BUDGET = 1900
 INTRADAY_SPACING = 0.32
+
+
+def cooldown_seconds(attempt):
+    return 240 * 2**(min(3, attempt) - 1)
 
 
 class Client:
@@ -136,17 +161,52 @@ class Client:
         self._token, self._reader, self._last = token, reader, None
         self._recent = deque()
         self._quota_lock = Lock()
+        self._spacing_lock = Lock()
+        self._minute_lock = Lock()
+        self._auth_blocked = False
         self._paused_until = 0.0
         self._limited_count = 0
+        self._recovering = 0
+        self._counts = defaultdict(int)
+
+    def counts(self):
+        """Monotonic per-process counters, independent of the rolling budget."""
+        with self._quota_lock:
+            return dict(self._counts)
+
+    def _send(self, kind, *args):
+        with self._quota_lock:
+            self._counts[kind] += 1
+        try:
+            return self._reader(*args)
+        except (FeedError, OSError, ValueError) as exc:
+            status = getattr(exc,'code',None)
+            code = refusal_code('HTTP '+str(status)) if status else refusal_code(exc)
+            with self._quota_lock:
+                self._counts['error_' + (code or 'transport')] += 1
+                if type(status) is int and 400 <= status < 600:
+                    self._counts['http_' + str(status)] += 1
+            if isinstance(exc, FeedError):
+                raise
+            hint = (getattr(exc,'headers',None) or {}).get('Retry-After','')
+            delay = int(hint) if str(hint).isdigit() and len(str(hint))<=8 else None
+            message = 'HTTP '+str(status) if status in (429,401,403) else 'Read transport unavailable'
+            raise FeedError(message, retry_after=delay) from None
 
     def check_token(self):
         """Use one market-data-only call; never import the owner's account."""
         return self.candles("NSE_INDEX|Nifty 50", "minutes", 5)
 
     def instruments(self):
-        return equity_map(self._reader(MASTER))
+        return equity_map(self._send('instrumentReads', MASTER))
 
-    def candles(self, key, unit, interval, start=None, end=None):
+    def candles(self, key, unit, interval, start=None, end=None, *, can_start=None):
+        # Serialize minute requests through the response. A refusal must take
+        # effect before another queued symbol can leave this client.
+        with self._minute_lock if unit == "minutes" else nullcontext():
+            return self._read_candles(key, unit, interval, start, end, can_start)
+
+    def _read_candles(self, key, unit, interval, start, end, can_start):
         if not isinstance(key, str) or not KEY.fullmatch(key):
             raise ValueError("Invalid NSE instrument key.")
         if (unit, interval) not in (("minutes", 5), ("days", 1)):
@@ -157,35 +217,68 @@ class Client:
                 raise ValueError("Invalid historical range.")
             if (end - start).days > (30 if unit == "minutes" else 750):
                 raise ValueError("Historical range is too long for this adapter.")
-        with self._quota_lock:
+        # Never hold the quota lock during spacing. An in-flight refusal must
+        # be able to pause the next worker while that worker is still waiting.
+        with self._spacing_lock:
             now = monotonic()
-            if now < self._paused_until:
-                raise FeedError("Upstox rate limit cooldown. Waiting for a later scan.")
-            while self._recent and now - self._recent[0] >= CANDLE_WINDOW_SECONDS:
-                self._recent.popleft()
-            if len(self._recent) >= CANDLE_WINDOW_BUDGET:
-                raise FeedError("Owner-only rolling request budget reached.")
+            with self._quota_lock:
+                self._check_budget(now)
             if self._last is not None:
                 spacing = INTRADAY_SPACING if unit == "minutes" else 0.16
+                if self._recovering:
+                    spacing = max(spacing, .40)
                 sleep(max(0, spacing - (now - self._last)))
-            self._last = monotonic()
-            self._recent.append(self._last)
+            if can_start is not None and not can_start():
+                raise FeedError("Scan deadline reached before request.")
+            with self._quota_lock:
+                self._last = monotonic()
+                self._check_budget(self._last)
+                self._recent.append(self._last)
         path = ("/intraday" if intraday else "") + "/" + quote(key, safe="") + f"/{unit}/{interval}"
         if not intraday:
             path += f"/{end.isoformat()}/{start.isoformat()}"
         try:
-            return parse(self._reader(ROOT + path, self._token))
+            return parse(self._send('currentReads' if intraday else 'historyReads',ROOT + path, self._token))
         except FeedError as exc:
-            if "rate limit" in str(exc).lower():
+            code = refusal_code(exc)
+            if code == 'authorization':
+                with self._quota_lock:
+                    self._auth_blocked = True
+            elif code == 'provider_limit':
                 # Share the pause across workers. Never retry an old candle.
                 with self._quota_lock:
                     now = monotonic()
                     if now >= self._paused_until:
                         self._limited_count = min(3, self._limited_count + 1)
-                        self._paused_until = now + 240 * 2**(self._limited_count - 1)
+                        delay = cooldown_seconds(self._limited_count)
+                        hint = getattr(exc, 'retry_after', None)
+                        if type(hint) in (float, int) and math.isfinite(hint) and hint > 0:
+                            delay = max(delay, hint)
+                        self._paused_until = now + delay
+                        self._recovering = 6
             raise
+
+    def _check_budget(self, now):
+        if self._auth_blocked:
+            raise FeedError("Authorization refused for this client.")
+        if now < self._paused_until:
+            raise FeedError("Upstox rate limit cooldown. Waiting for a later scan.")
+        while self._recent and now - self._recent[0] >= CANDLE_WINDOW_SECONDS:
+            self._recent.popleft()
+        if len(self._recent) >= CANDLE_WINDOW_BUDGET:
+            raise FeedError("Owner-only rolling request budget reached.")
+
+    def budget(self):
+        """This client only. Never infer the remaining provider account allowance."""
+        with self._quota_lock:
+            now=monotonic()
+            while self._recent and now-self._recent[0]>=CANDLE_WINDOW_SECONDS:
+                self._recent.popleft()
+            return dict(used=len(self._recent),recoveryScans=self._recovering,counts=dict(self._counts),authorizationBlocked=self._auth_blocked,remaining=CANDLE_WINDOW_BUDGET-len(self._recent),
+                        cooldownSeconds=math.ceil(max(0,self._paused_until-now)))
 
     def completed_scan(self):
         with self._quota_lock:
             if monotonic() >= self._paused_until:
                 self._limited_count = 0
+                self._recovering = max(0, self._recovering - 1)

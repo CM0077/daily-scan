@@ -1,5 +1,7 @@
 """Private Upstox research. No order endpoints or live rule changes."""
-from datetime import timedelta
+from datetime import date, timedelta
+from upstox_data import refusal_code
+import upstox_quality as quality
 from math import isfinite
 from statistics import mean, median
 import pandas as pd
@@ -64,28 +66,68 @@ def audit_event(events):
     return next((r for r in events if r.get('type')=='OWNER_AUDIT'), {})
 
 
+def coverage(slots, partials=None):
+    """Only expected five-minute boundaries count toward session health."""
+    values = [slots.get(str(i)) for i in range(OPEN, LAST + 1, 5)]
+    timely = values.count("ok")
+    waits = values.count("WAIT")
+    late = values.count("late")
+    missing = values.count(None)
+    partial = sum(str(m) in (partials or {}) and slots.get(str(m))=="ok" for m in range(OPEN,LAST+1,5))
+    result = dict(expected=SLOTS, timely=timely, wait=waits, late=late, missing=missing,
+                  errors=SLOTS-timely-waits-late-missing, complete=timely == SLOTS and not partial)
+    if partial:
+        result['partialTimely']=partial
+    return result
+
+
 def audit(events, now, holidays):
     """Use acknowledged publications only. Count missing intervening sessions."""
     prior = audit_event(events)
-    days = dict(prior.get('days',{}))
     day = str(now.date())
+    days = {d:dict(slots) for d,slots in prior.get('days',{}).items()
+            if quality.day(d) and d<=day and isinstance(slots,dict)
+            and date.fromisoformat(d).weekday()<5 and d not in holidays}
+    # A stale cache must not supply future acknowledgements for today.
+    if day in days:
+        days[day] = {str(m):days[day][str(m)] for m in range(OPEN,LAST+1,5)
+                     if m<=now.hour*60+now.minute and str(m) in days[day]}
     start = min([day,*days])
     for d in delivery.trading_days(pd.Timestamp(start).date(),now.date(),holidays):
         days.setdefault(str(d),{})
     days = dict(sorted(days.items())[-21:])
+    partials = {d:{k:v for k,v in items.items() if k in days[d]}
+                for d,items in prior.get('partial',{}).items() if d in days and isinstance(items,dict)}
     streak = 0
-    for date,slots in days.items():
-        if date==day and now.hour*60+now.minute < LAST+5:
+    for audit_day,slots in days.items():
+        if audit_day==day and now.hour*60+now.minute < LAST+5:
             continue
-        streak = streak+1 if all(slots.get(str(i))=='ok' for i in range(OPEN,LAST+1,5)) else 0
+        streak = streak+1 if coverage(slots,partials.get(audit_day))['complete'] else 0
     current = days.get(day,{})
     return dict(id='audit-'+day,type='OWNER_AUDIT',time_ist=now.isoformat(),title='Unattended scans',
                 message=f'{min(streak,20)}/20 complete sessions · 09:20 {current.get(str(OPEN),"unverified")}',
-                days=days,streak=min(streak,20),version=VERSION,
-                comparisons=prior.get('comparisons',{}),
-                trials=prior.get('trials',{}) if prior.get('time_ist','')[:10]==day else {},
-                forecasts=prior.get('forecasts',{}) if prior.get('time_ist','')[:10]==day else {},
-                fills=prior.get('fills',{}) if prior.get('time_ist','')[:10]==day else {})
+                days=days,partial=partials,streak=min(streak,20),version=VERSION,
+                reasons={d:dict(slots) for d,slots in prior.get('reasons',{}).items() if d in days},
+                comparisons={d:group for d,group in prior.get('comparisons',{}).items() if quality.day(d) and d<=day},
+                trials=dict(prior.get('trials',{})) if prior.get('time_ist','')[:10]==day else {},
+                forecasts=dict(prior.get('forecasts',{})) if prior.get('time_ist','')[:10]==day else {},
+                fills=dict(prior.get('fills',{})) if prior.get('time_ist','')[:10]==day else {})
+
+
+def wait_category(reason):
+    # Store an allow-listed explanation only. Provider text can contain private URLs.
+    if code:=refusal_code(reason):
+        return code
+    value=str(reason).lower()
+    for code,fragments in [
+        ('instrument_coverage',('instrument coverage',)),
+        ('benchmark',('nifty','benchmark')),('coverage',('too few','volume baseline')),
+        ('deadline',('window','missed','deadline')),
+        ('price_check',('nse close','price conflict')),('tick_size',('tick size',)),
+        ('ledger',('audit unavailable',)), ('transport',('timeout','timed out','unavailable'))]:
+        if any(x in value for x in fragments):
+            return code
+    return 'unclassified'
 
 
 def acknowledge(event, target, result, ack):
@@ -93,12 +135,31 @@ def acknowledge(event, target, result, ack):
     day = str(target.date())
     slots = event['days'][day]
     boundary = target.floor('5min')
+    if not OPEN<=minute<=LAST or minute % 5:
+        return 'WAIT'
+    received = result['metrics'].get('received')
+    expected = result['metrics'].get('universe', received)
     valid = (result.get('candle_end')==boundary.isoformat() and result['status'] in ('BUY','DO NOT BUY')
-             and result['metrics'].get('received',0)>0)
+             and type(received) is int and type(expected) is int and 0 < received <= expected)
     status = ('ok' if 0 <= (ack-boundary).total_seconds() <= GRACE else 'late') if valid else 'WAIT'
+    if status=='ok':
+        partials=event.setdefault('partial',{}).setdefault(day,{})
+        if received==expected:
+            partials.pop(str(minute),None)
+        elif slots.get(str(minute))!='ok':
+            partials[str(minute)]=[received,expected]
     if slots.get(str(minute))!='ok':
         slots[str(minute)] = status
-    if valid:
+        reasons=event.setdefault('reasons',{}).setdefault(day,{})
+        if status=='ok':
+            reasons.pop(str(minute),None)
+        else:
+            metrics=result.get('metrics',{})
+            code=metrics.get('failure_code')
+            if code not in ('local_budget','provider_limit','authorization','cooldown','transport','unclassified'):
+                code=wait_category(metrics.get('reason'))
+            reasons[str(minute)]='late' if status=='late' else code
+    if status=='ok':
         for r in result['signals']:
             event['forecasts'].setdefault(r['sym'],insights.forecast(r))
             event['fills'].setdefault(r['sym'],ack.isoformat())
