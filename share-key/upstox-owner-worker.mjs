@@ -520,7 +520,7 @@ async function ownerUpstoxScanPage(req,env,u){
 }
 
 
-const ownerDashboardHolidays={"2026-01-26":"Republic Day","2026-03-03":"Holi","2026-03-26":"Ram Navami","2026-03-31":"Mahavir Jayanti","2026-04-03":"Good Friday","2026-04-14":"Ambedkar Jayanti","2026-05-01":"Maharashtra Day","2026-05-28":"Bakri Id","2026-06-26":"Muharram","2026-09-14":"Ganesh Chaturthi","2026-10-02":"Gandhi Jayanti","2026-10-20":"Dussehra","2026-11-10":"Diwali Balipratipada","2026-11-24":"Guru Nanak Jayanti","2026-12-25":"Christmas"};
+const ownerDashboardHolidays={"2026-01-15":"Municipal Corporation Election - Maharashtra","2026-01-26":"Republic Day","2026-03-03":"Holi","2026-03-26":"Shri Ram Navami","2026-03-31":"Shri Mahavir Jayanti","2026-04-03":"Good Friday","2026-04-14":"Dr. Baba Saheb Ambedkar Jayanti","2026-05-01":"Maharashtra Day","2026-05-28":"Bakri Id","2026-06-26":"Muharram","2026-09-14":"Ganesh Chaturthi","2026-10-02":"Mahatma Gandhi Jayanti","2026-10-20":"Dussehra","2026-11-10":"Diwali-Balipratipada","2026-11-24":"Prakash Gurpurb Sri Guru Nanak Dev","2026-12-25":"Christmas","2027-01-26":"Republic Day","2027-03-10":"Id-Ul-Fitr (Ramadan Eid)","2027-03-22":"Holi","2027-03-26":"Good Friday","2027-04-14":"Dr. Baba Saheb Ambedkar Jayanti","2027-04-15":"Shri Ram Navami","2027-04-19":"Shri Mahavir Jayanti","2027-05-17":"Bakri Id","2027-06-16":"Muharram","2027-10-29":"Diwali Laxmi Pujan (regular session closed, special session excluded)"};
 const dashboardOwnerPdf=/^upstox_(?:(?:backtest_)?(?:intraday|delivery)_20\d\d-\d\d-\d\d|learning_latest)\.pdf$/;
 function ownerDashboardTemplate(html) {
  const change=(before,after)=>{
@@ -607,8 +607,8 @@ async function ownerDashboard(req,env,u) {
  const [a,b]=await Promise.all([env.PRIVATE.get(ownerScanKeys.intraday,'json'),env.PRIVATE.get(ownerScanKeys.delivery,'json')]);
  const ia=ownerFresh(a),ib=ownerFresh(b),today=dateKey(Date.now());
  const selected=[ia,ib].sort((x,y)=>String(y.time_ist??'').localeCompare(String(x.time_ist??'')));
- const hol=selected.find(x=>x.holidays&&Object.keys(x.holidays).length)?.holidays||ownerDashboardHolidays;
- const years=selected.find(x=>Array.isArray(x.calendar_years)&&x.calendar_years.length)?.calendar_years||['2026'];
+ const hol={...selected.find(x=>x.holidays&&Object.keys(x.holidays).length)?.holidays,...ownerDashboardHolidays};
+ const years=['2026','2027'];
  const [historicalI,historicalD,learning]=await Promise.all(['backtest_intraday','backtest_delivery','learning'].map(scope=>env.PRIVATE.get('owner-upstox/research/'+scope+'.json','json')));
  const model={...ownerModeModel(ia,today,'intraday'),market_data_source:'Upstox',now:new Date().toISOString(),day:today,
   indices:selected.find(x=>x.indices&&Object.keys(x.indices).length)?.indices||{},holidays:hol,calendar_years:years,
