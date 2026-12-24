@@ -1,3 +1,9 @@
+import calendarSources from "../../calendar_sources.json" with {type:"json"};
+function dayBlock(day) {
+  const dates=calendarSources[day.slice(0,4)]?.weekdays;
+  if(!dates?.length || !dates.every(d=>localHolidays[d])) return "unverified_calendar";
+  return Object.hasOwn(localHolidays,day) ? "market_holiday" : null;
+}
 // Cloudflare Cron-only fallback for the NSE PRO Screener. No public HTTP handler.
 import localHolidays from "../../exchange_holidays.json" with { type: "json" };
 const REPO_ID = 1495913792;
@@ -34,17 +40,20 @@ async function request(fetcher, url, label, init = {}) {
 
 async function decideFor(event, env, fetcher, clock, upstox) {
   const cron = event.cron?.trim().toUpperCase();
-  if (![CRON, "42 3 * * 2-6"].includes(cron)) return { result: "unexpected_trigger" };
+  const early = upstox && ["32 3 * * MON-FRI","32 3 * * 2-6"].includes(cron);
+  const start = early ? 542 : 552;
+  if (!early && ![CRON, "42 3 * * 2-6"].includes(cron)) return { result: "unexpected_trigger" };
   const workflow = upstox ? UPSTOX_WORKFLOW : WORKFLOW;
   const scheduled = session(new Date(event.scheduledTime));
   const current = session(clock());
   const goodWindow = () => {
     const now = session(clock());
-    return now.day === scheduled.day && now.minute >= 552 && now.minute < 560;
+    return now.day === scheduled.day && now.minute >= start && now.minute < (early ? 550 : 560);
   };
-  if (scheduled.week === 0 || scheduled.week === 6 || (upstox && scheduled.minute !== 552) || !goodWindow()) return { result: "outside_opening_window", day: current.day };
+  if (scheduled.week === 0 || scheduled.week === 6 || (upstox && scheduled.minute !== start) || !goodWindow()) return { result: "outside_opening_window", day: current.day };
 
   const day = scheduled.day;
+  if (dayBlock(day)) return {result: dayBlock(day), day};
   if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing NSE_GITHUB_TOKEN Worker secret");
   const headers = { "User-Agent": "nse-opening-backup/1.0", Accept: "application/vnd.github+json", Authorization: "Bearer " + env.NSE_GITHUB_TOKEN };
   const repo = await (await request(fetcher, "https://api.github.com/repositories/" + REPO_ID, "Resolve scanner repository", { headers, cache: "no-store" })).json();
@@ -63,6 +72,11 @@ async function decideFor(event, env, fetcher, clock, upstox) {
   } catch (err) {
     if (!["NSE calendar returned HTTP 403", "NSE calendar returned HTTP 404"].includes(err.message)) throw err;
     holidays = localHolidays;
+  }
+  // A stale remote calendar may omit the new year. Never reopen a local closure.
+  if (holidays && typeof holidays==="object" && !Array.isArray(holidays) &&
+      Object.keys(holidays).some(k=>/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(k))) {
+    holidays={...localHolidays,...holidays};
   }
   if (!holidays || typeof holidays !== "object" || Array.isArray(holidays) ||
       !Object.keys(holidays).some(k => k.startsWith(day.slice(0, 4) + "-"))) return { result: "unverified_calendar", day };
@@ -138,17 +152,18 @@ export async function openingChecks(event, env, fetcher = fetch, clock = () => n
 }
 
 export default {
-  async scheduled(event, env) {
+  async scheduled(event, env, ctx, transport = fetch) {
     const cron = event.cron?.trim().toUpperCase();
     if (["12,48 10 * * MON-FRI", "12,48 10 * * 2-6"].includes(cron)) {
       const at = session(new Date(event.scheduledTime));
       const now = session(new Date());
       if (at.day !== now.day || at.week === 0 || at.week === 6 ||
           ![942,978].includes(at.minute) || now.minute < at.minute || now.minute > at.minute + 10) return;
+      if(dayBlock(at.day)) return;
       const mode = at.minute === 942 ? "close" : "delivery";
       if (!env.NSE_GITHUB_TOKEN) throw new Error("Missing owner backup credential");
       const url = "https://api.github.com/repos/CM0077/daily-scan/actions/workflows/upstox-owner.yml/dispatches";
-      await request(fetch, url, "Dispatch workflow", {
+      await request(transport, url, "Dispatch workflow", {
         method: "POST",
         headers: { "User-Agent": "upstox-report-backup", "Content-Type": "application/json",
           Authorization: "Bearer " + env.NSE_GITHUB_TOKEN },
@@ -157,7 +172,12 @@ export default {
       console.log("Owner report check submitted", mode);
       return;
     }
-    for (const result of await openingChecks(event, env)) {
+    if (["32 3 * * MON-FRI","32 3 * * 2-6"].includes(cron)) {
+      const result = await decideOwner(event,env,transport);
+      console.log(JSON.stringify({scanner:"upstox",...result}));
+      return;
+    }
+    for (const result of await openingChecks(event, env, transport)) {
       const log = result.result === "check_failed" ? console.error : console.log;
       log(JSON.stringify(result));
     }

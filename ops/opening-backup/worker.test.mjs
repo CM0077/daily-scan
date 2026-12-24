@@ -241,7 +241,7 @@ test("after-close backups dispatch only dated owner checks, never shared workflo
       globalThis.Date=class extends RealDate { constructor(...args){ super(...(args.length?args:[start])); } };
       const f=fixtures();
       globalThis.fetch=f.fetcher;
-      await worker.scheduled({cron:"12,48 10 * * MON-FRI",scheduledTime:start},env);
+      await worker.scheduled({cron:"12,48 10 * * MON-FRI",scheduledTime:start},env,null,f.fetcher);
       assert.equal(f.calls.length,mode?1:0);
       if (mode) {
         assert.equal(f.calls[0][0],"https://api.github.com/repos/CM0077/daily-scan/actions/workflows/upstox-owner.yml/dispatches");
@@ -253,7 +253,7 @@ test("after-close backups dispatch only dated owner checks, never shared workflo
 
 test("a private calendar permission gap uses the packaged year for both scans",async()=>{
   for(const status of [403,404]){
-    for(const [day,expected] of [["2026-12-23","backup_dispatched"],["2026-12-25","market_holiday"],["2027-01-05","unverified_calendar"]]){
+    for(const [day,expected] of [["2026-12-23","backup_dispatched"],["2026-12-25","market_holiday"],["2027-01-05","backup_dispatched"],["2027-01-26","market_holiday"],["2028-01-05","unverified_calendar"]]){
       const t=Date.parse(day+"T09:12:00+05:30");
       const f=fixtures();
       const fetcher=(url,opts)=>url.includes("/contents/")?new Response(null,{status}):f.fetcher(url,opts);
@@ -271,4 +271,29 @@ test("auth errors, outages and redirects never trigger a backup",async()=>{
    assert.deepEqual(rows.map(x=>x.result),["check_failed","check_failed"]);
    assert.equal(posts(f).length,0);
  }
+});
+
+test('early opening check skips active owners and dispatches only for an absent owner', async()=>{
+ const t=Date.parse("2027-01-05T09:02:00+05:30");
+ const evt={scheduledTime:t,cron:"32 3 * * MON-FRI"};
+ const primary=run({created_at:"2027-01-05T03:22:00Z",display_title:"Upstox owner scanner (intraday)"});
+ for(const runs of [[],[primary],[{...primary,status:"queued"}]]) {
+  const f=fixtures({runs});
+  await decideOwner(evt,env,f.fetcher,()=>new Date(t));
+  assert.equal(posts(f).length,runs.length?0:1);
+  assert.equal((await decide(evt,env,f.fetcher,()=>new Date(t))).result,"unexpected_trigger");
+  assert.equal((await decideOwner(evt,env,f.fetcher,()=>new Date(t+9*60000))).result,"outside_opening_window");
+ }
+});
+test('report backups cannot run on an unverified date or regular session closure',async()=>{
+ const RealDate=Date;
+ try {
+  for(const day of ["2027-01-26","2027-10-29","2028-01-05"]) {
+   const start=RealDate.parse(day+"T15:42:00+05:30");
+   globalThis.Date=class extends RealDate {constructor(...args){super(...(args.length?args:[start]));}};
+   const f=fixtures();
+   await worker.scheduled({cron:"12,48 10 * * MON-FRI",scheduledTime:start},env,null,f.fetcher);
+   assert.equal(f.calls.length,0);
+  }
+ }finally{globalThis.Date=RealDate}
 });
