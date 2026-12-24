@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1b0b5adb69a37b3d77b10f046602cdc584253de3
+          ref: ff2745f832f1a994d6de194e25b96a87643f9557
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -93,13 +93,21 @@ jobs:
           if [[ "$SCAN_MODE" == intraday && ( "$JOB_EVENT" == schedule || "$OPENING_BACKUP" == true ) ]]; then
             flags+=("--watch")
           fi
+          # A delayed redundant runner must verify the full day, never start a fresh scan.
+          if [[ "$SCAN_MODE" == intraday && ${#flags[@]} -gt 0 && "$(TZ=Asia/Kolkata date +%H%M)" > "1434" ]]; then
+            echo "Entry window closed. Verifying stored receipts only."
+            python upstox_verify.py full
+            exit $?
+          fi
           rc=0
           python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
           if (( rc == 2 )); then
             echo "::warning::Owner WAIT published. No completed scan inferred."
-            if [[ "$SCAN_MODE" != intraday && ( "$JOB_EVENT" == schedule || -n "$REPORT_BACKUP" ) ]]; then exit 2; fi
+            if [[ "$JOB_EVENT" == schedule || -n "$REPORT_BACKUP" || "$OPENING_BACKUP" == true ]]; then exit 2; fi
           elif (( rc != 0 )); then
             exit "$rc"
+          elif [[ "$SCAN_MODE" == intraday && ${#flags[@]} -gt 0 ]]; then
+            python upstox_verify.py full
           elif [[ -s "$d/snapshot.json" ]]; then
             python - "$d/snapshot.json" <<'VERIFY'
           import json,sys
@@ -120,5 +128,6 @@ jobs:
           VERIFY
             echo "Owner-only Upstox result published; no shared scanner files changed."
           else
-            echo "The entry window ended before a scan could publish."
+            echo "::error::No private scanner snapshot was written."
+            exit 4
           fi
