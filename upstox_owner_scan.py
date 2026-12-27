@@ -86,7 +86,7 @@ def report_status(result, history, out, mode):
         rows=[{"sym":x["sym"],"time":str(x.get("signal_time") or result["time_ist"])[11:19],
                "entry":x.get("enter"),"stop":x.get("stop"),"t1":x.get("t1"),"t2":x.get("t2"),"score":x.get("score")}
               for x in result.get("signals",[])]
-        result["private_pdf"]=pdf("delivery",result["session"],rows,sorted(result.get("outcomes",[]),key=lambda row:(row["session"],row["sym"]),reverse=True)[:100])
+        result["private_pdf"]=pdf("delivery",result["session"],rows,sorted(result.get("outcomes",[]),key=lambda row:(row["session"],row["sym"]),reverse=True)[:100],coverage=result.get("metrics"))
     return result
 
 
@@ -505,8 +505,14 @@ def closing_pass(feed, keys, now, holidays, prior):
             result['historical_sample']=extra.safe_replay(bars,bench,day-timedelta(days=1),holidays,True)
         except (FeedError,ValueError,OSError):
             result['historical_sample']={}
+    report_coverage = None
+    if daykey in audit.get("days", {}):
+        partials = audit.get("partial", {}).get(daykey)
+        report_coverage = qa.coverage(audit["days"][daykey], partials)
+        report_coverage["partialVerified"] = isinstance(partials, dict)
     result.update(events=[audit],paper_summary=summary,paper_candidates=trials,session=daykey,outcome_date=daykey,outcomes=outcomes,outcome_sessions=sessions,entry_hit_rate=hit_rate(sessions),
-                  private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials),performance=intraday_performance(sessions,day))
+                  private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials,
+                      coverage=report_coverage),performance=intraday_performance(sessions,day))
     return result
 
 
