@@ -19,7 +19,7 @@ def price(value):
         return "--"
 
 
-def pdf(mode, session, rows, measured=(), shadow=()):
+def pdf(mode, session, rows, measured=(), shadow=(), *, coverage=None):
     title=f"Daily Scan | Upstox {mode.title()} | {session}"
     out=BytesIO()
     doc=SimpleDocTemplate(out,pagesize=landscape(A4),leftMargin=29,rightMargin=29,topMargin=28,bottomMargin=28,title=title)
@@ -39,8 +39,27 @@ def pdf(mode, session, rows, measured=(), shadow=()):
         detail="Daily signals follow the close. Prices are in INR. Paper outcomes start from the next session."
     story=[Paragraph(title,styles["Title"]),Paragraph(
         "Research only. "+detail+" Dashes indicate missing observations.",styles["Normal"]),Spacer(1,14)]
+    coverage = coverage or {}
+    if mode == "intraday":
+        timely, expected = coverage.get("timely"), coverage.get("expected")
+        if type(timely) is int and type(expected) is int and 0 <= timely <= expected and expected > 0:
+            partial = coverage.get("partialTimely", 0) if coverage.get("partialVerified") else "unverified"
+            note = (f"Timely receipts {timely}/{expected}. WAIT {coverage.get('wait', 0)}. "
+                    f"Late {coverage.get('late', 0)}. Missing {coverage.get('missing', 0)}. "
+                    f"Errors {coverage.get('errors', 0)}. Partial among timely receipts {partial}.")
+            if timely < expected or coverage.get("partialTimely"):
+                note = "Incomplete session. " + note
+        else:
+            note = "Session coverage unverified."
+    else:
+        n, total = coverage.get("received"), coverage.get("universe")
+        note = "Stock coverage unverified."
+        if type(n) is int and type(total) is int and 0 <= n <= total and total > 0:
+            note = ("Partial coverage. " if n < total else "") + f"Stocks evaluated {n}/{total}."
+    story.append(Paragraph(note, styles["Normal"]))
+    story.append(Spacer(1, 8))
     if not data:
-        story.append(Paragraph("No BUY signals were recorded in this completed scan.",styles["Normal"]))
+        story.append(Paragraph("No BUY rows in the available records. Missing observations may affect this result.",styles["Normal"]))
     else:
         table=LongTable([header,*data],colWidths=widths,repeatRows=1)
         table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#183350")),
