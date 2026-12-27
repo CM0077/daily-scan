@@ -107,18 +107,20 @@ def replay_report(mode,day,rows,quality,asof,symbols):
     with TemporaryDirectory() as tmp:
         path=Path(tmp)/"replay.pdf"
         from xml.sax.saxutils import escape
-        style=getSampleStyleSheet()
+        from owner_pdf_layout import typography, grid, finish
+        style=typography()
         title=f"Daily Scan | Upstox {mode.title()} replay"
-        story=[Paragraph(title,style["Title"]),Paragraph(f"NSE session {day.isoformat()} · {len(symbols)} fixed symbols",style["Normal"]),Spacer(1,10)]
+        story=[Paragraph(mode.title()+" backtest",style["Title"]),Paragraph(f"NSE session {day.isoformat()} · {len(symbols)} fixed symbols",style["Normal"]),Spacer(1,10)]
         state="Historical coverage complete for this sample." if quality["complete"] else "WAIT: insufficient historical candle coverage."
-        story.append(Paragraph(state,style["Heading2"]))
+        story.append(Paragraph(state,style["Status"]))
         story.append(Paragraph(f"Signals: {len(rows)} | Measured: {summary.get('measured',0)}",style["Normal"]))
         story.extend(Paragraph(escape(line),style["Normal"]) for line in warnings)
         if rows:
             story.append(Spacer(1,10))
-            for row in rows[:60]:
-                story.append(Paragraph(escape(f"{row.get('sym','')} · {row.get('result','Unresolved')}"),style["Normal"]))
-        SimpleDocTemplate(str(path),title=title).build(story)
+            story.append(Paragraph("Signal outcomes",style["Heading2"]))
+            story.append(grid([["Stock","Recorded outcome"]]+[
+                [r.get("sym","--"),r.get("result","Unresolved")] for r in rows],[31,69]))
+        finish(str(path),title,f"BACKTEST   /   {day:%d %b %Y}",story)
         return {"kind":"research","scope":"backtest_"+mode,"asof":asof.isoformat(),"private_pdf":payload_pdf(path,name),
             "backtest":{"session":day.isoformat(),"hypothetical":True,"signals":len(rows),"measured":summary.get("measured",0),
                         "status":"Completed sample" if quality["complete"] else "WAIT · incomplete candles","warnings":warnings}}
