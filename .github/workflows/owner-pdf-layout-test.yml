@@ -1,0 +1,69 @@
+name: Check owner PDF layout
+on:
+  push:
+    branches: [review/owner-scanner-readable-pdf-27]
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5' 'pymupdf>=1.25,<2'
+      - name: Render synthetic reports and check every page
+        run: |
+          python - <<'PY'
+          import sys, base64, pymupdf as fitz
+          from pathlib import Path
+          from datetime import date
+          def offline(event,args):
+              if event in ('socket.connect','socket.getaddrinfo','socket.sendto'):
+                  raise OSError("Offline PDF checks only")
+          sys.addaudithook(offline)
+          asof=date(2026,12,24)
+          root=Path('samples')
+          root.mkdir()
+          from upstox_owner_report import pdf
+          for mode in ('intraday','delivery'):
+              signals=[dict(sym='DEMO-'+str(i),time='10:15:00',entry=1450.3,stop=1430,t1=1490,t2=1510,score=85,noon_peak=1480,peak=1500,p315={'price':1499},end_price=1490) for i in range(1,4)]
+              trades=[dict(sym='SAMPLE-'+str(i),paper=dict(state='closed',first='target',fill=1440.5,exit=1490,fees=2.9,net=46.6,pct=3.24)) for i in range(1,7)]
+              counts=dict(timely=57,expected=63,wait=6,partialVerified=True,partialTimely=1,received=470,universe=480)
+              for suffix,rs,ts in [('',signals,trades),('-empty',[],[]),('-long',signals,trades*16)]:
+                  data=base64.b64decode(pdf(mode,str(asof),rs,ts,coverage=counts)['base64'])
+                  (root/(mode+suffix+'.pdf')).write_bytes(data)
+          for path in root.glob('*.pdf'):
+              assert path.stat().st_size<220000
+              doc=fitz.open(path)
+              assert len(doc)>0
+              for i,page in enumerate(doc):
+                  words=page.get_text('words')
+                  assert len(words)>12
+                  assert all(0<=x[0]<x[2]<=page.rect.width and 0<=x[1]<x[3]<=page.rect.height for x in words)
+                  pix=page.get_pixmap(matrix=fitz.Matrix(.62,.62))
+                  if i==0:
+                      print('PREVIEW_'+path.stem+'='+base64.b64encode(pix.tobytes('jpeg',jpg_quality=64)).decode())
+              print('CHECKED',path,len(doc),path.stat().st_size)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-scanner-reports
+          path: samples/*.pdf
+          retention-days: 7
+      - name: Offline regression tests
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          def offline(event,args):
+              if event in ('socket.connect','socket.getaddrinfo','socket.sendto'):
+                  raise OSError("No external data requests")
+          sys.addaudithook(offline)
+          suite=unittest.defaultTestLoader.discover('tests',pattern='test_upstox*.py')
+          assert suite.countTestCases()>0
+          sys.exit(not unittest.TextTestRunner().run(suite).wasSuccessful())
+          PY
