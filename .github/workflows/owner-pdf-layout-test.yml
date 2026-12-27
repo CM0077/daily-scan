@@ -1,0 +1,73 @@
+name: Check owner PDF layout
+on:
+  push:
+    branches: [review/owner-research-readable-pdf-27]
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5' 'pymupdf>=1.25,<2'
+      - name: Render synthetic reports and check every page
+        run: |
+          python - <<'PY'
+          import sys, base64, pymupdf as fitz
+          from pathlib import Path
+          from datetime import date
+          def offline(event,args):
+              if event in ('socket.connect','socket.getaddrinfo','socket.sendto'):
+                  raise OSError("Offline PDF checks only")
+          sys.addaudithook(offline)
+          asof=date(2026,12,24)
+          root=Path('samples')
+          root.mkdir()
+          import upstox_owner_research as research
+          from unittest.mock import patch
+          stats=dict(taken=85,day_bp=3.1,trade_bp=2.4,drawdown=54,hit=.51)
+          example=dict(rows=100,eligible=130,total=148,folds=[1,2,3],base=stats,filtered=dict(stats,taken=63),stress_base=stats,stress_filtered=stats,status='Research only')
+          research.learner.pdf(root/'learning.pdf',dict(intraday=example,delivery=example),asof,30)
+          research.learner.pdf(root/'learning-empty.pdf',dict(intraday=dict(example,rows=0)),asof,30)
+          for mode in ('intraday','delivery'):
+              for size in [0,10]:
+                  rows=[dict(sym='DEMO-'+str(i),result='First target observed' if i%2 else 'Unresolved') for i in range(size)]
+                  with patch.object(research,'summarise',return_value={'measured':size//2}),patch.object(research.delivery,'performance',return_value={'daily':{'measured':size//2}}):
+                      output=research.replay_report(mode,asof,rows,{'complete':bool(size)},asof,list(range(12)))
+                  (root/('backtest-'+mode+'-'+str(size)+'.pdf')).write_bytes(base64.b64decode(output['private_pdf']['base64']))
+          for path in root.glob('*.pdf'):
+              assert path.stat().st_size<220000
+              doc=fitz.open(path)
+              assert len(doc)>0
+              for i,page in enumerate(doc):
+                  words=page.get_text('words')
+                  assert len(words)>12
+                  assert all(0<=x[0]<x[2]<=page.rect.width and 0<=x[1]<x[3]<=page.rect.height for x in words)
+                  pix=page.get_pixmap(matrix=fitz.Matrix(.62,.62))
+                  if i==0:
+                      print('PREVIEW_'+path.stem+'='+base64.b64encode(pix.tobytes('jpeg',jpg_quality=64)).decode())
+              print('CHECKED',path,len(doc),path.stat().st_size)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-research-reports
+          path: samples/*.pdf
+          retention-days: 7
+      - name: Offline regression tests
+        run: |
+          python - <<'PY'
+          import sys,unittest
+          def offline(event,args):
+              if event in ('socket.connect','socket.getaddrinfo','socket.sendto'):
+                  raise OSError("No external data requests")
+          sys.addaudithook(offline)
+          suite=unittest.defaultTestLoader.discover('tests',pattern='test_external_market_learning.py')
+          assert suite.countTestCases()>0
+          sys.exit(not unittest.TextTestRunner().run(suite).wasSuccessful())
+          PY
