@@ -22,8 +22,8 @@ def price(value):
 def pdf(mode, session, rows, measured=(), shadow=(), *, coverage=None):
     title=f"Daily Scan | Upstox {mode.title()} | {session}"
     out=BytesIO()
-    doc=SimpleDocTemplate(out,pagesize=landscape(A4),leftMargin=29,rightMargin=29,topMargin=28,bottomMargin=28,title=title)
-    styles=getSampleStyleSheet()
+    from owner_pdf_layout import typography, grid, finish, KeepTogether
+    styles=typography()
     if mode=="intraday":
         header=["Stock","Time (IST)","Entry","High by noon","Session high*","15:15","15:30","Score"]
         widths=[105,85,82,105,110,85,85,60]
@@ -37,8 +37,8 @@ def pdf(mode, session, rows, measured=(), shadow=(), *, coverage=None):
         data=[[r["sym"],r.get("time","--"),price(r.get("entry")),price(r.get("stop")),
                price(r.get("t1")),price(r.get("t2")),price(r.get("score"))] for r in rows]
         detail="Daily signals follow the close. Prices are in INR. Paper outcomes start from the next session."
-    story=[Paragraph(title,styles["Title"]),Paragraph(
-        "Research only. "+detail+" Dashes indicate missing observations.",styles["Normal"]),Spacer(1,14)]
+    story=[Paragraph(mode.title()+" report",styles["Title"]),
+           Paragraph(f"{session}  |  Upstox  |  {len(data)} recorded BUY rows",styles["Note"])]
     coverage = coverage or {}
     if mode == "intraday":
         timely, expected = coverage.get("timely"), coverage.get("expected")
@@ -56,16 +56,16 @@ def pdf(mode, session, rows, measured=(), shadow=(), *, coverage=None):
         note = "Stock coverage unverified."
         if type(n) is int and type(total) is int and 0 <= n <= total and total > 0:
             note = ("Partial coverage. " if n < total else "") + f"Stocks evaluated {n}/{total}."
-    story.append(Paragraph(note, styles["Normal"]))
-    story.append(Spacer(1, 8))
+    story.append(Paragraph(note,styles["Status"]))
+    story.append(Paragraph("BUY signals",styles["Heading2"]))
+    story.append(Paragraph(detail+" Dashes indicate missing observations.",styles["Note"]))
     if not data:
         story.append(Paragraph("No BUY rows in the available records. Missing observations may affect this result.",styles["Normal"]))
     else:
-        table=LongTable([header,*data],colWidths=widths,repeatRows=1)
-        table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#183350")),
-         ("TEXTCOLOR",(0,0),(-1,0),colors.white),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#edf3fa")]),
-         ("ALIGN",(2,1),(-1,-1),"RIGHT"),("BOTTOMPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),7)]))
-        story.append(table)
+        for row in data:
+            card=[grid([["Stock","Time (IST)","Entry","Score"],[row[0],row[1],row[2],row[-1]]],[31,25,24,20],(2,3)),
+                  grid([header[3:-1],row[3:-1]],[1]*len(row[3:-1]),range(len(row[3:-1]))),Spacer(1,14)]
+            story.append(KeepTogether(card))
     for label,group in (("Paper trades from BUY signals",measured),("Experimental candidates only",shadow)):
         if not group:
             continue
@@ -77,12 +77,12 @@ def pdf(mode, session, rows, measured=(), shadow=(), *, coverage=None):
             m=item.get("paper",{})
             cells.append([item.get("session",session),item["sym"],m.get("first",m.get("state","Unmeasured")),
                           *[price(m.get(k)) for k in ("fill","exit","fees","net","pct")]])
-        paper_table=LongTable(cells,colWidths=[85,100,160,80,80,65,75,60],repeatRows=1)
-        paper_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#183350")),
-            ("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTSIZE",(0,0),(-1,-1),9),
-            ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#edf3fa")])]))
-        story.append(paper_table)
-    doc.build(story)
+        # Keep both rows for a paper trade on the same page.
+        for row in cells[1:]:
+            story.append(KeepTogether([
+                grid([["Stock","Signal date","First event or status"],[row[1],row[0],row[2]]],[28,27,45]),
+                grid([cells[0][3:],row[3:]],[23,23,16,21,17],range(5)),Spacer(1,12)]))
+    finish(out,title,mode.upper()+"   /   "+str(session),story)
     return {"name":f"upstox_{mode}_{session}.pdf","base64":base64.b64encode(out.getvalue()).decode("ascii")}
 
 
