@@ -197,10 +197,10 @@ def pdf(path, reports, asof, cost, context=None):
     from reportlab.lib.colors import HexColor
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-    styles=getSampleStyleSheet()
-    styles.add(ParagraphStyle("Note", parent=styles["BodyText"], textColor=HexColor("#35475a"),fontSize=9))
+    from owner_pdf_layout import typography, grid, finish
+    styles=typography()
     def p(x,style="BodyText"): return Paragraph(x,styles[style])
-    story=[p("Daily Scan | Learning report","Title"),p(f"Through {asof:%d %b %Y} IST · Research only. Live rules are unchanged.","Note")]
+    story=[p("Learning report","Title"),p(f"Through {asof:%d %b %Y} IST · Research only. Live rules are unchanged.","Note")]
     def val(x): return "—" if x is None else f"{x:.1f}"
     for name,result in reports.items():
         total=result["rows"]
@@ -209,7 +209,7 @@ def pdf(path, reports, asof, cost, context=None):
         if not total:
             story.append(p("Not enough completed history for a forward comparison."))
             continue
-        table=[["Validation measure","All eligible BUYs","Learned score filter"]]
+        table=[["Validation measure","All eligible BUYs","Score filter"]]
         base,cand=result["base"], result["filtered"]
         for key,label in [("taken","Signals taken"),("day_bp","Net basis points per signal-day"),("trade_bp","Net basis points per taken signal"),("drawdown","Worst cumulative research drawdown (bp)"),("hit","First target before stop (%)")]:
             if key=="hit":
@@ -217,8 +217,7 @@ def pdf(path, reports, asof, cost, context=None):
             else: a,b=(val(x[key]) for x in (base,cand))
             table.append([label,a,b])
         table.append([f"Net bp/day at {cost*2:g} bp costs",val(result["stress_base"]["day_bp"]),val(result["stress_filtered"]["day_bp"])])
-        t=Table(table,colWidths=[250,105,115],hAlign="LEFT")
-        t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),HexColor("#142848")),("TEXTCOLOR",(0,0),(-1,0),HexColor("#ffffff")),("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),[HexColor("#eef4fa"),HexColor("#ffffff")])]))
+        t=grid(table,[51,25,24],(1,2))
         story.append(t)
     if context is not None:
         from xml.sax.saxutils import escape, quoteattr
@@ -259,7 +258,7 @@ def pdf(path, reports, asof, cost, context=None):
        p("The simulation exits at first target, stop, or final marked close. It assumes fills at research levels; gaps, real fills, taxes, capital overlap and position sizing can change results. Skipped signals count as zero in the per-day comparison. This is not a portfolio backtest.","Note"),
        p("This learner compares filters on already logged BUYs. It cannot discover stocks the scanner never logged. The original +2% and +5% price-hit benchmarks are separate and unchanged. Nothing is promoted automatically.","Note")])
     path.parent.mkdir(parents=True,exist_ok=True)
-    SimpleDocTemplate(str(path),title="Daily Scan learning report",author="Daily Scan").build(story)
+    finish(str(path),"Daily Scan learning report",f"LEARNING   /   {asof:%d %b %Y}",story)
 
 def main():
     ap=argparse.ArgumentParser()
