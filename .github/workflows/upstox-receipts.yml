@@ -19,6 +19,20 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3'
+      - name: Require dated stock coverage evidence
+        shell: python
+        run: |
+          from pathlib import Path
+          p = Path('upstox_verify.py')
+          src = p.read_text()
+          old = "    partial=event.get('partial',{}).get(str(now.date()),{})"
+          assert src.count(old) == 1
+          p.write_text(src.replace(old, '''    records = event.get('partial')
+              if not isinstance(records, dict):
+                  return False
+              partial = records.get(str(now.date()))
+              if not isinstance(partial, dict):
+                  return False'''))
       - name: Verify private publication receipts
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
