@@ -4,7 +4,7 @@ function dayBlock(day) {
   if(!dates?.length || !dates.every(d=>localHolidays[d])) return "unverified_calendar";
   return Object.hasOwn(localHolidays,day) ? "market_holiday" : null;
 }
-// Cloudflare Cron-only fallback for the NSE PRO Screener. No public HTTP handler.
+// Daily Scan cron fallback. No public HTTP handler.
 import localHolidays from "../../exchange_holidays.json" with { type: "json" };
 const REPO_ID = 1495913792;
 const REPO_NAMES = new Set(["CM0077/nse-screener", "CM0077/daily-scan"]);
@@ -36,6 +36,22 @@ async function request(fetcher, url, label, init = {}) {
   const res = await fetcher(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(7500) });
   if (!res.ok) throw new Error(label + " returned HTTP " + res.status);
   return res;
+}
+
+// Only recover failures that unambiguously stopped before private execution.
+// A missing or reordered job, cancellation, or ambiguous outcome is not proof.
+function failedBeforeScan(jobs) {
+  if (jobs.length !== 1) return false;
+  const [job] = jobs;
+  if (job.name !== "Scan privately with Upstox only" || job.status !== "completed" ||
+      job.conclusion !== "failure" || !Array.isArray(job.steps)) return false;
+  const publish = job.steps.filter(step => step.name === "Run and publish to the owner-only view");
+  if (publish.length !== 1 || publish[0].status !== "completed" || publish[0].conclusion !== "skipped")
+    return false;
+  const preflight = new Set(["Run actions/checkout@v4", "Run actions/setup-python@v5",
+    "Install scanner requirements", "Require dated stock coverage evidence", "Validate rules without live credentials"]);
+  return job.steps.slice(0, job.steps.indexOf(publish[0])).some(step =>
+    preflight.has(step.name) && step.status === "completed" && step.conclusion === "failure");
 }
 
 async function decideFor(event, env, fetcher, clock, upstox) {
@@ -89,6 +105,7 @@ async function decideFor(event, env, fetcher, clock, upstox) {
   if (!Array.isArray(listing.workflow_runs) || !Number.isInteger(listing.total_count) ||
       listing.total_count !== listing.workflow_runs.length) throw new Error("Cannot verify the complete run list");
 
+  let recoveringEarlyBackup = false;
   for (const run of listing.workflow_runs) {
     if (run.head_branch !== REF || !["schedule", "workflow_dispatch"].includes(run.event) ||
         session(new Date(run.created_at)).day !== day) continue;
@@ -97,20 +114,29 @@ async function decideFor(event, env, fetcher, clock, upstox) {
       if (run.display_title !== UPSTOX_PRIMARY_TITLE && run.display_title !== UPSTOX_BACKUP_TITLE)
         return { result: "unverified_upstox_run_mode", day };
       if (!Number.isSafeInteger(run.id)) throw new Error("Invalid workflow run ID");
-      // A repeated invocation never tries a second backup even if the first
-      // became visible and then failed. A known failed primary may be replaced.
-      if (run.display_title === UPSTOX_BACKUP_TITLE && run.status === "completed" && failed.has(run.conclusion))
-        return { result: "backup_already_attempted", day, run_id: run.id };
     }
     if (run.status !== "completed") return { result: "run_already_active", day, run_id: run.id };
-    if (failed.has(run.conclusion)) continue;
-    if (run.conclusion !== "success") return { result: "run_already_exists", day, run_id: run.id };
+    const failure = failed.has(run.conclusion);
+    if (failure && !upstox) continue;
+    if (failure && run.display_title === UPSTOX_BACKUP_TITLE) {
+      const minute = session(new Date(run.created_at)).minute;
+      // Only the 09:12 check may replace one failed 09:02 backup, once.
+      if (early || recoveringEarlyBackup || run.event !== "workflow_dispatch" || minute < 542 || minute >= 552)
+        return { result: "backup_already_attempted", day, run_id: run.id };
+      recoveringEarlyBackup = true;
+    }
+    if (run.conclusion !== "success" && (!failure || run.conclusion !== "failure" || run.run_attempt !== 1))
+      return { result: "run_already_exists", day, run_id: run.id };
     if (!Number.isSafeInteger(run.id)) throw new Error("Invalid workflow run ID");
     if (upstox && !goodWindow()) return { result: "outside_opening_window", day };
     const jobs = await (await request(fetcher, API + "/runs/" + run.id + "/jobs?per_page=50", "List workflow jobs", options)).json();
     if (!Array.isArray(jobs.jobs) || !Number.isInteger(jobs.total_count) ||
         jobs.total_count !== jobs.jobs.length) throw new Error("Cannot verify the complete job list");
-    if (upstox && !jobs.jobs.some(j => j.name === "Scan privately with Upstox only"))
+    if (failure) {
+      if (failedBeforeScan(jobs.jobs)) continue;
+      return { result: "unverified_upstox_failure", day, run_id: run.id };
+    }
+    if (upstox && !jobs.jobs.some(j => j.name === "Scan privately with Upstox only" && j.conclusion === "success"))
       return { result: "unverified_upstox_opening_job", day, run_id: run.id };
     if (jobs.jobs.some(j => j.name === (upstox ? "Scan privately with Upstox only" : "screener") && j.conclusion === "success"))
       return { result: "opening_scan_already_ran", day, run_id: run.id };
@@ -123,7 +149,7 @@ async function decideFor(event, env, fetcher, clock, upstox) {
     body: JSON.stringify({ ref: REF, inputs: upstox ? { mode: "intraday", opening_backup: true } : { delivery_only: false } }),
   });
   const info = dispatched.status === 200 ? (await dispatched.json()) : {};
-  return { result: "backup_dispatched", day, ...(Number.isSafeInteger(info.workflow_run_id) ? { run_id: info.workflow_run_id } : {}) };
+  return { result: "backup_dispatched", day, ...(recoveringEarlyBackup ? { recovered_preflight: true } : {}), ...(Number.isSafeInteger(info.workflow_run_id) ? { run_id: info.workflow_run_id } : {}) };
 }
 
 // Keep the original Yahoo decision contract for callers and regression tests.

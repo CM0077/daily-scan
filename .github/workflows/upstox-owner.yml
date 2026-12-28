@@ -8,8 +8,8 @@ on:
     - cron: '40 10 * * 1-5' # 16:10 IST; completed daily bars
     - cron: '27 10 * * 1-5' # 15:57 IST close retry
     - cron: '12 11 * * 1-5' # 16:42 IST delivery retry
-    - cron: '07 13 * * 1-5' # 18:37 IST if daily candles were delayed
-    - cron: '17 16 * * 1-5' # 21:47 IST last same-day attempt
+    - cron: '07 13 * * 1-5' # 18:37 IST receipt check only
+    - cron: '17 16 * * 1-5' # 21:47 IST final receipt check only
   workflow_dispatch:
     inputs:
       mode:
@@ -43,35 +43,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f88cdac8daa1756aa96abc8e9ca0e52c76f4d8b2
+          ref: 0be45d1b7ebc1755a4100bd046e73db7c18106bf
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install scanner requirements
         run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5' 'pypdf==7.4.2'
-      - name: Require dated stock coverage evidence
-        shell: python
-        run: |
-          from pathlib import Path
-          p = Path('upstox_verify.py')
-          src = p.read_text()
-          old = "    partial=event.get('partial',{}).get(str(now.date()),{})"
-          assert src.count(old) == 1
-          p.write_text(src.replace(old, '''    records = event.get('partial')
-              if not isinstance(records, dict):
-                  return False
-              partial = records.get(str(now.date()))
-              if not isinstance(partial, dict):
-                  return False'''))
-          p = Path('tests/test_upstox_release.py')
-          src = p.read_text()
-          old = "        event['partial'].clear()"
-          assert src.count(old) == 1
-          p.write_text(src.replace(old, old + '''
-                  self.assertFalse(verify(state,now,False))
-                  self.assertFalse(verify(state,now,True))
-                  event['partial']['2027-01-04'] = {}'''))
       - name: Validate rules without live credentials
         run: python -m unittest discover -s tests -p 'test_upstox*.py' -v
       - name: Run and publish to the owner-only view
@@ -88,18 +66,28 @@ jobs:
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT
           if [[ -n "$REPORT_BACKUP" && ( "$SCAN_MODE" == intraday || "$REPORT_BACKUP" != "$(TZ=Asia/Kolkata date +%F)" ) ]]; then exit 0; fi
-          if [[ ( "$JOB_EVENT" != workflow_dispatch || -n "$REPORT_BACKUP" ) && "$SCAN_MODE" != intraday ]]; then
+          if [[ "$SCAN_MODE" != intraday ]]; then
             python - "$d/skip" <<'PYTHON'
           from pathlib import Path
           import os,sys
           import pandas as pd
           from upstox_owner_job import OwnerJob
           from session_calendar import session_status
+          from upstox_owner_scan import delivery_window
           import json
           now=pd.Timestamp.now(tz="Asia/Kolkata")
           mode="intraday" if os.environ["SCAN_MODE"]=="close" else "delivery"
-          allowed,_=session_status(now.date(),json.loads(Path("exchange_holidays.json").read_text()))
-          if not allowed or now.hour<15 or f"upstox_{mode}_{now.date()}.pdf" in OwnerJob().state(mode).get("report_files",[]):
+          holidays=json.loads(Path("exchange_holidays.json").read_text())
+          allowed, reason=session_status(now.date(),holidays)
+          if not allowed and "verified" in reason:
+              sys.exit("Calendar requires verification.")
+          if not allowed or now.hour < 15 or (mode=="intraday" and (now.hour,now.minute)<(15,32)):
+              Path(sys.argv[1]).touch()
+          elif f"upstox_{mode}_{now.date()}.pdf" in OwnerJob().state(mode).get("report_files",[]):
+              Path(sys.argv[1]).touch()
+          elif mode == "delivery" and not delivery_window(now, holidays):
+              if now.hour >= 17:
+                  sys.exit("Missing Delivery report after the 17:00 IST cutoff. No new scan started.")
               Path(sys.argv[1]).touch()
           PYTHON
             if [[ -e "$d/skip" ]]; then
@@ -124,7 +112,7 @@ jobs:
           rc=0
           python upstox_owner_scan.py "$SCAN_MODE" --cloud-owner --out "$d/snapshot.json" "${flags[@]}" || rc=$?
           if (( rc == 2 )); then
-            echo "::warning::Owner WAIT published. No completed scan inferred."
+            echo "::warning::Owner scan unavailable or outside its window. No completed scan inferred."
             if [[ "$JOB_EVENT" == schedule || -n "$REPORT_BACKUP" || "$OPENING_BACKUP" == true ]]; then exit 2; fi
           elif (( rc != 0 )); then
             exit "$rc"

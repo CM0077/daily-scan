@@ -1,0 +1,71 @@
+name: Owner release checks
+on:
+  push:
+    branches: [professional-upgrade, 'review/owner-preflight-*']
+    paths:
+      - .github/workflows/upstox-owner.yml
+      - .github/workflows/upstox-receipts.yml
+      - .github/workflows/owner-preflight.yml
+      - ops/opening-backup/**
+      - calendar_sources.json
+      - exchange_holidays.json
+  pull_request:
+    paths:
+      - .github/workflows/upstox-owner.yml
+      - .github/workflows/upstox-receipts.yml
+      - .github/workflows/owner-preflight.yml
+      - ops/opening-backup/**
+      - calendar_sources.json
+      - exchange_holidays.json
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Exercise opening decisions with simulated requests
+        run: node --test ops/opening-backup/worker.test.mjs
+      - name: Check scanner and verifier release pins
+        id: release
+        run: |
+          python -m pip install 'PyYAML>=6,<7'
+          python - <<'PY'
+          from pathlib import Path
+          import os, re, subprocess, yaml
+          def steps(name):
+              wf = yaml.safe_load(Path(f".github/workflows/upstox-{name}.yml").read_text())
+              return next(iter(wf["jobs"].values()))["steps"]
+          owner, receipts = steps("owner"), steps("receipts")
+          pin = owner[0]["with"]["ref"]
+          assert re.fullmatch("[0-9a-f]{40}", pin) and pin == receipts[0]["with"]["ref"]
+          for group in (owner, receipts):
+              subprocess.run(["bash", "-n"], input=group[-1]["run"], text=True, check=True)
+          assert owner[-1]["name"] == "Run and publish to the owner-only view"
+          assert owner[-2]["name"] == "Validate rules without live credentials"
+          assert len(owner) == 5 and len(receipts) == 4, "Check preflight steps against production"
+          assert receipts[-1]["run"] == 'python upstox_verify.py "$CHECK"'
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"sha={pin}", file=out)
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          path: owner
+          persist-credentials: false
+      - name: Test the exact scanner environment without private credentials
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import shlex, subprocess, yaml
+          steps = yaml.safe_load(Path(".github/workflows/upstox-owner.yml").read_text())["jobs"]["owner-scan"]["steps"]
+          for name in ("Install scanner requirements", "Validate rules without live credentials"):
+              command = next(s["run"] for s in steps if s.get("name") == name)
+              subprocess.run(shlex.split(command), cwd="owner", check=True)
+          PY

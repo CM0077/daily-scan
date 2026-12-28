@@ -98,8 +98,20 @@ test("resolves the pre-rename name but never dispatches to a different repositor
 
 const ownerTime = time;
 const ownerEvent = event;
-const owner = (extra = {}) => run({display_title:"Upstox owner scanner (intraday)", ...extra});
+const owner = (extra = {}) => run({run_attempt:1,display_title:"Upstox owner scanner (intraday)", ...extra});
 const ownerCheck = (f, when = ownerTime, ev = ownerEvent) => decideOwner(ev, env, f.fetcher, () => new Date(when));
+
+const failedPreflight = () => ({
+  name: "Scan privately with Upstox only", status: "completed", conclusion: "failure",
+  steps: [
+    {name: "Validate rules without live credentials", status: "completed", conclusion: "failure"},
+    {name: "Run and publish to the owner-only view", status: "completed", conclusion: "skipped"}
+  ]
+});
+const failedBackup = (extra = {}) => owner({
+  display_title: "Upstox owner scanner (intraday backup)", created_at: "2026-12-16T03:32:06Z",
+  status: "completed", conclusion: "failure", event: "workflow_dispatch", ...extra
+});
 
 test("owner opening fallback targets only Upstox Intraday with watch input", async () => {
   const f = fixtures({runs:[
@@ -107,7 +119,7 @@ test("owner opening fallback targets only Upstox Intraday with watch input", asy
     owner({display_title:"Upstox owner scanner (close)",event:"workflow_dispatch"}),
     owner({display_title:"Upstox owner scanner (intraday manual)",event:"workflow_dispatch"}),
     owner({status:"completed",conclusion:"failure"}),
-  ]});
+  ],jobs:[failedPreflight()]});
   assert.equal((await ownerCheck(f)).result,"backup_dispatched");
   assert.equal(posts(f).length,1);
   const [[url, opts]]=posts(f);
@@ -131,7 +143,7 @@ test("completed successful primary, or previous failed backup, prevents another 
   const success=fixtures({runs:[owner({status:"completed",conclusion:"success"})],
     jobs:[{name:"Scan privately with Upstox only",conclusion:"success"}]});
   assert.equal((await ownerCheck(success)).result,"opening_scan_already_ran");
-  const attempted=fixtures({runs:[owner({display_title:"Upstox owner scanner (intraday backup)",event:"workflow_dispatch",status:"completed",conclusion:"failure"})]});
+  const attempted=fixtures({runs:[failedBackup({created_at:"2026-12-16T03:42:12Z"})],jobs:[failedPreflight()]});
   assert.equal((await ownerCheck(attempted)).result,"backup_already_attempted");
   assert.equal(posts(success).length+posts(attempted).length,0);
 });
@@ -296,4 +308,52 @@ test('report backups cannot run on an unverified date or regular session closure
    assert.equal(f.calls.length,0);
   }
  }finally{globalThis.Date=RealDate}
+});
+
+test("09:12 can recover a confirmed preflight failure from 09:02 once", async () => {
+  const f = fixtures({runs:[failedBackup()], jobs:[failedPreflight()]});
+  const result = await ownerCheck(f);
+  assert.equal(result.result, "backup_dispatched");
+  assert.equal(result.recovered_preflight, true);
+  assert.equal(posts(f).length, 1);
+  assert.deepEqual(JSON.parse(posts(f)[0][1].body).inputs, {mode:"intraday",opening_backup:true});
+  for (const runs of [
+    [failedBackup(), owner({id:13})], [owner({id:13,status:"queued"}),failedBackup()],
+    [failedBackup(), failedBackup({id:13})], [failedBackup({run_attempt:2})],
+    [failedBackup({created_at:"2026-12-16T03:42:02Z"})], [failedBackup({conclusion:"cancelled"})]
+  ]) {
+    const blocked = fixtures({runs, jobs:[failedPreflight()]});
+    await ownerCheck(blocked);
+    assert.equal(posts(blocked).length,0);
+  }
+});
+
+test("no retry if private execution ran, status is uncertain or job evidence is missing", async () => {
+  for (const steps of [[], [failedPreflight().steps[0]],
+    [{name:"unknown",status:"completed",conclusion:"failure"},failedPreflight().steps[1]],
+    ...["success","failure","cancelled",null].map(conclusion =>
+       [failedPreflight().steps[0], {...failedPreflight().steps[1],conclusion}])]) {
+    for (const run of [failedBackup(),owner({status:"completed",conclusion:"failure"})]) {
+      const f = fixtures({runs:[run],jobs:[{...failedPreflight(),steps}]});
+      assert.equal((await ownerCheck(f)).result,"unverified_upstox_failure");
+      assert.equal(posts(f).length,0);
+    }
+  }
+  const f = fixtures({runs:[failedBackup()], jobs:[failedPreflight()], jobsTotal:2});
+  await assert.rejects(()=>ownerCheck(f), /complete job list/);
+  assert.equal(posts(f).length,0);
+});
+
+test("a failed backup cannot replace itself before 09:12 or after the opening window", async () => {
+  const start = time - 10*60000;
+  const f = fixtures({runs:[failedBackup()],jobs:[failedPreflight()]});
+  await ownerCheck(f,start+2*60000,{cron:"32 3 * * MON-FRI",scheduledTime:start});
+  let expired=false;
+  const fetcher=(url,opts)=>{
+    if(url.includes("/jobs?")) expired=true;
+    return f.fetcher(url,opts);
+  };
+  const result=await decideOwner(event,env,fetcher,()=>new Date(expired ? time+8*60000 : time));
+  assert.equal(result.result,"outside_opening_window");
+  assert.equal(posts(f).length,0);
 });
