@@ -43,13 +43,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: bf3e52caf1b929ac807afb4b318495b48bca184e
+          ref: f88cdac8daa1756aa96abc8e9ca0e52c76f4d8b2
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install scanner requirements
-        run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5'
+        run: python -m pip install 'pandas>=2.2,<3' 'numpy>=1.26,<3' 'requests>=2.32,<3' 'reportlab>=4,<5' 'pypdf==7.4.2'
       - name: Require dated stock coverage evidence
         shell: python
         run: |
