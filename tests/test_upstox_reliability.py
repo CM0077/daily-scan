@@ -167,7 +167,8 @@ class Reliability(unittest.TestCase):
         from upstox_verify import confirmed
         from unittest.mock import Mock
         def state(status):
-            return dict(events=[dict(type='OWNER_AUDIT',days={str(DAY):{'560':status}})])
+            return dict(events=[dict(type='OWNER_AUDIT',days={str(DAY):{'560':status}},
+                                     partial={str(DAY):{}})])
         job=Mock()
         job.state.side_effect=[FeedError('HTTP 502'),{},state('ok')]
         pauses=[]

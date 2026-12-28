@@ -76,7 +76,12 @@ class AuditTests(unittest.TestCase):
         from upstox_verify import verify
         now=stamp('2026-12-16 09:24')
         self.assertFalse(verify({},now,True))
-        state={'events':[dict(type='OWNER_AUDIT',days={str(DAY):{'560':'ok'}})]}
+        event=dict(type='OWNER_AUDIT',days={str(DAY):{'560':'ok'}},
+                   partial={str(DAY):{'560':[269,270]}})
+        state={'events':[event]}
+        # A timely receipt with partial stock coverage must still fail.
+        self.assertFalse(verify(state,now,True))
+        event['partial'][str(DAY)]={}
         self.assertTrue(verify(state,now,True))
         self.assertFalse(verify(state,now,False))
 

@@ -1,10 +1,13 @@
-import base64, subprocess, unittest
+import base64, unittest
+from io import BytesIO
+from pypdf import PdfReader
 from upstox_owner_report import pdf
 
 class ReportCoverage(unittest.TestCase):
     def render(self,mode,coverage=None,rows=()):
         data=base64.b64decode(pdf(mode,'2026-12-24',rows,coverage=coverage)['base64'])
-        text=' '.join(subprocess.check_output(['pdftotext','-','-'],input=data).decode().split())
+        pages=PdfReader(BytesIO(data)).pages
+        text=' '.join(' '.join(page.extract_text() for page in pages).split())
         self.assertNotIn('completed scan',text)
         return text
 
