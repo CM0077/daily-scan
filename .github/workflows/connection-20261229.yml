@@ -1,0 +1,66 @@
+name: One-time read-only opening connection check
+on:
+  push:
+    branches: [readiness/dec29-connection]
+    paths: ['.github/workflows/connection-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'CM0077/daily-scan' && github.run_attempt == 1 && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0be45d1b7ebc1755a4100bd046e73db7c18106bf
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Check prior roster and one completed index session, counts only
+        env:
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -B -u - <<'PY'
+          from datetime import date, datetime, timedelta, timezone
+          import os
+          from upstox_owner_job import OwnerJob
+          from upstox_data import Client
+          ist = timezone(timedelta(hours=5, minutes=30))
+          day = date(2026, 12, 28)
+          now = datetime.now(ist)
+          if now.date() != day + timedelta(days=1) or (now.hour, now.minute) >= (8, 30):
+              raise SystemExit("Read window closed")
+          class ReadOnly(OwnerJob):
+              def _post(self, path, payload, expect):
+                  if path not in ('state', 'read') or expect != 200:
+                      raise RuntimeError
+                  return super()._post(path, payload, expect)
+          stage = "Owner connection"
+          try:
+              job = ReadOnly()
+              os.environ.pop('DAILY_SCAN_PUBLISH_TOKEN', None)
+              feed = Client("owner-bridge-placeholder-unused", reader=job.read)
+              prior = job.state('delivery')
+              roster = prior.get('opening_liquidity_symbols', [])
+              dated = prior.get('opening_liquidity_session') == day.isoformat()
+              print("Dated roster", "PASS" if dated else "FAIL", "count", len(roster))
+              stage = "Completed Nifty session"
+              bars = feed.candles('NSE_INDEX|Nifty 50', 'minutes', 5, day, day)
+              first = datetime(2026, 12, 28, 9, 15, tzinfo=ist)
+              valid = [row[0] for row in bars] == [first + timedelta(minutes=5*i) for i in range(75)]
+              print(stage, "PASS" if valid else "FAIL", "count", len(bars))
+              stage = "Instrument mapping"
+              keys = feed.instruments()
+              mapped = {keys[s] for s in roster if s in keys and s in keys.ticks}
+              ready = len(mapped) == len(roster) == 270
+              print(stage, "PASS" if ready else "FAIL", "count", len(mapped))
+          except Exception:
+              raise SystemExit(stage + " FAIL") from None
+          if not (dated and valid and ready):
+              raise SystemExit("Readiness FAIL")
+          print("Readiness PASS")
+          PY
