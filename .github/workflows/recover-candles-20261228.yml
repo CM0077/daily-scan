@@ -1,0 +1,106 @@
+name: One-time historical candle export
+on:
+  push:
+    branches: [recovery/intraday-20261228]
+    paths: ['.github/workflows/recover-candles-20261228.yml']
+permissions:
+  contents: read
+concurrency:
+  group: daily-scan-replay-20261228
+  cancel-in-progress: false
+jobs:
+  history:
+    if: github.repository == 'CM0077/daily-scan' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f88cdac8daa1756aa96abc8e9ca0e52c76f4d8b2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install offline encryption dependency
+        run: |
+          python -m pip install --only-binary=:all: --no-deps pyrage==1.4.0
+      - name: Read completed NSE candles and seal to the recovery computer
+        env:
+          DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -u - <<'PY'
+          import json, os, time, gzip, re
+          from datetime import date, datetime, timedelta, timezone
+          from pathlib import Path
+          from pyrage import encrypt, x25519
+          from upstox_owner_job import OwnerJob
+          from upstox_data import Client, FeedError, refusal_code
+          tz=timezone(timedelta(hours=5,minutes=30))
+          day=date(2026,12,28)
+          clock=lambda: datetime.now(tz)
+          def safe():
+              return clock().date()==day and '14:35' <= clock().strftime('%H:%M') < '15:30'
+          if not safe(): raise SystemExit("Outside the agreed read window.")
+          recipient=x25519.Recipient.from_str('age1sqj5t8h3mgrl64cw7wadm85gqlgdn9l8gmh47twjrt6px7u6zg6sh40zke')
+          job=OwnerJob()
+          os.environ.pop('DAILY_SCAN_PUBLISH_TOKEN',None)
+          d=job.state('delivery')
+          names=d.get('opening_liquidity_symbols',[])
+          assert d.get('opening_liquidity_session')=='2026-12-24'
+          assert len(set(names))==len(names)==270 and all(re.fullmatch(r'[A-Z0-9&._-]{1,30}',n) for n in names)
+          del d
+          client=Client('owner-bridge-placeholder-unused',reader=job.read)
+          keys=client.instruments()
+          idx=['Nifty 50','Nifty Bank','India VIX','Nifty IT','Nifty Auto','Nifty Pharma','Nifty FMCG','Nifty Metal','Nifty Realty','Nifty Energy']
+          listing=[('Nifty 50','NSE_INDEX|Nifty 50')]+[(s,keys[s]) for s in names if s in keys]+[(i,'NSE_INDEX|'+i) for i in idx[1:]]
+          start=day-timedelta(days=29)
+          data={'day':str(day),'roster':names,'start':str(start),'instruments':{},'failures':[]}
+          def read(k,*args):
+              for attempt in range(2):
+                  if not safe():raise RuntimeError('window')
+                  try:return client.candles(k,'minutes',5,*args,can_start=safe)
+                  except FeedError as exc:
+                      if refusal_code(exc) or client.budget()['cooldownSeconds'] or client.budget()['authorizationBlocked']:
+                          raise RuntimeError('limit or authorization')
+                      if not attempt:time.sleep(1)
+              return []
+          def fmt(rows):
+              return [[t.astimezone(tz).isoformat(),*v] for t,*v in rows]
+          why='complete'
+          try:
+              for i,(name,k) in enumerate(listing):
+                  rows=read(k,start,day)
+                  hist=[r for r in rows if start<=r[0].astimezone(tz).date()<day]
+                  today=[r for r in rows if r[0].astimezone(tz).date()==day and '09:15'<=r[0].astimezone(tz).strftime('%H:%M')<'14:30']
+                  source='history'
+                  if len(today)!=63:
+                      candidate=[r for r in read(k) if r[0].astimezone(tz).date()==day and '09:15'<=r[0].astimezone(tz).strftime('%H:%M')<'14:30']
+                      if len(candidate)>len(today):
+                          today=candidate
+                          source='intraday'
+                  if not hist or len(today)!=63:data['failures'].append(i)
+                  data['instruments'][name]={'key':k,'tick':keys.ticks.get(name),'source':source,'previous':fmt(hist),'today':fmt(today)}
+                  if i==0 and (not hist or not today):raise RuntimeError('missing benchmark candles')
+                  if i==0 or (i+1)%25==0:print('Processed',i+1,'instruments. Incomplete:',len(data['failures']))
+          except RuntimeError as exc:
+              why=str(exc) if str(exc) in ('window','limit or authorization','missing benchmark candles') else 'incomplete'
+          finally:
+              data['counts']=client.counts()
+              data['asof']=clock().isoformat()
+              data['status']=why
+              sealed=encrypt(gzip.compress(json.dumps(data,allow_nan=False,separators=(',',':')).encode()),[recipient])
+              Path(os.environ['RUNNER_TEMP'],'bars.age').write_bytes(sealed)
+              print('Sealed',len(data['instruments']),'instruments.',why,client.counts())
+          if why!='complete':raise SystemExit(1)
+          PY
+      - name: Store encrypted candles for one day
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-candles
+          path: ${{ runner.temp }}/bars.age
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 1
