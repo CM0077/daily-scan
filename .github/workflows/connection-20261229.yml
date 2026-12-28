@@ -1,4 +1,4 @@
-name: One-time read-only opening connection check
+name: One-time Nifty history window check
 on:
   push:
     branches: [readiness/dec29-connection]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    if: github.repository == 'CM0077/daily-scan' && github.run_attempt == 1 && github.event.created
+    if: github.repository == 'CM0077/daily-scan' && github.run_attempt == 1 && github.event.before == 'e7526e39ffbc78d4d69e0f2584b598981acae356'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - name: Check prior roster and one completed index session, counts only
+      - name: Check the scanner history window once, counts only
         env:
           DAILY_SCAN_PUBLISH_TOKEN: ${{ secrets.DAILY_SCAN_PUBLISH_TOKEN }}
         run: |
@@ -36,7 +36,7 @@ jobs:
               raise SystemExit("Read window closed")
           class ReadOnly(OwnerJob):
               def _post(self, path, payload, expect):
-                  if path not in ('state', 'read') or expect != 200:
+                  if path not in ('read',) or expect != 200:
                       raise RuntimeError
                   return super()._post(path, payload, expect)
           stage = "Owner connection"
@@ -44,23 +44,20 @@ jobs:
               job = ReadOnly()
               os.environ.pop('DAILY_SCAN_PUBLISH_TOKEN', None)
               feed = Client("owner-bridge-placeholder-unused", reader=job.read)
-              prior = job.state('delivery')
-              roster = prior.get('opening_liquidity_symbols', [])
-              dated = prior.get('opening_liquidity_session') == day.isoformat()
-              print("Dated roster", "PASS" if dated else "FAIL", "count", len(roster))
-              stage = "Completed Nifty session"
-              bars = feed.candles('NSE_INDEX|Nifty 50', 'minutes', 5, day, day)
-              first = datetime(2026, 12, 28, 9, 15, tzinfo=ist)
-              valid = [row[0] for row in bars] == [first + timedelta(minutes=5*i) for i in range(75)]
-              print(stage, "PASS" if valid else "FAIL", "count", len(bars))
-              stage = "Instrument mapping"
-              keys = feed.instruments()
-              mapped = {keys[s] for s in roster if s in keys and s in keys.ticks}
-              ready = len(mapped) == len(roster) == 270
-              print(stage, "PASS" if ready else "FAIL", "count", len(mapped))
+              stage = "Nifty history"
+              start = day - timedelta(days=28)
+              bars = feed.candles('NSE_INDEX|Nifty 50', 'minutes', 5, start, day)
+              stamps = {row[0].astimezone(ist) for row in bars}
+              days = {t.date() for t in stamps if start <= t.date() <= day}
+              def covered(d):
+                  first = datetime(d.year, d.month, d.day, 9, 15, tzinfo=ist)
+                  return sum(first + timedelta(minutes=5*i) in stamps for i in range(75))
+              complete = sum(covered(d) == 75 for d in days)
+              print("History", "PASS" if complete >= 10 else "FAIL", "sessions", len(days), "complete", complete, "candles", len(stamps))
+              print("Most recent session", "PASS" if covered(day) == 75 else "FAIL", "count", covered(day))
           except Exception:
               raise SystemExit(stage + " FAIL") from None
-          if not (dated and valid and ready):
-              raise SystemExit("Readiness FAIL")
-          print("Readiness PASS")
+          if complete < 10 or covered(day) != 75:
+              raise SystemExit("History readiness FAIL")
+          print("History readiness PASS")
           PY
