@@ -24,7 +24,8 @@ def at(clock):
 class SessionHealth(TestCase):
     def test_unexpected_slots_cannot_replace_missing_receipts(self):
         slots = {str(i):'ok' for i in range(560,871,5)}
-        self.assertTrue(qa.coverage(slots)['complete'])
+        self.assertFalse(qa.coverage(slots)['complete'])
+        self.assertTrue(qa.coverage(slots, {})['complete'])
         del slots['560']
         slots.update({'875':'ok','565':'late','570':'publish error','575':'WAIT'})
         self.assertEqual(qa.coverage(slots),dict(expected=63,timely=59,late=1,errors=1,missing=1,wait=1,complete=False))
@@ -35,7 +36,7 @@ class SessionHealth(TestCase):
             job.state.return_value={}
             with patch.object(transport,'OwnerJob',return_value=job), \
                  patch.object(sys,'argv',['scan','intraday','--cloud-owner','--watch','--out','/tmp/no-output','--symbols','TEST']), \
-                 patch.object(scan,'watch_intraday',return_value=qa.coverage({str(560+i*5):'ok' for i in range(timely)})), \
+                 patch.object(scan,'watch_intraday',return_value=qa.coverage({str(560+i*5):'ok' for i in range(timely)}, {})), \
                  redirect_stdout(StringIO()):
                 self.assertEqual(scan.main(),expected)
             job.publish.assert_not_called()
@@ -43,7 +44,7 @@ class SessionHealth(TestCase):
     def test_lost_final_ack_cannot_make_a_complete_day(self):
         slots={str(i):'ok' for i in range(560,870,5)}
         job=Mock()
-        job.state.return_value={'events':[dict(type='OWNER_AUDIT',days={str(DAY):slots})]}
+        job.state.return_value={'events':[dict(type='OWNER_AUDIT',days={str(DAY):slots},partial={str(DAY):{}})]}
         job.publish.side_effect=[None,data.FeedError('transport failure')]
         job.news=None
         class Feed(Market):
@@ -53,7 +54,7 @@ class SessionHealth(TestCase):
         def delay(seconds):
             clock[0]+=scan.pd.Timedelta(seconds=seconds)
         result=dict(mode='intraday',status='DO NOT BUY',time_ist=at('14:30:08').isoformat(),
-                    candle_end=at('14:30').isoformat(),signals=[],metrics=dict(received=270))
+                    candle_end=at('14:30').isoformat(),signals=[],metrics=dict(received=270,universe=270))
         with TemporaryDirectory() as tmp,redirect_stdout(StringIO()),patch.object(scan,'intraday_pass',return_value=result):
             summary=scan.watch_intraday(job,Path(tmp)/'a.json',Feed,list(KEYS),HOLIDAYS,clock=lambda:clock[0],delay=delay)
         self.assertEqual(summary['timely'],63)

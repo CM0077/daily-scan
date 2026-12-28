@@ -7,14 +7,23 @@ from pathlib import Path
 import pandas as pd
 from upstox_owner_job import OwnerJob
 from session_calendar import session_status
-from upstox_audit import audit_event, OPEN, LAST
+from upstox_audit import audit_event, coverage, OPEN
 
 
 def verify(state, now, opening):
-    event=audit_event(state.get('events',[]))
-    slots=event.get('days',{}).get(str(now.date()),{})
-    partial=event.get('partial',{}).get(str(now.date()),{})
-    return all(slots.get(str(i))=='ok' and str(i) not in partial for i in range(OPEN, (OPEN if opening else LAST)+1,5))
+    if not isinstance(state, dict):
+        return False
+    event = audit_event(state.get('events', []))
+    day = str(now.date())
+    days, records = event.get('days'), event.get('partial')
+    if not isinstance(days, dict) or not isinstance(records, dict):
+        return False
+    slots, partial = days.get(day), records.get(day)
+    if not isinstance(slots, dict) or not isinstance(partial, dict):
+        return False
+    if opening:
+        return slots.get(str(OPEN)) == 'ok' and str(OPEN) not in partial
+    return coverage(slots, partial)['complete']
 
 
 def confirmed(job,now,opening,delay=sleep):

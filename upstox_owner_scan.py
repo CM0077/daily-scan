@@ -464,6 +464,11 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
     return result
 
 
+def live_entries(prior, day):
+    return [row for row in prior.get("dashboard_history", [])
+            if row.get("session") == day and row.get("side") == "BUY" and not row.get("replay")]
+
+
 def closing_pass(feed, keys, now, holidays, prior):
     from upstox_owner_report import intraday_outcome,hit_rate,pdf,intraday_performance
     day=now.date()
@@ -471,7 +476,7 @@ def closing_pass(feed, keys, now, holidays, prior):
     if not active or now.time()<pd.Timestamp("2000-01-01 15:32").time():
         return wait("intraday",now,reason if not active else "Waiting for the 15:30 Intraday close.")
     daykey=day.isoformat()
-    active_signals=[x for x in prior.get("dashboard_history",[]) if x.get("session")==daykey and x.get("side")=="BUY"]
+    active_signals=live_entries(prior, daykey)
     if not active_signals and prior.get("healthy_scan_session")!=daykey:
         return wait("intraday",now,"No completed Intraday scan is available for a closing report.")
     wanted=sorted({x["symbol"] for x in active_signals if x["symbol"] in keys})
@@ -815,6 +820,13 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
         return summary
 
 
+def delivery_window(now, holidays):
+    """Gate new live jobs only. Historical research uses its own entry point."""
+    local = now.tz_convert(intra.IST)
+    return (session_status(local.date(), holidays)[0]
+            and delivery.READY_AFTER <= local.time() and local.hour < 17)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode", choices=["intraday","delivery","close"])
@@ -830,6 +842,9 @@ def main():
     requested=sorted({x.strip().upper() for x in (a.symbols or "").split(",") if x.strip()})
     if len(requested)>500:
         p.error("Supply at most 500 symbols")
+    if a.mode == 'delivery' and a.cloud_owner and not delivery_window(now, holidays):
+        print("No new Delivery scan outside the verified session window.")
+        return 2
     job=None
     try:
         if a.cloud_owner:
@@ -857,14 +872,20 @@ def main():
         else:
             token=os.getenv("UPSTOX_ANALYTICS_TOKEN") or getpass("Upstox Analytics Token (hidden): ").strip()
             feed=Client(token)
+        if a.mode == "close":
+            if job is None:
+                raise FeedError("The closing scan requires private published history.")
+            prior = job.state("intraday")
+            day = str(now.date())
+            if prior.get("healthy_scan_session") != day and not live_entries(prior, day):
+                print("::error::No live Intraday scan for this date. Existing reports preserved.")
+                return 4
         keys=feed.instruments()
         if a.mode=="intraday":
             universe=requested or intra.opening_fallback_symbols()
             result=intraday_pass(feed,universe,keys,now,holidays,clock=lambda: pd.Timestamp.now(tz=intra.IST),news=job.news if job is not None else None)
         elif a.mode=="close":
-            if job is None:
-                raise FeedError("The closing scan requires private published history.")
-            result=closing_pass(feed,keys,now,holidays,job.state("intraday"))
+            result=closing_pass(feed,keys,now,holidays,prior)
         else:
             members={x:{"name":x,"series":"EQ"} for x in requested} if requested else delivery.fetch_nifty500()
             prior=job.state("delivery") if job is not None else None

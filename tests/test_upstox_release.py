@@ -45,6 +45,9 @@ class ReleaseTests(TestCase):
         self.assertFalse(verify(state,now,False))
         self.assertFalse(coverage(slots,event['partial']['2027-01-04'])['complete'])
         event['partial'].clear()
+        self.assertFalse(verify(state,now,False))
+        self.assertFalse(verify(state,now,True))
+        event['partial']['2027-01-04'] = {}
         self.assertTrue(verify(state,now,False))
         for i in range(560,871,5):
             slots[str(i)]='WAIT'

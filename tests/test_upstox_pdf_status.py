@@ -18,6 +18,7 @@ class ReportCoverage(unittest.TestCase):
             self.assertIn(f'WAIT {63-timely}',text)
     def test_missing(self):
         self.assertIn("Partial among timely receipts unverified",self.render("intraday",dict(timely=29,expected=63,wait=34)))
+        self.assertIn("Incomplete session",self.render("intraday",dict(timely=63,expected=63)))
         for mode in ('intraday','delivery'):
             self.assertIn('coverage unverified',self.render(mode))
     def test_delivery(self):

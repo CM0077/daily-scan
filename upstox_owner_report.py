@@ -47,7 +47,7 @@ def pdf(mode, session, rows, measured=(), shadow=(), *, coverage=None):
             note = (f"Timely receipts {timely}/{expected}. WAIT {coverage.get('wait', 0)}. "
                     f"Late {coverage.get('late', 0)}. Missing {coverage.get('missing', 0)}. "
                     f"Errors {coverage.get('errors', 0)}. Partial among timely receipts {partial}.")
-            if timely < expected or coverage.get("partialTimely"):
+            if timely < expected or coverage.get("partialTimely") or not coverage.get("partialVerified"):
                 note = "Incomplete session. " + note
         else:
             note = "Session coverage unverified."

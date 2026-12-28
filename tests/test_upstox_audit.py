@@ -49,7 +49,7 @@ class AuditTests(unittest.TestCase):
     def test_receipts(self):
         now=stamp('2026-12-16 09:20')
         event=a.audit([],now,HOLIDAYS)
-        r=dict(status='DO NOT BUY',signals=[],metrics={'received':60},candle_end=now.isoformat())
+        r=dict(status='DO NOT BUY',signals=[],metrics={'received':60,'universe':60},candle_end=now.isoformat())
         self.assertEqual(a.acknowledge(event,now,r,now+pd.Timedelta(minutes=4)),'late')
         self.assertEqual(a.acknowledge(event,now,r,now+pd.Timedelta(seconds=90)),'ok')
         self.assertEqual(a.acknowledge(event,now,dict(r,status='WAIT'),now),'WAIT')

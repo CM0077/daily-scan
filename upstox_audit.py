@@ -63,11 +63,16 @@ def technical(sym, raw, at, bias, rv, index_move):
 
 
 def audit_event(events):
-    return next((r for r in events if r.get('type')=='OWNER_AUDIT'), {})
+    if not isinstance(events, (list, tuple)):
+        return {}
+    return next((r for r in events if isinstance(r, dict) and r.get('type')=='OWNER_AUDIT'), {})
 
 
 def coverage(slots, partials=None):
     """Only expected five-minute boundaries count toward session health."""
+    verified = isinstance(partials, dict)
+    if not verified:
+        partials = {}
     values = [slots.get(str(i)) for i in range(OPEN, LAST + 1, 5)]
     timely = values.count("ok")
     waits = values.count("WAIT")
@@ -75,7 +80,7 @@ def coverage(slots, partials=None):
     missing = values.count(None)
     partial = sum(str(m) in (partials or {}) and slots.get(str(m))=="ok" for m in range(OPEN,LAST+1,5))
     result = dict(expected=SLOTS, timely=timely, wait=waits, late=late, missing=missing,
-                  errors=SLOTS-timely-waits-late-missing, complete=timely == SLOTS and not partial)
+                  errors=SLOTS-timely-waits-late-missing, complete=verified and timely == SLOTS and not partial)
     if partial:
         result['partialTimely']=partial
     return result
@@ -96,8 +101,11 @@ def audit(events, now, holidays):
     for d in delivery.trading_days(pd.Timestamp(start).date(),now.date(),holidays):
         days.setdefault(str(d),{})
     days = dict(sorted(days.items())[-21:])
+    previous_partials = prior.get('partial')
+    if not isinstance(previous_partials, dict):
+        previous_partials = {}
     partials = {d:{k:v for k,v in items.items() if k in days[d]}
-                for d,items in prior.get('partial',{}).items() if d in days and isinstance(items,dict)}
+                for d,items in previous_partials.items() if d in days and isinstance(items,dict)}
     streak = 0
     for audit_day,slots in days.items():
         if audit_day==day and now.hour*60+now.minute < LAST+5:
@@ -138,27 +146,33 @@ def acknowledge(event, target, result, ack):
     if not OPEN<=minute<=LAST or minute % 5:
         return 'WAIT'
     received = result['metrics'].get('received')
-    expected = result['metrics'].get('universe', received)
-    valid = (result.get('candle_end')==boundary.isoformat() and result['status'] in ('BUY','DO NOT BUY')
+    expected = result['metrics'].get('universe')
+    valid = (not result.get('replay') and result.get('candle_end')==boundary.isoformat() and result['status'] in ('BUY','DO NOT BUY')
              and type(received) is int and type(expected) is int and 0 < received <= expected)
     status = ('ok' if 0 <= (ack-boundary).total_seconds() <= GRACE else 'late') if valid else 'WAIT'
+    # Keep the first timely record, including its original coverage and fills.
+    if slots.get(str(minute)) == 'ok':
+        return status
+    if status == 'ok':
+        records = event.setdefault('partial', {})
+        # A restart cannot certify earlier receipts whose coverage was lost.
+        if day in records or 'ok' not in slots.values():
+            partials = records.setdefault(day, {})
+            if received < expected:
+                partials[str(minute)] = [received, expected]
+            else:
+                partials.pop(str(minute), None)
+    slots[str(minute)] = status
+    reasons=event.setdefault('reasons',{}).setdefault(day,{})
+
     if status=='ok':
-        partials=event.setdefault('partial',{}).setdefault(day,{})
-        if received==expected:
-            partials.pop(str(minute),None)
-        elif slots.get(str(minute))!='ok':
-            partials[str(minute)]=[received,expected]
-    if slots.get(str(minute))!='ok':
-        slots[str(minute)] = status
-        reasons=event.setdefault('reasons',{}).setdefault(day,{})
-        if status=='ok':
-            reasons.pop(str(minute),None)
-        else:
-            metrics=result.get('metrics',{})
-            code=metrics.get('failure_code')
-            if code not in ('local_budget','provider_limit','authorization','cooldown','transport','unclassified'):
-                code=wait_category(metrics.get('reason'))
-            reasons[str(minute)]='late' if status=='late' else code
+        reasons.pop(str(minute),None)
+    else:
+        metrics=result.get('metrics',{})
+        code=metrics.get('failure_code')
+        if code not in ('local_budget','provider_limit','authorization','cooldown','transport','unclassified'):
+            code=wait_category(metrics.get('reason'))
+        reasons[str(minute)]='late' if status=='late' else code
     if status=='ok':
         for r in result['signals']:
             event['forecasts'].setdefault(r['sym'],insights.forecast(r))

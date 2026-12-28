@@ -79,7 +79,7 @@ class Reliability(unittest.TestCase):
             boundary=t.floor('5min')
             now[0]=boundary+pd.Timedelta(seconds=100)
             return dict(mode='intraday',status='DO NOT BUY',time_ist=t.isoformat(),candle_end=boundary.isoformat(),
-                        signals=[],metrics=dict(received=270,active=[dict(symbol='RELIANCE')]))
+                        signals=[],metrics=dict(received=270,universe=270,active=[dict(symbol='RELIANCE')]))
         def delay(s):
             now[0]+=pd.Timedelta(seconds=s)
         with TemporaryDirectory() as tmp,redirect_stdout(StringIO()),patch.object(scan,'intraday_pass',side_effect=scan_slot), \
