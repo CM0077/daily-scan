@@ -213,8 +213,10 @@ footer{margin-top:14px;font-size:.75rem;color:var(--muted)}
 .hit-card{display:flex;align-items:center;flex-wrap:wrap;gap:.2rem .8rem;min-width:0;margin:0;padding:.42rem .62rem;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
 .entry-hit-title{font-size:.76rem;font-weight:700}
 .entry-hit-value{font-size:1.15rem;line-height:1.25;font-variant-numeric:tabular-nums}
+.hit-card select{padding:.12rem .35rem;font-size:.75rem;max-width:100%}
+.hit-note{flex-basis:100%}
 .hit-caption{font-size:.72rem;color:var(--muted)}
-@media(max-width:650px){.hit-cards{grid-template-columns:1fr}.hit-card{gap:.15rem .55rem}.hit-note{flex-basis:100%}}
+@media(max-width:650px){.hit-cards{grid-template-columns:1fr}.hit-card{gap:.15rem .55rem}}
 /* Overview: compact signal previews; complete lists remain on All BUY and History. */
 header,.navwrap,main{width:min(1440px,100%)}
 header{padding-block:9px 4px}
@@ -323,20 +325,22 @@ main{padding-top:8px;padding-bottom:14px}
   <div class="overview-core">
   <div class="hit-cards">
   <aside class="hit-card" id="entryHitCard" aria-labelledby="entryHitTitle">
-    <span id="entryHitTitle" class="entry-hit-title">Intraday hit rate</span>
+    <span id="entryHitTitle" class="entry-hit-title">Intraday success</span>
     <strong id="entryHitValue" class="entry-hit-value" aria-describedby="entryHitNote">—</strong>
-    <span class="hit-caption" id="entryHitSample">Waiting for completed results</span>
-    <span class="hit-caption" id="entryHitDay"></span>
+    <span class="hit-caption" id="entryHitSample">Waiting for a completed session</span>
     <span id="entryHitDelta" class="badge neutral" hidden></span>
-    <span class="hit-caption hit-note" id="entryHitNote" title="Uses verified, completed 5-minute candles after the signal through 3:30 PM IST. The high must exceed 102% of the entry price. Exactly 2% does not count.">Price rose more than 2% above entry · Not a profit rate</span>
+    <select id="entryHitSession" aria-label="Intraday results through session" hidden></select>
+    <span class="hit-caption" id="entryHitDay"></span>
+    <span class="hit-caption hit-note" id="entryHitNote" title="This measures predictions, not profit. A stop first counts as a loss. Neutral and unmeasured BUYs are excluded. Overall includes all results through the selected date.">T1, T2 or +2% before stop · After BUY to close</span>
   </aside>
   <aside class="hit-card" id="deliveryHitCard" aria-labelledby="deliveryHitTitle">
-    <span id="deliveryHitTitle" class="entry-hit-title">Delivery hit rate</span>
+    <span id="deliveryHitTitle" class="entry-hit-title">Delivery success</span>
     <strong id="deliveryHitValue" class="entry-hit-value" aria-describedby="deliveryHitNote">—</strong>
-    <span class="hit-caption" id="deliveryHitSample">Waiting for tracked results</span>
-    <span class="hit-caption" id="deliveryHitDay"></span>
+    <span class="hit-caption" id="deliveryHitSample">Waiting for a completed session</span>
     <span id="deliveryHitDelta" class="badge neutral" hidden></span>
-    <span class="hit-caption hit-note" id="deliveryHitNote" title="Looks at daily highs over the next 20 NSE sessions, starting after the signal day. Exactly 5% does not count. Early hits are shown separately until the full window ends.">More than 5% above entry within 20 sessions · Not a profit rate</span>
+    <select id="deliveryHitSession" aria-label="Delivery results through session" hidden></select>
+    <span class="hit-caption" id="deliveryHitDay"></span>
+    <span class="hit-caption hit-note" id="deliveryHitNote" title="This measures predictions, not profit. A stop first counts as a loss. Neutral and unmeasured BUYs are excluded. Overall includes all results through the selected date.">T1, T2 or +4% before stop · Next trading day only</span>
   </aside>
   </div>
   <div class="overview-heading"><h2>BUY signals</h2><div class="overview-links"><a class="impact-jump" href="#news">Market news</a><a href="?mode=delivery#stocks">Stock lookup</a><a href="#reports">PDF reports</a></div></div>
@@ -1269,45 +1273,56 @@ function drawSystem(d,c){const s=c.snap,h=c.h,m=c.m;
  const years=list(d.calendar_years);plain('calendarInfo',years.length?'Loaded scheduled holiday calendar: '+years.join(', ')+'. Special sessions or later exchange amendments may not be reflected.':'No official-year holiday dates loaded in this snapshot.');
  set('calendarRows',[table(['Date (IST)','Scheduled market holiday'],Object.entries(obj(d.holidays)).sort((a,b)=>a[0].localeCompare(b[0])),'No holiday records are available.')]);
 }
-function drawEntryHitRate(){
- const incoming=obj(model.entry_hit_rate),stats=incoming.threshold_pct===2?incoming:{},latest=obj(stats.latest);
- const overallRate=isNum(stats.rate)?Number(stats.rate):Number.isInteger(stats.hits)&&Number.isInteger(stats.measured)&&stats.measured>0&&stats.hits>=0&&stats.hits<=stats.measured?100*stats.hits/stats.measured:null;
- const ratio=(hits,total)=>num(hits)+'/'+num(total);
- const formatRate=value=>isNum(value)?num(value,1)+'%':'—';
- plain('entryHitValue',formatRate(overallRate));
- const count=Number(stats.sessions)||0, unknown=Number(stats.unmeasured)||0;
- plain('entryHitSample',isNum(stats.measured)&&Number(stats.measured)>0?ratio(stats.hits,stats.measured)+' measured · '+count+(count===1?' session':' sessions')+(unknown?' · '+unknown+' unmeasured':''):unknown?unknown+' unmeasured · no verified rate':'Waiting for completed results');
- const day=String(latest.session??'');
- const date=/^\d{4}-\d{2}-\d{2}$/.test(day)?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z')):'';
- const daily=Number(latest.measured)>0?ratio(latest.hits,latest.measured)+' ('+formatRate(latest.rate)+')':Number(latest.unmeasured)>0?'Not enough data':'No BUY signals';
- plain('entryHitDay',date?'Latest '+date+' · '+daily:'');
- const delta=$('entryHitDelta'),show=isNum(latest.change_pp)&&Number(latest.measured)>0;
- delta.hidden=!show;
- if(show){
-  const change=Number(latest.change_pp);
+function drawSuccessRate(prefix,source){
+ const data=obj(source),select=$(prefix+'Session'),delta=$(prefix+'Delta');
+ // Never label a legacy peak-only percentage as a first-event success rate.
+ const days=obj(data.box_days);
+ const dates=Object.keys(days).filter(d=>/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&
+  Array.isArray(days[d])&&days[d].length===4&&days[d].every(n=>Number.isSafeInteger(n)&&n>=0)&&days[d][0]<=days[d][1]).sort();
+ const selected=dates.includes(select.value)&&select.value!==dates.at(-1)?select.value:'';
+ const dateLabel=d=>new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(d+'T00:00:00Z'));
+ const day=selected||dates.at(-1);
+ select.hidden=!day;
+ delta.hidden=true;
+ if(!day){
+  plain(prefix+'Value','—');
+  plain(prefix+'Sample','Waiting for a completed session');
+  plain(prefix+'Day','');
+  return;
+ }
+ if(select.dataset.dates!==dates.join(',')){
+  select.replaceChildren(new Option('Latest · '+dateLabel(dates.at(-1)),''),...dates.slice(0,-1).reverse().map(d=>new Option(dateLabel(d),d)));
+  select.dataset.dates=dates.join(',');
+  select.value=selected;
+ }
+ select.onchange=()=>drawSuccessRate(prefix,source);
+ let wins=0,total=0;
+ for(const d of dates){
+  if(d>=day)break;
+  wins+=days[d][0];
+  total+=days[d][1];
+ }
+ const before=total?100*wins/total:null;
+ const [hits,measured,missing,neutral]=days[day];
+ wins+=hits;
+ total+=measured;
+ const overall=total?100*wins/total:null;
+ plain(prefix+'Value',total?num(overall,1)+'%':'—');
+ plain(prefix+'Sample','Overall · '+num(wins)+(wins===1?' win':' wins')+' / '+num(total-wins)+(total-wins===1?' loss':' losses'));
+ const summary=measured?[num(hits)+'/'+num(measured)+' ('+num(100*hits/measured,1)+'%)']:[];
+ if(neutral)summary.push(num(neutral)+' neutral');
+ if(missing)summary.push(num(missing)+' unmeasured');
+ plain(prefix+'Day',summary.length?'Day · '+summary.join(' · '):'No BUY signals to score');
+ if(before!==null&&measured){
+  const change=Math.round((overall-before)*10)/10;
+  delta.hidden=false;
   delta.className='badge '+(change>0?'good':change<0?'bad':'neutral');
   delta.textContent=(change>0?'+':'')+num(change,1)+' pp overall';
-  delta.title='Change in the cumulative rate after this session';
+  delta.title='Change in cumulative success rate since the previous session';
  }
 }
-function drawDeliveryHitRate(){
- const data=obj(obj(model.delivery).entry_hit_rate),s=data.threshold_pct===5&&data.horizon===20?data:{},latest=obj(s.latest);
- const pending=Number(s.pending)||0, early=Number(s.early_hits)||0, gaps=Number(s.unmeasured)||0;
- const words=Number(s.measured)>0?[num(s.hits)+'/'+num(s.measured)+' measured']:['No completed windows'];
- if(pending)words.push(num(pending)+' tracking'+(early?' ('+num(early)+' already hit)':''));
- if(gaps)words.push(num(gaps)+' not measured');
- plain('deliveryHitValue',isNum(s.rate)?num(s.rate,1)+'%':'—');
- plain('deliveryHitSample',words.join(' · '));
- const day=String(latest.session??'');
- const ending=/^\d{4}-\d{2}-\d{2}$/.test(day)?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z')):'';
- plain('deliveryHitDay',ending?'Latest completed '+ending+' · '+num(latest.hits)+'/'+num(latest.measured):'');
- const delta=$('deliveryHitDelta'),change=Number(latest.change_pp);
- delta.hidden=!isNum(latest.change_pp);
- if(!delta.hidden){
-  delta.className='badge '+(change>0?'good':change<0?'bad':'neutral');
-  delta.textContent=(change>0?'+':'')+num(change,1)+' pp overall';
- }
-}
+function drawEntryHitRate(){drawSuccessRate('entryHit',model.entry_hit_rate)}
+function drawDeliveryHitRate(){drawSuccessRate('deliveryHit',obj(model.delivery).entry_hit_rate)}
 const impactCategories={CRUDE:'Crude oil',TRADE:'Trade & tariffs',INDIA_TAX:'India tax',RBI:'RBI rates',FED:'US Fed rates',INFLATION:'Inflation',FX:'Rupee & currencies',GLOBAL:'Global risks',INDIA_POLICY:'India policy & markets'};
 const impactStatuses={confirmed:'Confirmed',announced:'Announced',proposed:'Proposal',in_force:'In force',market_move:'Market move'};
 const impactFeed='https://raw.githubusercontent.com/CM0077/daily-scan/refs/heads/market-impact-feed/docs/market-impact.json';

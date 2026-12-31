@@ -321,6 +321,15 @@ def main() -> None:
     tmp = outcomes.with_suffix(".tmp")
     tmp.write_text(json.dumps(rows, default=str, allow_nan=False), encoding="utf-8")
     tmp.replace(outcomes)
+    # Persist only box counts in the existing private dashboard baseline.
+    from screener_status import read_json, write_json
+    from success_boxes import intraday_counts, update_day
+    baseline = out_dir / "entry_hit_baseline.json"
+    payload = read_json(baseline, None) if baseline.exists() else {}
+    if isinstance(payload, dict):
+        days = payload.setdefault("box_days", {})
+        update_day(days, str(day), intraday_counts(day, rows, data))
+        write_json(baseline, payload)
     print(f"Report saved: {out}")
 
 
