@@ -87,6 +87,10 @@ main>section{background:var(--panel);border:1px solid var(--border);border-radiu
 .impact-panel time{color:var(--muted)}
 .impact-panel .impact-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.24rem .4rem;line-height:1.15}
 #impactNote{margin-top:.53rem}
+#marketImpact #impactStories{overflow-x:hidden;overflow-y:auto;scrollbar-width:auto;scrollbar-color:var(--muted) var(--panel-2);padding-right:.35rem}
+#impactStories::-webkit-scrollbar{width:10px}
+#impactStories::-webkit-scrollbar-track{background:var(--panel-2)}
+#impactStories::-webkit-scrollbar-thumb{background:var(--muted);border-radius:6px;border:2px solid var(--panel-2)}
 .news-feed{max-width:76rem}.news-feed article{padding:.72rem 0;border-top:1px solid var(--border);overflow-wrap:anywhere}.news-feed article h3{margin:.32rem 0;font-size:1rem}.news-feed article p{margin:.3rem 0}.news-feed .impact-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .55rem;font-size:.78rem}.news-feed time{color:var(--muted)}.news-stock-section{margin-top:1rem;padding-top:.65rem;border-top:1px solid var(--border)}
 .impact-jump{display:none}
 @media(max-width:1099px){.impact-jump{display:inline}}
@@ -1360,11 +1364,39 @@ function drawImpactFeed(checkedId,storiesId){
   meta.append(b(impactCategories[item.category],'neutral'),b(impactStatuses[item.status],item.status==='proposed'||item.status==='announced'?'wait':'neutral'));
   const by=el('div',null,'impact-meta');by.append(link,when);
   story.append(meta,el('h3',title),el('p',why),by);items.push(story);
-  if(items.length===4)break;
+  if(storiesId!=='impactStories'&&items.length===4)break;
  }
  set(storiesId,items.length?items:[empty(stale||impactFailed?'No recent verified items in this edition.':impactEdition.status==='partial'?'No major news verified in the sources available.':'No major market-moving updates found.')]);
  $(storiesId).scrollTop=scrollPosition;
 }
+// The private news feed renders a short preview and the complete list together.
+// Reuse the remaining headlines without another feed request or a second timer.
+function connectOverviewNews(){
+ const full=$('briefStories'),preview=$('impactStories');
+ if(!full||!preview)return;
+ let position=0,extra=[],firstLink='';
+ preview.addEventListener('scroll',()=>{position=preview.scrollTop},{passive:true});
+ function extend(){
+  const first=preview.querySelector('article[data-tone] h3 a');
+  if(!first)return;
+  if($('briefFilter')?.value==='All'){
+   const rows=Array.from(full.querySelectorAll('article[data-tone]'));
+   if(rows[0]?.querySelector('h3 a')?.href!==first.href)return;
+   firstLink=first.href;
+   extra=rows.slice(preview.childElementCount).map(item=>{
+    const copy=item.cloneNode(true);
+    for(const detail of copy.querySelectorAll('.brief-meta .muted,p,.brief-sector'))detail.remove();
+    return copy;
+   });
+  }
+  if(firstLink!==first.href)return;
+  preview.append(...extra);
+  preview.scrollTop=position;
+ }
+ new MutationObserver(extend).observe(full,{childList:true});
+ extend();
+}
+connectOverviewNews();
 async function refreshImpact(){
  if(signInRequired||impactBusy)return;
  impactBusy=true;
@@ -1405,7 +1437,7 @@ function fitOverview(){
   const next=overviewScrollHeight(bottom,box.top,outer.bottom-box.bottom,zoom,min,max)+'px';
   if(list.style.getPropertyValue('--overview-scroll-height')!==next)list.style.setProperty('--overview-scroll-height',next);
  };
- setHeight($('impactStories'),$('marketImpact'),72,520);
+ setHeight($('impactStories'),$('marketImpact'),72,410);
 }
 let overviewFitFrame=0;
 function requestOverviewFit(){
