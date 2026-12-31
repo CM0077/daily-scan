@@ -15,6 +15,7 @@ from time import sleep
 import pandas as pd
 import upstox_audit as qa
 import scan_archive
+import success_boxes
 import upstox_extra as extra
 import upstox_insights as insights
 import upstox_quality as quality
@@ -459,6 +460,11 @@ def delivery_pass(feed, members, keys, now, holidays, prior=None, news=None):
                     current[row["sym"]].update(insights.forecast(row))
         result["paper_summary"]["learning"]["comparison"]=quality.compare(result["outcomes"],day.isoformat())
         result["entry_hit_rate"]=delivery_entry_hit_rate(history,result["outcomes"],day.isoformat())
+        # Carry display counts separately from the existing 20-session research.
+        days=success_boxes.delivery_days(history, frames, day, holidays,
+                                         prior.get("outcome_sessions",{}).get("box_days"))
+        result["entry_hit_rate"]["box_days"]=days
+        result["outcome_sessions"]={**prior.get("outcome_sessions",{}), "box_days":days}
         result["performance"]=delivery.performance(result["outcomes"],day)
         result["events"]=delivery.make_events(prior.get("events",[]),result,result["outcomes"],older)[-200:]
     return result
@@ -494,6 +500,14 @@ def closing_pass(feed, keys, now, holidays, prior):
     for trial in trials:
         trial["paper"]=qa.paper(trial,data.get(trial["sym"]),"intraday",day,holidays)
     sessions={**prior.get("outcome_sessions",{}),daykey:outcomes}
+    # Save counts before raw reports fall out of the 90-session research window.
+    days=dict(qa.audit_event(prior.get("events",[])).get("box_days",{}))
+    for session,rows in sessions.items():
+        if session not in days and session < daykey:
+            days[session]=success_boxes.counts(success_boxes.historical_result(r) for r in rows)
+    today=success_boxes.intraday_counts(day, outcomes, data, audit["fills"])
+    success_boxes.update_day(days, daykey, today)
+    audit["box_days"]=days
     sessions=dict(sorted(sessions.items())[-90:])
     result=wait("intraday",now,"Session ended. The independent Upstox closing report is available.")
     summary=qa.evidence([r for group in sessions.values() for r in group if r.get("session")],"intraday")
@@ -518,6 +532,7 @@ def closing_pass(feed, keys, now, holidays, prior):
     result.update(events=[audit],paper_summary=summary,paper_candidates=trials,session=daykey,outcome_date=daykey,outcomes=outcomes,outcome_sessions=sessions,entry_hit_rate=hit_rate(sessions),
                   private_pdf=pdf("intraday",daykey,outcomes,outcomes,trials,
                       coverage=report_coverage),performance=intraday_performance(sessions,day))
+    result["entry_hit_rate"]["box_days"]=days
     return result
 
 
@@ -629,8 +644,9 @@ def watch_intraday(job, out, client_factory, universe, holidays, *, clock=None, 
             events=prior.get("events",[])
             record=qa.audit(events,clock(),holidays)
             previous=qa.audit_event(events)
-            if "summary" in previous:
-                record["summary"]=previous["summary"]
+            for field in ("summary", "box_days"):
+                if field in previous:
+                    record[field]=previous[field]
             return record
         except FeedError:
             print("::warning::Private audit history unavailable. Retrying before the next scan.",flush=True)
