@@ -899,6 +899,10 @@ def main():
     write_json(outcome_path, outcomes)
     write_json(out / "delivery_performance.json", summary)
     write_json(event_path, make_events(read_json(event_path, []), snapshot, outcomes, old_outcomes))
+    if not a.date:
+        from success_boxes import delivery_days
+        previous = old_snapshot.get("box_days", {})
+        snapshot["box_days"] = delivery_days(history, data, day, holidays, previous) if ready else previous
     write_json(snap_path, snapshot)
     print(f"Delivery {day}: {snapshot['status']} | {snapshot['metrics']['reason']} | {out / report}")
 

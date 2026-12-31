@@ -33,7 +33,13 @@ def signal_rows(path):
 
 def intraday_entry_hit_rate(reports, buys, now):
     """Count BUY signals that rose strictly more than 2% after entry."""
-    seed = read_json(reports / "entry_hit_baseline.json", {}).get("sessions", {})
+    from success_boxes import counts, historical_result
+    baseline = read_json(reports / "entry_hit_baseline.json", {})
+    seed = baseline.get("sessions", {})
+    # Retain closed dates even after the underlying raw reports are archived.
+    today = now.date().isoformat()
+    box_days = {day: group for day, group in baseline.get("box_days", {}).items()
+                if day < today or (day == today and now.time() >= time(15, 30))}
     sessions = {day: rows for day, rows in seed.items() if isinstance(rows, list)} if isinstance(seed, dict) else {}
     for path in reports.glob("outcomes_*.json"):
         session = path.stem.removeprefix("outcomes_")
@@ -78,15 +84,20 @@ def intraday_entry_hit_rate(reports, buys, now):
                 key = (sym, signal_time(row.get("time")))
                 lookup.setdefault(key, row)
         day_hits = day_measured = 0
+        box_results = []
         for symbol, signal in logged.get(day, {}).items():
             when = signal_time(signal["time_ist"][11:19])
             row = lookup.get((symbol, when), {})
             peak, entry = paise_price(row.get("peak")), paise_price(signal.get("entry"))
             if when is None or peak is None or entry is None or paise_price(row.get("entry")) != entry:
+                box_results.append("unmeasured")
                 continue
+            box_results.append(historical_result({**signal, **row}))
             day_measured += 1
             # Integer paise avoids floating-point noise at the exact 2% boundary.
             day_hits += peak * 100 > entry * (100 + INTRADAY_HIT_THRESHOLD_PCT)
+        if day not in box_days:
+            box_days[day] = counts(box_results)
         day_unknown = len(logged.get(day, {})) - day_measured
         before = rate(hits, measured)
         hits += day_hits
@@ -97,7 +108,7 @@ def intraday_entry_hit_rate(reports, buys, now):
         latest = {"session": day, "hits": day_hits, "measured": day_measured, "unmeasured": day_unknown,
                   "rate": rate(day_hits, day_measured),
                   "change_pp": round(after - before, 6) if after is not None and before is not None else None}
-    return {"threshold_pct": INTRADAY_HIT_THRESHOLD_PCT, "hits": hits, "measured": measured, "unmeasured": unmeasured,
+    return {"box_days": box_days, "threshold_pct": INTRADAY_HIT_THRESHOLD_PCT, "hits": hits, "measured": measured, "unmeasured": unmeasured,
             "sessions": session_count, "rate": rate(hits, measured), "latest": latest}
 
 
@@ -166,6 +177,7 @@ def delivery_snapshot(reports):
     events = event_list("delivery_events.json", latest)
     outcomes = read_json(ROOT / "delivery_outcomes.json", [])
     hits = delivery_entry_hit_rate(rows, outcomes, datetime.now(IST).date().isoformat())
+    hits["box_days"] = latest.get("box_days", {})
     return {"snapshot": latest, "entry_hit_rate": hits, "rows": [r for r in rows if session and (r.get("session") or r["time_ist"][:10]) == session],
             "history": rows[:1000], "history_total": len(rows), "events": events[-500:],
             "outcomes": outcomes,
