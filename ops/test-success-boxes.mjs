@@ -32,6 +32,7 @@ test('Unequal sample sizes, empty days, unknown order and incompatible historica
  const {get,draw}=setup();
  draw('deliveryHit',{box_days:{'2026-12-28':[1,1,0,0],'2026-12-29':[0,3,0,0],'2026-12-30':[0,0,1,4]}});
  assert.equal(get('deliveryHitValue').textContent,'25.0%');
+ assert.match(get('deliveryHitSample').textContent,/1 unmeasured/);
  assert.equal(get('deliveryHitDelta').hidden,true);
  assert.match(get('deliveryHitDay').textContent,/4 neutral · 1 unmeasured/);
  draw('deliveryHit',{threshold_pct:5,horizon:20,rate:99});

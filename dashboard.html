@@ -1296,9 +1296,10 @@ function drawSuccessRate(prefix,source){
   select.value=selected;
  }
  select.onchange=()=>drawSuccessRate(prefix,source);
- let wins=0,total=0;
+ let wins=0,total=0,unknown=0;
  for(const d of dates){
   if(d>=day)break;
+  unknown+=days[d][2];
   wins+=days[d][0];
   total+=days[d][1];
  }
@@ -1306,9 +1307,11 @@ function drawSuccessRate(prefix,source){
  const [hits,measured,missing,neutral]=days[day];
  wins+=hits;
  total+=measured;
+ unknown+=missing;
  const overall=total?100*wins/total:null;
  plain(prefix+'Value',total?num(overall,1)+'%':'—');
- plain(prefix+'Sample','Overall · '+num(wins)+(wins===1?' win':' wins')+' / '+num(total-wins)+(total-wins===1?' loss':' losses'));
+ plain(prefix+'Sample','Overall · '+num(wins)+(wins===1?' win':' wins')+' / '+num(total-wins)+(total-wins===1?' loss':' losses')+
+  (unknown?' · '+num(unknown)+' unmeasured':''));
  const summary=measured?[num(hits)+'/'+num(measured)+' ('+num(100*hits/measured,1)+'%)']:[];
  if(neutral)summary.push(num(neutral)+' neutral');
  if(missing)summary.push(num(missing)+' unmeasured');
