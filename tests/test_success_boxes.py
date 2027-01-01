@@ -32,6 +32,15 @@ class SuccessBoxes(TestCase):
         self.frame = self.frame.iloc[:-1]
         self.assertEqual(self.score(), [0, 0, 1, 0])
 
+    def test_offset_receipts_start_with_first_full_bar_in_ist(self):
+        self.frame.iloc[1] = [100, 101, 96, 100, 50]  # Stop before the first eligible bar.
+        self.frame.iloc[2] = [100, 102, 99, 100, 50]  # Hit at 09:25 IST.
+        for receipt in ("2026-12-24T09:20:01+05:30", "2026-12-24T03:50:01Z"):
+            with self.subTest(receipt=receipt):
+                result = box.intraday_counts(self.day, [self.signal], {"ABC": self.frame},
+                                             {"ABC": receipt})
+                self.assertEqual(result, [1, 1, 0, 0])
+
     def test_lower_targets_count_once_and_open_precedes_range(self):
         self.assertEqual(self.score(t1=101), [1, 1, 0, 0])
         self.assertEqual(self.score(t1=100.5, t2=101), [1, 1, 0, 0])
