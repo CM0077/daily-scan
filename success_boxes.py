@@ -122,7 +122,9 @@ def intraday_counts(day, outcomes, frames, receipts=None):
         if receipt:
             stamp = pd.Timestamp(receipt)
             if stamp.tzinfo is None:
-                stamp = stamp.tz_localize("Asia/Kolkata")
+                stamp = stamp.tz_localize(start.tz)
+            else:
+                stamp = stamp.tz_convert(start.tz)
             start = max(start, stamp)
         close = pd.Timestamp(f"{day} 15:30", tz="Asia/Kolkata")
         expected = pd.date_range(start.ceil("5min"), close, freq="5min", inclusive="left")
